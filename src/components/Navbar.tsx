@@ -1,8 +1,9 @@
 import { useState, useRef, useEffect } from 'react';
 import { ChevronDown, Menu, X, Bookmark, LogOut } from 'lucide-react';
-import { REGIONS, RegionCode } from '../data/mangas';
+import { REGIONS } from '../data/mangas.js';
+import { RegionCode, UserProfile } from '../types/manga';
 
-export type NavSectionKey = 'inicio' | 'deportes' | 'shonen' | 'comparativas' | 'ofertas';
+export type NavSectionKey = 'inicio' | 'deportes' | 'shonen' | 'como-funciona' | 'guias';
 
 interface NavbarProps {
   region: RegionCode;
@@ -10,18 +11,18 @@ interface NavbarProps {
   activeNav: NavSectionKey;
   onNavSelect: (section: NavSectionKey) => void;
   onOpenAuth: (mode: 'login' | 'register') => void;
-  user: { name: string; email: string } | null;
+  user: UserProfile | null;
   onLogout: () => void;
   savedCount: number;
-  onOpenSaved: () => void;
+  onOpenVault: () => void;
 }
 
 const NAV_ITEMS: { key: NavSectionKey; label: string }[] = [
   { key: 'inicio', label: 'Inicio' },
   { key: 'deportes', label: 'Deportes' },
   { key: 'shonen', label: 'Shonen' },
-  { key: 'comparativas', label: 'Comparativas' },
-  { key: 'ofertas', label: 'Ofertas' },
+  { key: 'como-funciona', label: 'Cómo funciona' },
+  { key: 'guias', label: 'Guías' },
 ];
 
 export function Navbar({
@@ -33,7 +34,7 @@ export function Navbar({
   user,
   onLogout,
   savedCount,
-  onOpenSaved,
+  onOpenVault,
 }: NavbarProps) {
   const [regionOpen, setRegionOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -52,9 +53,9 @@ export function Navbar({
   const currentRegion = REGIONS[region];
 
   return (
-    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0B0B14]/88 backdrop-blur-xl">
+    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0B0B14]/85 backdrop-blur-xl">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:gap-6 sm:px-6 lg:px-8">
-        {/* Zona Izquierda: Logo oficial + Tenkai Vault */}
+        {/* Zona Izquierda: Logo PNG 100% transparente (sin círculo ni fondo) + Tenkai Vault */}
         <button
           type="button"
           onClick={() => {
@@ -63,19 +64,17 @@ export function Navbar({
           }}
           className="flex items-center gap-2.5 shrink-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] rounded-lg pr-1"
         >
-          <div className="relative flex h-9 w-9 shrink-0 items-center justify-center overflow-hidden rounded-full border border-violet-400/30 bg-[#141126] shadow-[0_0_16px_rgba(124,58,237,0.35)]">
-            <img
-              src="./assets/aistudio/logo_tenkai_vault_png_7c621237.png"
-              alt="Logo Tenkai Vault"
-              className="h-full w-full object-cover"
-            />
-          </div>
+          <img
+            src="./assets/aistudio/logo_tenkai_vault_png_7c621237.png"
+            alt="Logo Tenkai Vault"
+            className="h-9 w-auto shrink-0 object-contain bg-transparent sm:h-10"
+          />
           <span className="font-display text-lg font-extrabold tracking-wide text-white whitespace-nowrap shrink-0 sm:text-xl">
             Tenkai Vault
           </span>
         </button>
 
-        {/* Zona Central: Enlaces interactivos (visible en escritorio lg+) */}
+        {/* Zona Central: Enlaces suaves */}
         <nav aria-label="Navegación principal" className="hidden lg:flex items-center gap-7">
           {NAV_ITEMS.map((item) => {
             const isActive = activeNav === item.key;
@@ -99,19 +98,20 @@ export function Navbar({
           })}
         </nav>
 
-        {/* Zona Derecha: Selector de País + Auth (tablet md+ y escritorio) */}
+        {/* Zona Derecha: Selector de Región + Sesión / Mi Vault */}
         <div className="hidden md:flex items-center gap-2.5 lg:gap-3 shrink-0">
-          {/* Selector de Región */}
           <div className="relative" ref={dropdownRef}>
             <button
               type="button"
               onClick={() => setRegionOpen((prev) => !prev)}
               aria-expanded={regionOpen}
               aria-haspopup="listbox"
-              className="flex min-h-[38px] items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.05] px-3 py-1.5 text-xs font-medium text-white backdrop-blur-md transition-colors hover:border-violet-400/40 hover:bg-white/[0.09] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+              className="flex min-h-[38px] items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-md transition-colors hover:border-violet-400/40 hover:bg-white/10 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
             >
               <span aria-hidden="true">{currentRegion.flag}</span>
-              <span>{currentRegion.shortLabel}</span>
+              <span>
+                {currentRegion.code === 'LATAM' ? 'USD' : currentRegion.currency}
+              </span>
               <ChevronDown
                 className={`h-3.5 w-3.5 text-gray-400 transition-transform duration-200 ${
                   regionOpen ? 'rotate-180' : ''
@@ -125,7 +125,7 @@ export function Navbar({
                 aria-label="Seleccionar país o moneda"
                 className="absolute right-0 mt-2 w-60 rounded-xl border border-white/10 bg-[#121222]/95 p-1.5 shadow-2xl backdrop-blur-xl z-50"
               >
-                {(Object.keys(REGIONS) as RegionCode[]).map((code) => {
+                {(['ES', 'MX', 'LATAM'] as RegionCode[]).map((code) => {
                   const item = REGIONS[code];
                   const selected = code === region;
                   return (
@@ -158,36 +158,26 @@ export function Navbar({
             )}
           </div>
 
-          {savedCount > 0 && (
-            <button
-              type="button"
-              onClick={onOpenSaved}
-              title="Ver mangas guardados en tu bóveda"
-              className="flex min-h-[38px] items-center gap-1.5 rounded-full border border-white/10 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-gray-200 transition-colors hover:border-violet-400/40 hover:text-white whitespace-nowrap shrink-0"
-            >
-              <Bookmark className="h-3.5 w-3.5 text-violet-400 fill-violet-400/30" />
-              <span className="font-mono-nums">{savedCount}</span>
-            </button>
-          )}
-
           {user ? (
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
-                onClick={onOpenSaved}
-                className="flex min-h-[38px] items-center gap-2 rounded-full border border-violet-400/30 bg-[#7C3AED]/20 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#7C3AED]/35 whitespace-nowrap shrink-0"
+                onClick={onOpenVault}
+                className="flex min-h-[38px] items-center gap-2 rounded-full border border-violet-400/35 bg-[#7C3AED]/20 px-3.5 py-1.5 text-xs font-semibold text-white transition-all hover:bg-[#7C3AED]/35 whitespace-nowrap shrink-0"
               >
-                <span className="flex h-5 w-5 items-center justify-center rounded-full bg-[#7C3AED] text-[10px] font-bold">
-                  {user.name.charAt(0).toUpperCase()}
+                <Bookmark className="h-3.5 w-3.5 text-violet-300 fill-violet-300/40" />
+                <span>Mi Vault</span>
+                <span className="font-mono-nums rounded-full bg-[#7C3AED] px-1.5 py-0.5 text-[10px] font-bold text-white">
+                  {savedCount}
                 </span>
-                <span className="max-w-[96px] truncate">{user.name}</span>
               </button>
+
               <button
                 type="button"
                 onClick={onLogout}
-                title="Cerrar sesión"
+                title={`Cerrar sesión (${user.name})`}
                 aria-label="Cerrar sesión"
-                className="flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-white/[0.04] text-gray-400 transition-colors hover:text-white hover:bg-white/[0.08]"
+                className="flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-white/5 text-gray-300 transition-colors hover:bg-white/10 hover:text-white"
               >
                 <LogOut className="h-3.5 w-3.5" />
               </button>
@@ -211,12 +201,12 @@ export function Navbar({
             </div>
           )}
 
-          {/* Botón hamburguesa en tablet (md hasta lg) para navegar por las secciones */}
+          {/* Hamburguesa para tablet md-lg */}
           <button
             type="button"
             onClick={() => setMobileMenuOpen((prev) => !prev)}
             aria-label={mobileMenuOpen ? 'Cerrar navegación' : 'Abrir navegación'}
-            className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-white lg:hidden"
+            className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-white lg:hidden"
           >
             {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
           </button>
@@ -224,14 +214,14 @@ export function Navbar({
 
         {/* Controles compactos en teléfonos (< md) */}
         <div className="flex items-center gap-2 md:hidden">
-          {savedCount > 0 && (
+          {user && (
             <button
               type="button"
-              onClick={onOpenSaved}
-              aria-label={`Ver ${savedCount} mangas guardados`}
-              className="flex h-10 items-center gap-1 rounded-full border border-white/10 bg-white/[0.05] px-2.5 text-xs font-medium text-white"
+              onClick={onOpenVault}
+              aria-label={`Abrir Mi Vault (${savedCount})`}
+              className="flex h-10 items-center gap-1 rounded-full border border-violet-400/35 bg-[#7C3AED]/25 px-2.5 text-xs font-semibold text-white"
             >
-              <Bookmark className="h-3.5 w-3.5 text-violet-400 fill-violet-400/30" />
+              <Bookmark className="h-3.5 w-3.5 text-violet-300 fill-violet-300/40" />
               <span className="font-mono-nums">{savedCount}</span>
             </button>
           )}
@@ -243,7 +233,7 @@ export function Navbar({
               onRegionChange(next);
             }}
             aria-label="Cambiar país o moneda"
-            className="flex h-10 items-center gap-1 rounded-full border border-white/10 bg-white/[0.06] px-3 text-xs font-medium text-white whitespace-nowrap"
+            className="flex h-10 items-center gap-1 rounded-full border border-white/10 bg-white/5 px-3 text-xs font-medium text-white whitespace-nowrap"
           >
             <span>{currentRegion.flag}</span>
             <span>{currentRegion.currency}</span>
@@ -252,14 +242,14 @@ export function Navbar({
             type="button"
             onClick={() => setMobileMenuOpen((prev) => !prev)}
             aria-label={mobileMenuOpen ? 'Cerrar menú' : 'Abrir menú'}
-            className="flex h-11 w-11 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-white"
+            className="flex h-11 w-11 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-white"
           >
             {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
           </button>
         </div>
       </div>
 
-      {/* Menú desplegable para teléfonos y tablets (< lg) */}
+      {/* Menú desplegable móvil y tablet */}
       {mobileMenuOpen && (
         <div className="border-t border-white/10 bg-[#0E0E1A]/98 px-4 py-4 backdrop-blur-xl lg:hidden">
           <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
@@ -285,7 +275,7 @@ export function Navbar({
           <div className="mt-4 border-t border-white/10 pt-4 md:hidden">
             <p className="mb-2 px-1 text-xs font-medium text-gray-400">Región y moneda</p>
             <div className="grid grid-cols-3 gap-2">
-              {(Object.keys(REGIONS) as RegionCode[]).map((code) => {
+              {(['ES', 'MX', 'LATAM'] as RegionCode[]).map((code) => {
                 const item = REGIONS[code];
                 return (
                   <button
@@ -301,7 +291,7 @@ export function Navbar({
                         : 'border-white/10 bg-white/[0.03] text-gray-300'
                     }`}
                   >
-                    {item.flag} {item.code}
+                    {item.flag} {item.currency}
                   </button>
                 );
               })}
@@ -314,12 +304,12 @@ export function Navbar({
                 <button
                   type="button"
                   onClick={() => {
-                    onOpenSaved();
+                    onOpenVault();
                     setMobileMenuOpen(false);
                   }}
                   className="min-h-[44px] flex-1 rounded-full bg-[#7C3AED] px-4 py-2.5 text-xs font-semibold text-white"
                 >
-                  Mi Bóveda ({savedCount} guardados)
+                  Mi Vault ({savedCount} guardados)
                 </button>
                 <button
                   type="button"
@@ -328,7 +318,7 @@ export function Navbar({
                     setMobileMenuOpen(false);
                   }}
                   aria-label="Cerrar sesión"
-                  className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-white/[0.05] text-gray-300"
+                  className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-white/5 text-gray-300"
                 >
                   <LogOut className="h-4 w-4" />
                 </button>
@@ -341,7 +331,7 @@ export function Navbar({
                     onOpenAuth('login');
                     setMobileMenuOpen(false);
                   }}
-                  className="min-h-[44px] flex-1 rounded-full border border-white/15 bg-white/[0.04] px-4 py-2.5 text-xs font-medium text-white"
+                  className="min-h-[44px] flex-1 rounded-full border border-white/15 bg-white/5 px-4 py-2.5 text-xs font-medium text-white"
                 >
                   Iniciar sesión
                 </button>

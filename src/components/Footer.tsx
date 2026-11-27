@@ -1,36 +1,34 @@
 import { NavSectionKey } from './Navbar';
 
-export type LegalTopic = 'aviso' | 'privacidad' | 'terminos';
+export type LegalTopic = 'aviso' | 'privacidad' | 'afiliados';
 
 interface FooterProps {
   onNavSelect: (section: NavSectionKey) => void;
   onOpenLegal: (topic: LegalTopic) => void;
-  onOpenGuides: () => void;
 }
 
-export function Footer({ onNavSelect, onOpenLegal, onOpenGuides }: FooterProps) {
+export function Footer({ onNavSelect, onOpenLegal }: FooterProps) {
   return (
     <footer className="border-t border-white/10 bg-[#080810]">
       <div className="mx-auto max-w-7xl px-4 py-10 sm:px-6 sm:py-12 lg:px-8">
         <div className="grid grid-cols-1 gap-8 md:grid-cols-[1.3fr_1fr] md:items-start">
-          {/* Logo y descripción editorial de Tenkai Vault */}
+          {/* Logo 100% transparente + Tenkai Vault + Aviso transparente de afiliados */}
           <div className="max-w-md">
             <div className="flex items-center gap-3">
-              <div className="h-10 w-10 shrink-0 overflow-hidden rounded-full border border-violet-400/30 bg-[#141126] shadow-[0_0_18px_rgba(124,58,237,0.3)]">
-                <img
-                  src="./assets/aistudio/logo_tenkai_vault_png_7c621237.png"
-                  alt="Logo Tenkai Vault"
-                  className="h-full w-full object-cover"
-                />
-              </div>
+              <img
+                src="./assets/aistudio/logo_tenkai_vault_png_7c621237.png"
+                alt="Logo Tenkai Vault"
+                className="h-10 w-auto shrink-0 object-contain bg-transparent"
+              />
               <span className="font-display text-2xl font-extrabold tracking-wide text-white">
                 Tenkai Vault
               </span>
             </div>
 
             <p className="mt-3.5 text-xs leading-relaxed text-[#9CA3AF] sm:text-sm">
-              Tu bóveda digital para descubrir, comparar precios y armar tu colección de mangas de
-              Deportes (Spokon) y Shonen en librerías oficiales de España, México y Latinoamérica.
+              Tenkai Vault participa en programas de afiliados y puede recibir una comisión sin costo
+              extra para ti. Comparamos ediciones oficiales de Deportes (Spokon) y Shonen en
+              España, México y Latinoamérica.
             </p>
           </div>
 
@@ -71,36 +69,34 @@ export function Footer({ onNavSelect, onOpenLegal, onOpenGuides }: FooterProps) 
                 <li>
                   <button
                     type="button"
-                    onClick={() => onNavSelect('ofertas')}
+                    onClick={() => onNavSelect('como-funciona')}
                     className="min-h-[28px] text-left hover:text-white transition-colors"
                   >
-                    Mejores Ofertas
+                    Cómo funciona
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => onNavSelect('guias')}
+                    className="min-h-[28px] text-left hover:text-white transition-colors"
+                  >
+                    Guías de Compra
                   </button>
                 </li>
               </ul>
             </div>
 
             <div>
-              <h4 className="text-xs font-semibold uppercase tracking-wider text-white">
-                Información
-              </h4>
+              <h4 className="text-xs font-semibold uppercase tracking-wider text-white">Legal</h4>
               <ul className="mt-3 space-y-2.5 text-xs text-[#9CA3AF]">
                 <li>
                   <button
                     type="button"
-                    onClick={onOpenGuides}
+                    onClick={() => onOpenLegal('afiliados')}
                     className="min-h-[28px] text-left hover:text-white transition-colors"
                   >
-                    Guías de Compra
-                  </button>
-                </li>
-                <li>
-                  <button
-                    type="button"
-                    onClick={() => onOpenLegal('terminos')}
-                    className="min-h-[28px] text-left hover:text-white transition-colors"
-                  >
-                    Términos de Uso
+                    Divulgación de Afiliados
                   </button>
                 </li>
                 <li>
@@ -127,8 +123,8 @@ export function Footer({ onNavSelect, onOpenLegal, onOpenGuides }: FooterProps) 
         </div>
 
         <div className="mt-8 flex flex-col items-start justify-between gap-2 border-t border-white/10 pt-6 text-xs text-gray-500 sm:mt-10 sm:flex-row sm:items-center">
-          <p>© {new Date().getFullYear()} Tenkai Vault. Hecho para lectores y coleccionistas de manga.</p>
-          <p>Portadas e información de catálogo sincronizadas con Tenrai API.</p>
+          <p>© {new Date().getFullYear()} Tenkai Vault. Todos los derechos reservados.</p>
+          <p>Precios orientativos sujetos a disponibilidad en cada tienda oficial.</p>
         </div>
       </div>
     </footer>

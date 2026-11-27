@@ -1,0 +1,237 @@
+import { createClient } from '@supabase/supabase-js';
+
+/**
+ * Cliente oficial de Supabase para Tenkai Vault.
+ * Si VITE_SUPABASE_URL o VITE_SUPABASE_ANON_KEY aún no están configuradas,
+ * el módulo activa un Modo Demostración seguro sin pantallas en blanco.
+ */
+
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim() || '';
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() || '';
+
+export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+
+export const supabase = isSupabaseConfigured
+  ? createClient(supabaseUrl, supabaseAnonKey, {
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+      },
+    })
+  : null;
+
+const DEMO_USER_KEY = 'tenkai_demo_user_v1';
+const DEMO_SAVED_KEY = 'tenkai_demo_saved_v1';
+
+/**
+ * Obtiene la sesión actual (Supabase o Demo).
+ */
+export async function getCurrentUser() {
+  if (supabase) {
+    const { data, error } = await supabase.auth.getUser();
+    if (error || !data?.user) return null;
+    const u = data.user;
+    return {
+      id: u.id,
+      email: u.email || '',
+      name: u.user_metadata?.display_name || (u.email ? u.email.split('@')[0] : 'Lector'),
+      isDemo: false,
+    };
+  }
+
+  try {
+    const raw = localStorage.getItem(DEMO_USER_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Registra una nueva cuenta con correo y contraseña.
+ */
+export async function signUpUser({ name, email, password }) {
+  if (supabase) {
+    const { data, error } = await supabase.auth.signUp({
+      email,
+      password,
+      options: {
+        data: {
+          display_name: name,
+        },
+      },
+    });
+    if (error) throw new Error(error.message);
+    const u = data.user;
+    if (!u) {
+      throw new Error('Revisa tu correo para confirmar la cuenta antes de entrar.');
+    }
+    return {
+      user: {
+        id: u.id,
+        email: u.email || email,
+        name: u.user_metadata?.display_name || name,
+        isDemo: false,
+      },
+      needsEmailConfirmation: !data.session,
+    };
+  }
+
+  const demoUser = {
+    id: `demo-${Date.now()}`,
+    email,
+    name: name || email.split('@')[0],
+    isDemo: true,
+  };
+  try {
+    localStorage.setItem(DEMO_USER_KEY, JSON.stringify(demoUser));
+  } catch {
+    // Ignore storage errors
+  }
+  return { user: demoUser, needsEmailConfirmation: false };
+}
+
+/**
+ * Inicia sesión con correo y contraseña.
+ */
+export async function signInUser({ email, password }) {
+  if (supabase) {
+    const { data, error } = await supabase.auth.signInWithPassword({
+      email,
+      password,
+    });
+    if (error) throw new Error(error.message);
+    const u = data.user;
+    return {
+      id: u.id,
+      email: u.email || email,
+      name: u.user_metadata?.display_name || email.split('@')[0],
+      isDemo: false,
+    };
+  }
+
+  const demoUser = {
+    id: 'demo-user-local',
+    email,
+    name: email.split('@')[0],
+    isDemo: true,
+  };
+  try {
+    localStorage.setItem(DEMO_USER_KEY, JSON.stringify(demoUser));
+  } catch {
+    // Ignore
+  }
+  return demoUser;
+}
+
+/**
+ * Cierra la sesión activa.
+ */
+export async function signOutUser() {
+  if (supabase) {
+    await supabase.auth.signOut();
+    return;
+  }
+  try {
+    localStorage.removeItem(DEMO_USER_KEY);
+  } catch {
+    // Ignore
+  }
+}
+
+/**
+ * Carga todos los mangas guardados en `saved_mangas` para el usuario actual.
+ */
+export async function fetchSavedMangas(userId) {
+  if (!userId) return [];
+
+  if (supabase) {
+    const { data, error } = await supabase
+      .from('saved_mangas')
+      .select('id, user_id, manga_id, manga_title, cover_url, region, created_at')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      throw new Error(error.message);
+    }
+    return data || [];
+  }
+
+  try {
+    const raw = localStorage.getItem(DEMO_SAVED_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Guarda un manga en la tabla `saved_mangas`.
+ */
+export async function saveMangaToVault({ userId, mangaId, mangaTitle, coverUrl, region }) {
+  if (supabase) {
+    const { data, error } = await supabase
+      .from('saved_mangas')
+      .upsert(
+        {
+          user_id: userId,
+          manga_id: mangaId,
+          manga_title: mangaTitle,
+          cover_url: coverUrl,
+          region,
+        },
+        { onConflict: 'user_id,manga_id' }
+      )
+      .select()
+      .single();
+
+    if (error) throw new Error(error.message);
+    return data;
+  }
+
+  const current = await fetchSavedMangas(userId);
+  const exists = current.find((item) => item.manga_id === mangaId);
+  if (exists) return exists;
+
+  const entry = {
+    id: `local-${Date.now()}`,
+    user_id: userId,
+    manga_id: mangaId,
+    manga_title: mangaTitle,
+    cover_url: coverUrl,
+    region,
+    created_at: new Date().toISOString(),
+  };
+  const updated = [entry, ...current];
+  try {
+    localStorage.setItem(DEMO_SAVED_KEY, JSON.stringify(updated));
+  } catch {
+    // Ignore
+  }
+  return entry;
+}
+
+/**
+ * Elimina un manga de `saved_mangas`.
+ */
+export async function removeMangaFromVault({ userId, mangaId }) {
+  if (supabase) {
+    const { error } = await supabase
+      .from('saved_mangas')
+      .delete()
+      .eq('user_id', userId)
+      .eq('manga_id', mangaId);
+
+    if (error) throw new Error(error.message);
+    return;
+  }
+
+  const current = await fetchSavedMangas(userId);
+  const updated = current.filter((item) => item.manga_id !== mangaId);
+  try {
+    localStorage.setItem(DEMO_SAVED_KEY, JSON.stringify(updated));
+  } catch {
+    // Ignore
+  }
+}

@@ -1,63 +1,19 @@
 /**
  * ============================================================================
- * TENKAI VAULT - ARCHIVO CENTRAL DE DATOS (MANGAS, TIENDAS Y GUÍAS)
+ * TENKAI VAULT - CATÁLOGO CENTRAL DE MANGAS, TIENDAS Y AFILIADOS (mangas.js)
  * ============================================================================
- * Este archivo concentra todo el catálogo de mangas, precios por región,
- * enlaces de afiliado y guías de compra para que puedas editarlo fácilmente
- * directamente desde GitHub cuando agregues nuevos tomos o tiendas.
+ * Archivo separado en JavaScript para que puedas editar precios, añadir nuevos
+ * tomos o cambiar tus etiquetas de afiliado directamente desde GitHub.
  *
- * CÓMO AGREGAR UN NUEVO MANGA:
- * 1. Guarda la portada en la carpeta `public/covers/nombre-manga.jpg`.
- * 2. Copia uno de los objetos del array `MANGAS` y cambia su `id`, `title`,
- *    `cover: "./covers/nombre-manga.jpg"` y sus precios por región (`ES`, `MX`, `LATAM`).
- * 3. Reemplaza el parámetro `tag=` o `afiliado=` en cada `url` por tu ID real.
+ * CÓMO AÑADIR UN NUEVO MANGA:
+ * 1. Añade la portada en `public/covers/nombre.jpg` (o indica su `malId` para
+ *    sincronización automática de portada oficial mediante Tenrai API).
+ * 2. Copia uno de los bloques de `MANGAS` y cambia `id`, `title`, `editorial`,
+ *    `genre` ("Deportes" o "Shonen") y sus precios/enlaces por región.
  * ============================================================================
  */
 
-export type RegionCode = 'ES' | 'MX' | 'LATAM';
-export type Genre = 'Deportes' | 'Shonen';
-export type Editorial = 'Panini' | 'Ivrea' | 'Norma' | 'Planeta';
-
-export interface StoreOffer {
-  store: string;
-  price: number;
-  originalPrice?: number;
-  shipping: string;
-  inStock: boolean;
-  url: string;
-}
-
-export interface MangaItem {
-  id: string;
-  malId: number;
-  title: string;
-  japaneseTitle: string;
-  volumeLabel: string;
-  author: string;
-  genre: Genre;
-  subgenre: string;
-  editorial: Editorial;
-  format: string;
-  pages: number;
-  cover: string;
-  accentColor: string;
-  badge: 'Oferta' | 'Mejor Precio' | '-20%' | '-22%' | '-25%';
-  popularity: number;
-  synopsis: string;
-  offers: Record<RegionCode, StoreOffer[]>;
-}
-
-export interface RegionConfig {
-  code: RegionCode;
-  label: string;
-  shortLabel: string;
-  flag: string;
-  currency: string;
-  locale: string;
-  storesNote: string;
-}
-
-export const REGIONS: Record<RegionCode, RegionConfig> = {
+export const REGIONS = {
   ES: {
     code: 'ES',
     label: 'España',
@@ -65,7 +21,7 @@ export const REGIONS: Record<RegionCode, RegionConfig> = {
     flag: '🇪🇸',
     currency: 'EUR',
     locale: 'es-ES',
-    storesNote: 'Tiendas oficiales con envío nacional en España',
+    storesNote: 'Librerías oficiales con envío nacional en España',
   },
   MX: {
     code: 'MX',
@@ -74,7 +30,7 @@ export const REGIONS: Record<RegionCode, RegionConfig> = {
     flag: '🇲🇽',
     currency: 'MXN',
     locale: 'es-MX',
-    storesNote: 'Tiendas oficiales y distribuidores en México',
+    storesNote: 'Tiendas oficiales y distribuidores autorizados en México',
   },
   LATAM: {
     code: 'LATAM',
@@ -83,12 +39,16 @@ export const REGIONS: Record<RegionCode, RegionConfig> = {
     flag: '🌎',
     currency: 'USD',
     locale: 'en-US',
-    storesNote: 'Envíos internacionales a toda Latinoamérica',
+    storesNote: 'Envíos internacionales sin aduanas sorpresa a Latinoamérica',
   },
 };
 
-export function formatPrice(amount: number, region: RegionCode): string {
-  const cfg = REGIONS[region];
+/**
+ * Formatea un precio numérico según la región seleccionada.
+ * @param {number} amount
+ * @param {'ES' | 'MX' | 'LATAM'} region
+ */
+export function formatPrice(amount, region) {
   if (region === 'ES') {
     return `${amount.toFixed(2).replace('.', ',')} €`;
   }
@@ -98,11 +58,13 @@ export function formatPrice(amount: number, region: RegionCode): string {
   return `$${amount.toFixed(2)} USD`;
 }
 
-export function getBestOffer(manga: MangaItem, region: RegionCode): {
-  bestOffer: StoreOffer;
-  maxDiscountPct: number;
-} {
-  const list = manga.offers[region];
+/**
+ * Calcula la mejor oferta y el porcentaje máximo de descuento en la región.
+ * @param {any} manga
+ * @param {'ES' | 'MX' | 'LATAM'} region
+ */
+export function getBestOffer(manga, region) {
+  const list = manga.offers[region] || manga.offers.ES;
   const sorted = [...list].sort((a, b) => a.price - b.price);
   const bestOffer = sorted[0];
 
@@ -117,7 +79,7 @@ export function getBestOffer(manga: MangaItem, region: RegionCode): {
   return { bestOffer, maxDiscountPct };
 }
 
-export const MANGAS: MangaItem[] = [
+export const MANGAS = [
   {
     id: 'blue-lock-1',
     malId: 114745,
@@ -132,7 +94,7 @@ export const MANGAS: MangaItem[] = [
     pages: 192,
     cover: './covers/blue-lock.jpg',
     accentColor: '#2563EB',
-    badge: 'Oferta',
+    badge: '-20%',
     popularity: 99,
     synopsis:
       'Tras la eliminación de Japón en el Mundial, 300 jóvenes delanteros son encerrados en unas instalaciones de alto rendimiento donde solo el egoísta definitivo sobrevivirá para liderar la selección.',
@@ -1091,23 +1053,7 @@ export const MANGAS: MangaItem[] = [
   },
 ];
 
-export interface BuyingGuide {
-  id: string;
-  number: string;
-  category: string;
-  readTime: string;
-  title: string;
-  excerpt: string;
-  recommendedGenre: Genre | 'Todos';
-  sections: {
-    heading: string;
-    body: string;
-    bullets?: string[];
-  }[];
-  proTip: string;
-}
-
-export const BUYING_GUIDES: BuyingGuide[] = [
+export const BUYING_GUIDES = [
   {
     id: 'empezar-spokon',
     number: '01',

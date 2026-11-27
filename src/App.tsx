@@ -1,26 +1,38 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useCallback } from 'react';
+import {
+  MANGAS,
+  REGIONS,
+  getBestOffer,
+} from './data/mangas.js';
+import {
+  supabase,
+  getCurrentUser,
+  signOutUser,
+  fetchSavedMangas,
+  saveMangaToVault,
+  removeMangaFromVault,
+} from './lib/supabase.js';
+import { getCachedTenraiCovers, syncTenraiCovers } from './services/tenraiApi';
 import {
   BuyingGuide,
   Editorial,
   Genre,
-  MANGAS,
   MangaItem,
-  REGIONS,
   RegionCode,
-  getBestOffer,
-} from './data/mangas';
-import { getCachedTenraiCovers, syncTenraiCovers } from './services/tenraiApi';
+  SavedMangaRecord,
+  UserProfile,
+} from './types/manga';
 import { Navbar, NavSectionKey } from './components/Navbar';
 import { HeroSection } from './components/HeroSection';
+import { StatsBar } from './components/StatsBar';
+import { HowItWorksSection } from './components/HowItWorksSection';
 import { ComparatorSection, SortOption } from './components/ComparatorSection';
 import { GuidesSection } from './components/GuidesSection';
 import { Footer, LegalTopic } from './components/Footer';
+import { VaultDrawer } from './components/VaultDrawer';
 import { AuthModal, GuideModal, LegalModal, MangaModal } from './components/Modals';
 
-interface UserProfile {
-  name: string;
-  email: string;
-}
+const CATALOG = MANGAS as MangaItem[];
 
 export default function App() {
   const [region, setRegion] = useState<RegionCode>(() => {
@@ -33,46 +45,80 @@ export default function App() {
     return 'ES';
   });
 
-  const [savedIds, setSavedIds] = useState<string[]>(() => {
-    try {
-      const raw = localStorage.getItem('tenkai_saved');
-      return raw ? (JSON.parse(raw) as string[]) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [user, setUser] = useState<UserProfile | null>(null);
+  const [savedRecords, setSavedRecords] = useState<SavedMangaRecord[]>([]);
+  const [vaultOpen, setVaultOpen] = useState(false);
 
-  const [user, setUser] = useState<UserProfile | null>(() => {
-    try {
-      const raw = localStorage.getItem('tenkai_user');
-      return raw ? (JSON.parse(raw) as UserProfile) : null;
-    } catch {
-      return null;
-    }
-  });
-
-  // Portadas reales sincronizadas desde Tenrai API (https://api.tenrai.org/v1)
+  // Portadas reales sincronizadas desde Tenrai API
   const [liveCovers, setLiveCovers] = useState<Record<number, string>>(() =>
-    getCachedTenraiCovers(MANGAS.map((m) => m.malId))
+    getCachedTenraiCovers(CATALOG.map((m) => m.malId))
   );
 
   useEffect(() => {
     const controller = new AbortController();
-    const malIds = MANGAS.map((m) => m.malId);
-
     syncTenraiCovers(
-      malIds,
+      CATALOG.map((m) => m.malId),
       (malId, coverUrl) => {
-        setLiveCovers((prev) => {
-          if (prev[malId] === coverUrl) return prev;
-          return { ...prev, [malId]: coverUrl };
-        });
+        setLiveCovers((prev) => (prev[malId] === coverUrl ? prev : { ...prev, [malId]: coverUrl }));
       },
       controller.signal
     );
-
     return () => controller.abort();
   }, []);
+
+  // Carga inicial de sesión y suscripción a cambios de Supabase Auth
+  const loadVaultForUser = useCallback(async (activeUser: UserProfile | null) => {
+    if (!activeUser) {
+      setSavedRecords([]);
+      return;
+    }
+    try {
+      const rows = await fetchSavedMangas(activeUser.id);
+      setSavedRecords(rows);
+    } catch {
+      setSavedRecords([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    getCurrentUser().then((u) => {
+      if (!active) return;
+      setUser(u);
+      void loadVaultForUser(u);
+    });
+
+    if (supabase) {
+      const { data } = supabase.auth.onAuthStateChange((_event, session) => {
+        if (!active) return;
+        const supaUser = session?.user;
+        if (supaUser) {
+          const profile: UserProfile = {
+            id: supaUser.id,
+            email: supaUser.email || '',
+            name:
+              supaUser.user_metadata?.display_name ||
+              (supaUser.email ? supaUser.email.split('@')[0] : 'Lector'),
+            isDemo: false,
+          };
+          setUser(profile);
+          void loadVaultForUser(profile);
+        } else {
+          setUser(null);
+          setSavedRecords([]);
+        }
+      });
+
+      return () => {
+        active = false;
+        data.subscription.unsubscribe();
+      };
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [loadVaultForUser]);
 
   const [activeNav, setActiveNav] = useState<NavSectionKey>('inicio');
   const [genreFilter, setGenreFilter] = useState<'Todos' | Genre>('Todos');
@@ -86,8 +132,10 @@ export default function App() {
   const [legalTopic, setLegalTopic] = useState<LegalTopic | null>(null);
   const [authModal, setAuthModal] = useState<{
     open: boolean;
-    mode: 'login' | 'register' | 'saved';
-  }>({ open: false, mode: 'login' });
+    mode: 'login' | 'register';
+    reasonMessage: string | null;
+    pendingSaveManga?: MangaItem | null;
+  }>({ open: false, mode: 'register', reasonMessage: null, pendingSaveManga: null });
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -100,16 +148,8 @@ export default function App() {
   }, [region]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem('tenkai_saved', JSON.stringify(savedIds));
-    } catch {
-      // Ignore
-    }
-  }, [savedIds]);
-
-  useEffect(() => {
     if (!toastMessage) return;
-    const timer = window.setTimeout(() => setToastMessage(null), 2800);
+    const timer = window.setTimeout(() => setToastMessage(null), 3000);
     return () => window.clearTimeout(timer);
   }, [toastMessage]);
 
@@ -149,20 +189,20 @@ export default function App() {
       scrollToSection('comparativas');
       return;
     }
-    if (section === 'ofertas') {
-      setGenreFilter('Todos');
-      setOnlyDeals(true);
-      setSortBy('discount');
-      scrollToSection('comparativas');
+    if (section === 'como-funciona') {
+      scrollToSection('como-funciona');
       return;
     }
-    scrollToSection('comparativas');
+    if (section === 'guias') {
+      scrollToSection('guias');
+    }
   };
 
   const handleQuickFilter = (
     action: 'deportes' | 'shonen' | 'ofertas' | 'filtro' | 'guias'
   ) => {
     if (action === 'guias') {
+      setActiveNav('guias');
       scrollToSection('guias');
       return;
     }
@@ -181,14 +221,12 @@ export default function App() {
       return;
     }
     if (action === 'ofertas') {
-      setActiveNav('ofertas');
       setGenreFilter('Todos');
       setOnlyDeals(true);
       setSortBy('discount');
       scrollToSection('comparativas');
       return;
     }
-    setActiveNav('comparativas');
     scrollToSection('comparativas');
   };
 
@@ -197,45 +235,108 @@ export default function App() {
     setEditorialFilter('Todas');
     setOnlyDeals(false);
     setSearchQuery('');
-    setActiveNav('comparativas');
   };
 
-  const handleToggleSave = (mangaId: string) => {
-    setSavedIds((prev) => {
-      const exists = prev.includes(mangaId);
-      const next = exists ? prev.filter((id) => id !== mangaId) : [...prev, mangaId];
-      const title = MANGAS.find((m) => m.id === mangaId)?.title ?? 'Manga';
-      showToast(
-        exists ? `${title} eliminado de tu Bóveda` : `${title} guardado en tu Bóveda`
-      );
-      return next;
+  // BLOQUEO 1: Guardar en Mi Vault exclusivo para usuarios autenticados
+  const handleToggleSave = async (manga: MangaItem) => {
+    if (!user) {
+      setAuthModal({
+        open: true,
+        mode: 'register',
+        reasonMessage: `Crea tu cuenta gratis en segundos para guardar "${manga.title}" en Mi Vault y sincronizar tus mangas en la nube.`,
+        pendingSaveManga: manga,
+      });
+      return;
+    }
+
+    const exists = savedRecords.some((r) => r.manga_id === manga.id);
+    if (exists) {
+      try {
+        await removeMangaFromVault({ userId: user.id, mangaId: manga.id });
+        setSavedRecords((prev) => prev.filter((r) => r.manga_id !== manga.id));
+        showToast(`${manga.title} eliminado de Mi Vault`);
+      } catch {
+        showToast('No se pudo eliminar de Mi Vault.');
+      }
+    } else {
+      try {
+        const created = await saveMangaToVault({
+          userId: user.id,
+          mangaId: manga.id,
+          mangaTitle: manga.title,
+          coverUrl: liveCovers[manga.malId] || manga.cover,
+          region,
+        });
+        setSavedRecords((prev) => [created, ...prev.filter((r) => r.manga_id !== manga.id)]);
+        showToast(`${manga.title} guardado en Mi Vault`);
+      } catch {
+        showToast('No se pudo guardar en Mi Vault.');
+      }
+    }
+  };
+
+  const handleRemoveFromDrawer = async (mangaId: string) => {
+    if (!user) return;
+    try {
+      await removeMangaFromVault({ userId: user.id, mangaId });
+      setSavedRecords((prev) => prev.filter((r) => r.manga_id !== mangaId));
+      showToast('Manga eliminado de Mi Vault');
+    } catch {
+      showToast('Error al eliminar el manga.');
+    }
+  };
+
+  // BLOQUEO 2: Buscador conectado a Google exclusivo para usuarios registrados
+  const handleRequireAuthForSearch = () => {
+    setAuthModal({
+      open: true,
+      mode: 'register',
+      reasonMessage:
+        'Crea tu cuenta gratis en segundos para desbloquear búsquedas ilimitadas con Google, recomendaciones personalizadas y guardado en la nube.',
+      pendingSaveManga: null,
     });
   };
 
-  const handleAuthSuccess = (profile: UserProfile) => {
+  const handleAuthSuccess = async (profile: UserProfile) => {
     setUser(profile);
-    try {
-      localStorage.setItem('tenkai_user', JSON.stringify(profile));
-    } catch {
-      // Ignore
+    await loadVaultForUser(profile);
+
+    if (authModal.pendingSaveManga) {
+      const pending = authModal.pendingSaveManga;
+      try {
+        const created = await saveMangaToVault({
+          userId: profile.id,
+          mangaId: pending.id,
+          mangaTitle: pending.title,
+          coverUrl: liveCovers[pending.malId] || pending.cover,
+          region,
+        });
+        setSavedRecords((prev) => [created, ...prev.filter((r) => r.manga_id !== pending.id)]);
+        showToast(`¡Bienvenido, ${profile.name}! "${pending.title}" se guardó en Mi Vault.`);
+        return;
+      } catch {
+        // Fallback toast below
+      }
     }
-    showToast(`¡Bienvenido a Tenkai Vault, ${profile.name}!`);
+
+    showToast(`¡Bienvenido a Tenkai Vault, ${profile.name}! Búsqueda con Google desbloqueada.`);
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    await signOutUser();
     setUser(null);
-    try {
-      localStorage.removeItem('tenkai_user');
-    } catch {
-      // Ignore
-    }
+    setSavedRecords([]);
+    setVaultOpen(false);
+    setSearchQuery('');
     showToast('Sesión cerrada correctamente.');
   };
+
+  const savedIds = useMemo(() => savedRecords.map((r) => r.manga_id), [savedRecords]);
 
   const filteredMangas = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
 
-    const list = MANGAS.filter((manga) => {
+    const list = CATALOG.filter((manga) => {
       if (genreFilter !== 'Todos' && manga.genre !== genreFilter) return false;
       if (editorialFilter !== 'Todas' && manga.editorial !== editorialFilter) return false;
 
@@ -276,11 +377,6 @@ export default function App() {
     });
   }, [genreFilter, editorialFilter, onlyDeals, sortBy, searchQuery, region]);
 
-  const savedMangas = useMemo(
-    () => MANGAS.filter((m) => savedIds.includes(m.id)),
-    [savedIds]
-  );
-
   return (
     <div className="flex min-h-screen flex-col bg-[#0B0B14] text-white">
       <Navbar
@@ -288,24 +384,32 @@ export default function App() {
         onRegionChange={handleRegionChange}
         activeNav={activeNav}
         onNavSelect={handleNavSelect}
-        onOpenAuth={(mode) => setAuthModal({ open: true, mode })}
+        onOpenAuth={(mode) =>
+          setAuthModal({ open: true, mode, reasonMessage: null, pendingSaveManga: null })
+        }
         user={user}
         onLogout={handleLogout}
-        savedCount={savedIds.length}
-        onOpenSaved={() => setAuthModal({ open: true, mode: 'saved' })}
+        savedCount={savedRecords.length}
+        onOpenVault={() => setVaultOpen(true)}
       />
 
       <main className="flex-1">
         <HeroSection
-          mangas={MANGAS}
+          mangas={CATALOG}
           liveCovers={liveCovers}
           region={region}
+          user={user}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
           onSelectManga={setSelectedManga}
           onQuickFilter={handleQuickFilter}
+          onRequireAuthForSearch={handleRequireAuthForSearch}
           matchingCount={filteredMangas.length}
         />
+
+        <StatsBar />
+
+        <HowItWorksSection />
 
         <ComparatorSection
           mangas={filteredMangas}
@@ -316,7 +420,6 @@ export default function App() {
             setGenreFilter(g);
             if (g === 'Deportes') setActiveNav('deportes');
             else if (g === 'Shonen') setActiveNav('shonen');
-            else setActiveNav('comparativas');
           }}
           editorialFilter={editorialFilter}
           onEditorialChange={setEditorialFilter}
@@ -337,13 +440,21 @@ export default function App() {
         <GuidesSection onSelectGuide={setSelectedGuide} />
       </main>
 
-      <Footer
-        onNavSelect={handleNavSelect}
-        onOpenLegal={setLegalTopic}
-        onOpenGuides={() => scrollToSection('guias')}
+      <Footer onNavSelect={handleNavSelect} onOpenLegal={setLegalTopic} />
+
+      {/* Cajón lateral "Mi Vault" */}
+      <VaultDrawer
+        open={vaultOpen}
+        onClose={() => setVaultOpen(false)}
+        user={user}
+        savedRecords={savedRecords}
+        liveCovers={liveCovers}
+        region={region}
+        onSelectManga={setSelectedManga}
+        onRemoveSaved={handleRemoveFromDrawer}
       />
 
-      {/* Modales interactivos */}
+      {/* Modales */}
       <MangaModal
         manga={selectedManga}
         liveCoverUrl={selectedManga ? liveCovers[selectedManga.malId] : undefined}
@@ -370,19 +481,16 @@ export default function App() {
       <AuthModal
         open={authModal.open}
         mode={authModal.mode}
-        onModeChange={(mode) => setAuthModal({ open: true, mode })}
-        onClose={() => setAuthModal((prev) => ({ ...prev, open: false }))}
+        reasonMessage={authModal.reasonMessage}
+        onModeChange={(mode) => setAuthModal((prev) => ({ ...prev, mode }))}
+        onClose={() =>
+          setAuthModal((prev) => ({ ...prev, open: false, pendingSaveManga: null }))
+        }
         onAuthSuccess={handleAuthSuccess}
-        savedMangas={savedMangas}
-        liveCovers={liveCovers}
-        region={region}
-        onSelectManga={setSelectedManga}
-        onToggleSave={handleToggleSave}
       />
 
       <LegalModal topic={legalTopic} onClose={() => setLegalTopic(null)} />
 
-      {/* Toast de feedback discreto */}
       {toastMessage && (
         <div
           role="status"

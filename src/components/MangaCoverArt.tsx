@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { BookOpen } from 'lucide-react';
-import { MangaItem } from '../data/mangas';
+import { motion } from 'motion/react';
+import { MangaItem } from '../types/manga';
 
 interface MangaCoverArtProps {
   manga: MangaItem;
@@ -77,16 +78,18 @@ export function MangaCoverArt({
         className="pointer-events-none absolute inset-y-0 left-0 w-2 bg-gradient-to-r from-black/45 via-white/10 to-transparent"
       />
 
-      {/* Insignia superior */}
+      {/* Insignia animada superior */}
       {showBadge && (
-        <span
+        <motion.span
+          initial={{ opacity: 0.9, scale: 0.96 }}
+          animate={{ opacity: 1, scale: [1, 1.04, 1] }}
+          transition={{ duration: 2.8, repeat: Infinity, ease: 'easeInOut' }}
           className={`absolute left-2 top-2 z-10 rounded-md border px-2 py-0.5 text-[10px] font-semibold tracking-wide backdrop-blur-md whitespace-nowrap sm:left-2.5 sm:top-2.5 sm:text-[11px] ${badgeTone}`}
         >
           {manga.badge}
-        </span>
+        </motion.span>
       )}
 
-      {/* Título opcional en superposición (usado solo si se solicita explícitamente) */}
       {showTitleOverlay && (
         <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#07070D]/95 via-[#07070D]/70 to-transparent px-3 pb-2.5 pt-8">
           <p className="truncate text-[10px] font-medium uppercase tracking-wider text-violet-300/90">

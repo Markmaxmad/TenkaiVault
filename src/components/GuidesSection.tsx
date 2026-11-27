@@ -1,11 +1,14 @@
 import { ArrowRight, BookOpen } from 'lucide-react';
-import { BUYING_GUIDES, BuyingGuide } from '../data/mangas';
+import { BUYING_GUIDES } from '../data/mangas.js';
+import { BuyingGuide } from '../types/manga';
 
 interface GuidesSectionProps {
   onSelectGuide: (guide: BuyingGuide) => void;
 }
 
 export function GuidesSection({ onSelectGuide }: GuidesSectionProps) {
+  const guides = BUYING_GUIDES as BuyingGuide[];
+
   return (
     <section
       id="guias"
@@ -25,7 +28,7 @@ export function GuidesSection({ onSelectGuide }: GuidesSectionProps) {
       </div>
 
       <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3 lg:gap-6">
-        {BUYING_GUIDES.map((guide) => (
+        {guides.map((guide) => (
           <button
             key={guide.id}
             type="button"
