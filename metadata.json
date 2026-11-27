@@ -1,0 +1,6 @@
+{
+  "name": "Tenkai Vault",
+  "description": "Plataforma en español para recomendar y comparar precios de mangas de Deportes (Spokon) y Shonen en tiendas oficiales.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
