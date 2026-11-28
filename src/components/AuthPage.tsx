@@ -1,0 +1,393 @@
+import { useState, useEffect } from 'react';
+import { motion } from 'motion/react';
+import { ArrowLeft, Eye, EyeOff, Loader2, Sparkles } from 'lucide-react';
+import {
+  isSupabaseConfigured,
+  resetUserPassword,
+  signInUser,
+  signInWithGoogle,
+  signUpUser,
+} from '../lib/supabase.js';
+import { UserProfile } from '../types/manga';
+
+interface AuthPageProps {
+  mode: 'login' | 'register';
+  reasonMessage?: string | null;
+  onModeChange: (m: 'login' | 'register') => void;
+  onBack: () => void;
+  onAuthSuccess: (user: UserProfile) => void;
+}
+
+function GoogleIcon() {
+  return (
+    <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        fill="#4285F4"
+        d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"
+      />
+      <path
+        fill="#34A853"
+        d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"
+      />
+      <path
+        fill="#EA4335"
+        d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"
+      />
+    </svg>
+  );
+}
+
+/**
+ * Patrón geométrico de cuadrícula sutil en las esquinas (inspirado en el diseño minimalista oscuro).
+ */
+function CornerGridPattern({ position }: { position: 'top-left' | 'bottom-right' }) {
+  const cells = [
+    1, 1, 1, 1, 1, 1, 0, 0,
+    1, 1, 1, 1, 1, 0, 1, 0,
+    1, 1, 1, 1, 0, 1, 1, 1,
+    1, 1, 1, 0, 1, 1, 0, 0,
+    1, 1, 0, 1, 0, 0, 0, 0,
+    1, 0, 1, 0, 0, 0, 0, 0,
+  ];
+
+  return (
+    <div
+      aria-hidden="true"
+      className={`pointer-events-none absolute grid grid-cols-8 gap-0 opacity-85 ${
+        position === 'top-left' ? 'left-0 top-0' : 'bottom-0 right-0 rotate-180'
+      }`}
+    >
+      {cells.map((visible, idx) => (
+        <div
+          key={idx}
+          className={`h-9 w-9 sm:h-11 sm:w-11 ${
+            visible ? 'border border-white/[0.065] bg-white/[0.01]' : 'border border-transparent'
+          }`}
+        />
+      ))}
+    </div>
+  );
+}
+
+export function AuthPage({
+  mode,
+  reasonMessage,
+  onModeChange,
+  onBack,
+  onAuthSuccess,
+}: AuthPageProps) {
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [forgotMode, setForgotMode] = useState(false);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [error, setError] = useState('');
+  const [infoMsg, setInfoMsg] = useState('');
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onBack();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onBack]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    setInfoMsg('');
+
+    if (!email.trim() || !email.includes('@')) {
+      setError('Introduce un correo electrónico válido.');
+      return;
+    }
+
+    if (forgotMode) {
+      setSubmitting(true);
+      try {
+        const res = await resetUserPassword(email.trim());
+        setInfoMsg(
+          res.isDemo
+            ? 'Modo demostración: simula el envío de recuperación a tu correo.'
+            : 'Te enviamos un enlace a tu correo para restablecer tu contraseña.'
+        );
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'No se pudo enviar el correo.');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
+
+    if (password.length < 6) {
+      setError('La contraseña debe tener al menos 6 caracteres.');
+      return;
+    }
+    if (mode === 'register' && !name.trim()) {
+      setError('Indica tu nombre o alias.');
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      if (mode === 'register') {
+        const result = await signUpUser({
+          name: name.trim(),
+          email: email.trim(),
+          password,
+        });
+        if (result.needsEmailConfirmation) {
+          setInfoMsg(
+            'Cuenta creada. Revisa tu bandeja de correo para confirmar el enlace y luego inicia sesión.'
+          );
+          setSubmitting(false);
+          return;
+        }
+        onAuthSuccess(result.user);
+      } else {
+        const loggedUser = await signInUser({
+          email: email.trim(),
+          password,
+        });
+        onAuthSuccess(loggedUser);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo completar la operación.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleGoogleConnect = async () => {
+    setError('');
+    setInfoMsg('');
+    setGoogleLoading(true);
+    try {
+      const result = await signInWithGoogle();
+      if (!result.redirected && result.user) {
+        onAuthSuccess(result.user);
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo conectar con Google.');
+      setGoogleLoading(false);
+    }
+  };
+
+  return (
+    <div className="relative flex min-h-screen flex-col justify-between overflow-hidden bg-[#09090F] px-4 py-6 text-white sm:px-8">
+      {/* Cuadrículas geométricas de esquina */}
+      <CornerGridPattern position="top-left" />
+      <CornerGridPattern position="bottom-right" />
+
+      {/* Resplandor violeta muy sutil en el centro */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute left-1/2 top-1/2 h-[420px] w-[420px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(circle,rgba(124,58,237,0.12)_0%,transparent_70%)] blur-3xl"
+      />
+
+      {/* Barra superior discreta para volver */}
+      <div className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex min-h-[40px] items-center gap-2 rounded-md border border-white/10 bg-white/[0.03] px-3.5 py-1.5 text-xs font-medium text-[#9CA3AF] transition-colors hover:border-white/25 hover:text-white"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          <span>Volver a Tenkai Vault</span>
+        </button>
+      </div>
+
+      {/* Contenedor central minimalista */}
+      <motion.main
+        initial={{ opacity: 0, y: 14 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
+        className="relative z-10 mx-auto my-auto w-full max-w-[380px] py-8"
+      >
+        {/* Logo PNG 100% transparente centrado + Titular */}
+        <div className="flex flex-col items-center text-center">
+          <img
+            src="./assets/aistudio/logo_tenkai_vault_png_7c621237.png"
+            alt="Logo Tenkai Vault"
+            className="h-12 w-auto object-contain bg-transparent"
+          />
+          <h1 className="mt-4 text-2xl font-bold tracking-tight text-white sm:text-[26px]">
+            {forgotMode
+              ? 'Recupera tu contraseña'
+              : mode === 'login'
+                ? 'Inicia sesión en Tenkai Vault'
+                : 'Crea tu cuenta en Tenkai Vault'}
+          </h1>
+        </div>
+
+        {reasonMessage && !forgotMode && (
+          <div className="mt-4 flex items-start gap-2 rounded-md border border-violet-400/30 bg-[#7C3AED]/12 px-3.5 py-2.5 text-xs leading-relaxed text-violet-100">
+            <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-300" />
+            <span>{reasonMessage}</span>
+          </div>
+        )}
+
+        <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+          {!forgotMode && mode === 'register' && (
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-gray-300">
+                Nombre o alias
+              </label>
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Ej. Kenji"
+                className="h-10 w-full rounded-[4px] border border-white/15 bg-[#0D0D16] px-3 text-sm text-white placeholder-gray-500 transition-colors focus:border-white/45 focus:outline-none"
+              />
+            </div>
+          )}
+
+          <div>
+            <label className="mb-1.5 block text-xs font-medium text-gray-300">
+              Correo electrónico
+            </label>
+            <input
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="tu@correo.com"
+              className="h-10 w-full rounded-[4px] border border-white/15 bg-[#0D0D16] px-3 text-sm text-white placeholder-gray-500 transition-colors focus:border-white/45 focus:outline-none"
+            />
+          </div>
+
+          {!forgotMode && (
+            <div>
+              <label className="mb-1.5 block text-xs font-medium text-gray-300">Contraseña</label>
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="h-10 w-full rounded-[4px] border border-white/15 bg-[#0D0D16] pl-3 pr-10 text-sm text-white placeholder-gray-500 transition-colors focus:border-white/45 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((prev) => !prev)}
+                  aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-white"
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!forgotMode && mode === 'login' && (
+            <div className="flex justify-start">
+              <button
+                type="button"
+                onClick={() => {
+                  setError('');
+                  setInfoMsg('');
+                  setForgotMode(true);
+                }}
+                className="text-xs text-[#9CA3AF] transition-colors hover:text-white"
+              >
+                ¿Olvidaste tu contraseña?
+              </button>
+            </div>
+          )}
+
+          {error && <p className="text-xs font-medium text-rose-400">{error}</p>}
+          {infoMsg && <p className="text-xs font-medium text-emerald-300">{infoMsg}</p>}
+
+          <button
+            type="submit"
+            disabled={submitting || googleLoading}
+            className="flex h-10 w-full items-center justify-center gap-2 rounded-[4px] bg-white text-sm font-semibold text-[#0B0B14] transition-colors hover:bg-gray-200 disabled:opacity-70"
+          >
+            {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+            <span>
+              {forgotMode
+                ? 'Enviar enlace de recuperación'
+                : mode === 'login'
+                  ? 'Iniciar sesión'
+                  : 'Crear cuenta gratis'}
+            </span>
+          </button>
+        </form>
+
+        {forgotMode ? (
+          <p className="mt-5 text-center text-xs text-[#9CA3AF]">
+            <button
+              type="button"
+              onClick={() => {
+                setForgotMode(false);
+                setError('');
+                setInfoMsg('');
+              }}
+              className="font-medium text-violet-300 hover:text-white"
+            >
+              Volver a iniciar sesión
+            </button>
+          </p>
+        ) : (
+          <>
+            {/* Separador limpio "O continúa con" */}
+            <div className="my-5 flex items-center gap-3">
+              <div className="h-px flex-1 bg-white/15" />
+              <span className="text-xs text-[#9CA3AF]">O continúa con</span>
+              <div className="h-px flex-1 bg-white/15" />
+            </div>
+
+            {/* Botón de conexión rápida con Google */}
+            <button
+              type="button"
+              onClick={handleGoogleConnect}
+              disabled={googleLoading || submitting}
+              className="flex h-10 w-full items-center justify-center gap-2.5 rounded-[4px] border border-white/15 bg-[#10101C] text-sm font-medium text-white transition-colors hover:border-white/30 hover:bg-white/[0.08] disabled:opacity-70"
+            >
+              {googleLoading ? (
+                <Loader2 className="h-4 w-4 animate-spin text-violet-300" />
+              ) : (
+                <GoogleIcon />
+              )}
+              <span>Conectar rápido con Google</span>
+            </button>
+
+            <p className="mt-6 text-center text-xs text-[#9CA3AF]">
+              {mode === 'login' ? '¿No tienes una cuenta?' : '¿Ya tienes una cuenta?'}{' '}
+              <button
+                type="button"
+                onClick={() => {
+                  setError('');
+                  setInfoMsg('');
+                  onModeChange(mode === 'login' ? 'register' : 'login');
+                }}
+                className="font-medium text-violet-300 hover:text-white"
+              >
+                {mode === 'login' ? 'Regístrate' : 'Inicia sesión'}
+              </button>
+            </p>
+          </>
+        )}
+
+        {!isSupabaseConfigured && (
+          <p className="mt-5 rounded-[4px] border border-white/10 bg-white/[0.03] px-3 py-2 text-center text-[11px] text-[#9CA3AF]">
+            Modo demostración activo: configura Supabase en tus variables de entorno para activar
+            el inicio real con Google y correo.
+          </p>
+        )}
+      </motion.main>
+
+      {/* Pie discreto */}
+      <div className="relative z-10 text-center text-[11px] text-gray-600">
+        Tenkai Vault · Acceso seguro
+      </div>
+    </div>
+  );
+}

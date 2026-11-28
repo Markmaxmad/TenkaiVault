@@ -34,7 +34,10 @@ export async function getCurrentUser() {
     return {
       id: u.id,
       email: u.email || '',
-      name: u.user_metadata?.display_name || (u.email ? u.email.split('@')[0] : 'Lector'),
+      name:
+        u.user_metadata?.full_name ||
+        u.user_metadata?.display_name ||
+        (u.email ? u.email.split('@')[0] : 'Lector'),
       isDemo: false,
     };
   }
@@ -45,6 +48,40 @@ export async function getCurrentUser() {
   } catch {
     return null;
   }
+}
+
+/**
+ * Conexión rápida con Google mediante Supabase OAuth (o Modo Demo si no hay claves).
+ */
+export async function signInWithGoogle() {
+  if (supabase) {
+    const redirectTo = `${window.location.origin}${window.location.pathname}`;
+    const { data, error } = await supabase.auth.signInWithOAuth({
+      provider: 'google',
+      options: {
+        redirectTo,
+        queryParams: {
+          access_type: 'offline',
+          prompt: 'select_account',
+        },
+      },
+    });
+    if (error) throw new Error(error.message);
+    return { redirected: true, url: data?.url || null, user: null };
+  }
+
+  const demoGoogleUser = {
+    id: 'demo-google-user',
+    email: 'lector.google@tenkaivault.app',
+    name: 'Lector Google',
+    isDemo: true,
+  };
+  try {
+    localStorage.setItem(DEMO_USER_KEY, JSON.stringify(demoGoogleUser));
+  } catch {
+    // Ignore storage errors
+  }
+  return { redirected: false, url: null, user: demoGoogleUser };
 }
 
 /**
@@ -105,7 +142,10 @@ export async function signInUser({ email, password }) {
     return {
       id: u.id,
       email: u.email || email,
-      name: u.user_metadata?.display_name || email.split('@')[0],
+      name:
+        u.user_metadata?.full_name ||
+        u.user_metadata?.display_name ||
+        email.split('@')[0],
       isDemo: false,
     };
   }
@@ -122,6 +162,21 @@ export async function signInUser({ email, password }) {
     // Ignore
   }
   return demoUser;
+}
+
+/**
+ * Envía un correo de recuperación de contraseña (Supabase) o confirma en modo demo.
+ */
+export async function resetUserPassword(email) {
+  if (supabase) {
+    const redirectTo = `${window.location.origin}${window.location.pathname}`;
+    const { error } = await supabase.auth.resetPasswordForEmail(email, {
+      redirectTo,
+    });
+    if (error) throw new Error(error.message);
+    return { isDemo: false };
+  }
+  return { isDemo: true };
 }
 
 /**

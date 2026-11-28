@@ -30,7 +30,8 @@ import { ComparatorSection, SortOption } from './components/ComparatorSection';
 import { GuidesSection } from './components/GuidesSection';
 import { Footer, LegalTopic } from './components/Footer';
 import { VaultDrawer } from './components/VaultDrawer';
-import { AuthModal, GuideModal, LegalModal, MangaModal } from './components/Modals';
+import { AuthPage } from './components/AuthPage';
+import { GuideModal, LegalModal, MangaModal } from './components/Modals';
 
 const CATALOG = MANGAS as MangaItem[];
 
@@ -97,11 +98,14 @@ export default function App() {
             id: supaUser.id,
             email: supaUser.email || '',
             name:
+              supaUser.user_metadata?.full_name ||
+              supaUser.user_metadata?.name ||
               supaUser.user_metadata?.display_name ||
               (supaUser.email ? supaUser.email.split('@')[0] : 'Lector'),
             isDemo: false,
           };
           setUser(profile);
+          setAuthModal((prev) => (prev.open ? { ...prev, open: false } : prev));
           void loadVaultForUser(profile);
         } else {
           setUser(null);
@@ -240,12 +244,18 @@ export default function App() {
   // BLOQUEO 1: Guardar en Mi Vault exclusivo para usuarios autenticados
   const handleToggleSave = async (manga: MangaItem) => {
     if (!user) {
+      try {
+        sessionStorage.setItem('tenkai_pending_save_id', manga.id);
+      } catch {
+        // Ignore storage errors
+      }
       setAuthModal({
         open: true,
         mode: 'register',
         reasonMessage: `Crea tu cuenta gratis en segundos para guardar "${manga.title}" en Mi Vault y sincronizar tus mangas en la nube.`,
         pendingSaveManga: manga,
       });
+      window.scrollTo({ top: 0 });
       return;
     }
 
@@ -295,14 +305,65 @@ export default function App() {
         'Crea tu cuenta gratis en segundos para desbloquear búsquedas ilimitadas con Google, recomendaciones personalizadas y guardado en la nube.',
       pendingSaveManga: null,
     });
+    window.scrollTo({ top: 0 });
   };
+
+  // Completa el guardado pendiente si el usuario volvió de Google OAuth
+  useEffect(() => {
+    if (!user) return;
+    let pendingId: string | null = null;
+    try {
+      pendingId = sessionStorage.getItem('tenkai_pending_save_id');
+      if (pendingId) sessionStorage.removeItem('tenkai_pending_save_id');
+    } catch {
+      return;
+    }
+    if (!pendingId) return;
+    const pendingManga = CATALOG.find((m) => m.id === pendingId);
+    if (!pendingManga) return;
+
+    void saveMangaToVault({
+      userId: user.id,
+      mangaId: pendingManga.id,
+      mangaTitle: pendingManga.title,
+      coverUrl: liveCovers[pendingManga.malId] || pendingManga.cover,
+      region,
+    })
+      .then((created) => {
+        setSavedRecords((prev) => [created, ...prev.filter((r) => r.manga_id !== pendingManga.id)]);
+        showToast(`¡Bienvenido, ${user.name}! "${pendingManga.title}" se guardó en Mi Vault.`);
+      })
+      .catch(() => {
+        // Ignore silent errors
+      });
+  }, [user, liveCovers, region]);
 
   const handleAuthSuccess = async (profile: UserProfile) => {
     setUser(profile);
     await loadVaultForUser(profile);
 
-    if (authModal.pendingSaveManga) {
-      const pending = authModal.pendingSaveManga;
+    let pending = authModal.pendingSaveManga || null;
+    if (!pending) {
+      try {
+        const pendingId = sessionStorage.getItem('tenkai_pending_save_id');
+        if (pendingId) {
+          pending = CATALOG.find((m) => m.id === pendingId) || null;
+          sessionStorage.removeItem('tenkai_pending_save_id');
+        }
+      } catch {
+        // Ignore
+      }
+    } else {
+      try {
+        sessionStorage.removeItem('tenkai_pending_save_id');
+      } catch {
+        // Ignore
+      }
+    }
+
+    setAuthModal({ open: false, mode: 'login', reasonMessage: null, pendingSaveManga: null });
+
+    if (pending) {
       try {
         const created = await saveMangaToVault({
           userId: profile.id,
@@ -311,7 +372,7 @@ export default function App() {
           coverUrl: liveCovers[pending.malId] || pending.cover,
           region,
         });
-        setSavedRecords((prev) => [created, ...prev.filter((r) => r.manga_id !== pending.id)]);
+        setSavedRecords((prev) => [created, ...prev.filter((r) => r.manga_id !== pending!.id)]);
         showToast(`¡Bienvenido, ${profile.name}! "${pending.title}" se guardó en Mi Vault.`);
         return;
       } catch {
@@ -377,6 +438,25 @@ export default function App() {
     });
   }, [genreFilter, editorialFilter, onlyDeals, sortBy, searchQuery, region]);
 
+  if (authModal.open) {
+    return (
+      <AuthPage
+        mode={authModal.mode}
+        reasonMessage={authModal.reasonMessage}
+        onModeChange={(mode) => setAuthModal((prev) => ({ ...prev, mode }))}
+        onBack={() => {
+          try {
+            sessionStorage.removeItem('tenkai_pending_save_id');
+          } catch {
+            // Ignore
+          }
+          setAuthModal((prev) => ({ ...prev, open: false, pendingSaveManga: null }));
+        }}
+        onAuthSuccess={handleAuthSuccess}
+      />
+    );
+  }
+
   return (
     <div className="flex min-h-screen flex-col bg-[#0B0B14] text-white">
       <Navbar
@@ -384,9 +464,10 @@ export default function App() {
         onRegionChange={handleRegionChange}
         activeNav={activeNav}
         onNavSelect={handleNavSelect}
-        onOpenAuth={(mode) =>
-          setAuthModal({ open: true, mode, reasonMessage: null, pendingSaveManga: null })
-        }
+        onOpenAuth={(mode) => {
+          setAuthModal({ open: true, mode, reasonMessage: null, pendingSaveManga: null });
+          window.scrollTo({ top: 0 });
+        }}
         user={user}
         onLogout={handleLogout}
         savedCount={savedRecords.length}
@@ -476,17 +557,6 @@ export default function App() {
           setOnlyDeals(false);
           scrollToSection('comparativas');
         }}
-      />
-
-      <AuthModal
-        open={authModal.open}
-        mode={authModal.mode}
-        reasonMessage={authModal.reasonMessage}
-        onModeChange={(mode) => setAuthModal((prev) => ({ ...prev, mode }))}
-        onClose={() =>
-          setAuthModal((prev) => ({ ...prev, open: false, pendingSaveManga: null }))
-        }
-        onAuthSuccess={handleAuthSuccess}
       />
 
       <LegalModal topic={legalTopic} onClose={() => setLegalTopic(null)} />

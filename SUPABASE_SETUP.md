@@ -57,3 +57,9 @@ GEMINI_API_KEY=tu_clave_de_google_gemini
 ```
 
 > **Nota de Auth:** Si quieres que los usuarios entren inmediatamente al registrarse sin confirmar correo electrónico, desactiva **Confirm email** en **Authentication → Providers → Email** dentro de Supabase.
+
+## 3. Activar el botón rápido de Google (OAuth)
+
+1. En Supabase ve a **Authentication → Providers → Google** y activa **Enable Sign in with Google**.
+2. Pega tu **Client ID** y **Client Secret** obtenidos en Google Cloud Console.
+3. En **Authentication → URL Configuration → Redirect URLs**, añade la URL de tu sitio (por ejemplo `https://tu-app.vercel.app` o `https://tu-usuario.github.io/tenkai-vault/`).
