@@ -7,7 +7,14 @@ import {
   Sparkles,
   Tag,
 } from 'lucide-react';
-import { REGIONS, formatPrice, getBestOffer } from '../data/mangas.js';
+import {
+  CATALOG_VERIFIED_AT,
+  REGIONS,
+  formatPrice,
+  formatVerifiedDate,
+  getBestOffer,
+  getOfferBreakdown,
+} from '../data/mangas.js';
 import { Editorial, Genre, MangaItem, RegionCode } from '../types/manga';
 import { MangaCoverArt } from './MangaCoverArt';
 
@@ -77,9 +84,13 @@ export function ComparatorSection({
             Compara precios en tiendas oficiales
           </h2>
           <p className="mt-1.5 text-xs text-[#9CA3AF] sm:text-sm">
-            {regionConfig.storesNote}. Mostrando{' '}
+            {regionConfig.storesNote}. Catálogo verificado el{' '}
+            <span className="font-medium text-gray-200">
+              {formatVerifiedDate(CATALOG_VERIFIED_AT)}
+            </span>
+            . Mostrando{' '}
             <span className="font-mono-nums font-semibold text-white">{mangas.length}</span>{' '}
-            {mangas.length === 1 ? 'título disponible' : 'títulos disponibles'}.
+            {mangas.length === 1 ? 'edición disponible' : 'ediciones disponibles'}.
           </p>
         </div>
 
@@ -208,8 +219,8 @@ export function ComparatorSection({
         <motion.div layout className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2 xl:grid-cols-3">
           <AnimatePresence mode="popLayout">
             {mangas.map((manga) => {
-              const offers = [...manga.offers[region]].sort((a, b) => a.price - b.price);
-              const { bestOffer, maxDiscountPct } = getBestOffer(manga, region);
+              const { bestOffer, maxDiscountPct, sortedOffers } = getBestOffer(manga, region);
+              const bestBreakdown = getOfferBreakdown(bestOffer);
               const isSaved = savedIds.includes(manga.id);
 
               return (
@@ -284,14 +295,26 @@ export function ComparatorSection({
                             </span>
                             <span>{manga.volumeLabel}</span>
                           </p>
+                          <p className="mt-0.5 truncate text-[11px] text-violet-200/80">
+                            {manga.editionName}
+                          </p>
                           <p className="mt-0.5 truncate text-xs text-gray-400">{manga.author}</p>
                         </div>
 
                         <div className="mt-3 flex items-baseline justify-between gap-2 border-t border-white/10 pt-2.5">
                           <div>
-                            <span className="block text-[11px] text-[#9CA3AF]">Desde</span>
+                            <span className="block text-[11px] text-[#9CA3AF]">
+                              {bestBreakdown.hasKnownTotal
+                                ? 'Mejor total conocido'
+                                : 'Desde (producto)'}
+                            </span>
                             <span className="font-mono-nums text-base font-bold text-white sm:text-lg">
-                              {formatPrice(bestOffer.price, region)}
+                              {formatPrice(
+                                bestBreakdown.hasKnownTotal && bestBreakdown.totalPrice !== null
+                                  ? bestBreakdown.totalPrice
+                                  : bestOffer.price,
+                                region
+                              )}
                             </span>
                           </div>
                           {maxDiscountPct > 0 && (
@@ -306,8 +329,9 @@ export function ComparatorSection({
                     {/* Mini-tabla comparativa de tiendas oficiales */}
                     <div className="mt-4 overflow-hidden rounded-xl border border-white/10 bg-[#0B0B14]/75">
                       <div className="divide-y divide-white/[0.07]">
-                        {offers.map((offer, index) => {
+                        {sortedOffers.map((offer, index) => {
                           const isBest = index === 0;
+                          const breakdown = getOfferBreakdown(offer);
                           return (
                             <div
                               key={offer.store}
@@ -332,7 +356,7 @@ export function ComparatorSection({
                                   </span>
                                 </div>
                                 <p className="truncate text-[11px] text-[#9CA3AF]">
-                                  {offer.shipping}
+                                  {offer.shipping} · Verif. {formatVerifiedDate(offer.verifiedAt)}
                                 </p>
                               </div>
 
@@ -344,11 +368,16 @@ export function ComparatorSection({
                                     </span>
                                   )}
                                   <span
-                                    className={`font-mono-nums text-xs font-bold ${
+                                    className={`font-mono-nums block text-xs font-bold ${
                                       isBest ? 'text-emerald-300' : 'text-gray-200'
                                     }`}
                                   >
-                                    {formatPrice(offer.price, region)}
+                                    {formatPrice(breakdown.productPrice, region)}
+                                  </span>
+                                  <span className="font-mono-nums block text-[10px] text-[#9CA3AF]">
+                                    {breakdown.hasKnownTotal && breakdown.totalPrice !== null
+                                      ? `Total: ${formatPrice(breakdown.totalPrice, region)}`
+                                      : 'Envío aparte'}
                                   </span>
                                 </div>
 
@@ -356,15 +385,16 @@ export function ComparatorSection({
                                   href={offer.url}
                                   target="_blank"
                                   rel="sponsored noopener noreferrer"
+                                  aria-label={`Comprar ${manga.title} (${manga.editionName}, ${manga.volumeLabel}) en ${offer.store}`}
                                   onClick={() => onTrackOfferClick(manga.title, offer.store)}
-                                  className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-all whitespace-nowrap ${
+                                  className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
                                     isBest
                                       ? 'bg-[#7C3AED] text-white shadow-[0_0_14px_rgba(124,58,237,0.4)] hover:bg-[#6D28D9]'
                                       : 'border border-white/10 bg-white/5 text-gray-200 hover:border-violet-400/40 hover:text-white'
                                   }`}
                                 >
                                   <span>Ver oferta</span>
-                                  <ArrowUpRight className="h-3 w-3" />
+                                  <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
                                 </a>
                               </div>
                             </div>

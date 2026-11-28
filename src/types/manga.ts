@@ -6,13 +6,20 @@ export interface StoreOffer {
   store: string;
   price: number;
   originalPrice?: number;
+  /** Coste de envío numérico si se conoce (0 = envío gratis); null si depende del pedido o zona */
+  shippingCost: number | null;
   shipping: string;
   inStock: boolean;
+  verifiedAt: string;
   url: string;
 }
 
 export interface MangaItem {
   id: string;
+  seriesId: string;
+  seriesTitle: string;
+  editionName: string;
+  volumeNumber: number;
   malId: number;
   title: string;
   japaneseTitle: string;
@@ -27,6 +34,7 @@ export interface MangaItem {
   accentColor: string;
   badge: string;
   popularity: number;
+  verifiedAt: string;
   synopsis: string;
   offers: Record<RegionCode, StoreOffer[]>;
 }
@@ -67,8 +75,9 @@ export interface SavedMangaRecord {
 export interface GroundedStoreOffer {
   store: string;
   priceText: string;
+  priceVerified: boolean;
   shipping: string;
-  inStock: boolean;
+  inStock: boolean | null;
   buyUrl: string;
   isDirectGrounded: boolean;
 }
@@ -107,4 +116,3 @@ export interface MangaSearchResult {
   isDemoMode: boolean;
   demoReason?: string;
 }
-

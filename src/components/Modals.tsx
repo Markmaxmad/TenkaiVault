@@ -7,7 +7,13 @@ import {
   ShieldCheck,
   X,
 } from 'lucide-react';
-import { REGIONS, formatPrice, getBestOffer } from '../data/mangas.js';
+import {
+  REGIONS,
+  formatPrice,
+  formatVerifiedDate,
+  getBestOffer,
+  getOfferBreakdown,
+} from '../data/mangas.js';
 import { BuyingGuide, Genre, MangaItem, RegionCode } from '../types/manga';
 import { MangaCoverArt } from './MangaCoverArt';
 import { LegalTopic } from './Footer';
@@ -47,8 +53,8 @@ export function MangaModal({
 
   if (!manga) return null;
 
-  const offers = [...manga.offers[region]].sort((a, b) => a.price - b.price);
-  const { bestOffer, maxDiscountPct } = getBestOffer(manga, region);
+  const { bestOffer, maxDiscountPct, sortedOffers } = getBestOffer(manga, region);
+  const bestBreakdown = getOfferBreakdown(bestOffer);
 
   return (
     <div
@@ -104,7 +110,7 @@ export function MangaModal({
               {manga.title} — {manga.volumeLabel}
             </h2>
             <p className="mt-1 text-xs text-[#9CA3AF]">
-              Autor: {manga.author} · {manga.format} · {manga.pages} págs.
+              {manga.editionName} · Autor: {manga.author} · {manga.format} · {manga.pages} págs.
             </p>
 
             <p className="mt-3 text-sm leading-relaxed text-gray-300">{manga.synopsis}</p>
@@ -115,11 +121,17 @@ export function MangaModal({
                   Comparativa de tiendas ({REGIONS[region].flag} {REGIONS[region].label})
                 </p>
                 <p className="text-[11px] text-[#9CA3AF]">
-                  Mejor precio actual:{' '}
+                  {bestBreakdown.hasKnownTotal ? 'Mejor total conocido:' : 'Menor precio base:'}{' '}
                   <span className="font-mono-nums font-bold text-emerald-300">
-                    {formatPrice(bestOffer.price, region)}
+                    {formatPrice(
+                      bestBreakdown.hasKnownTotal && bestBreakdown.totalPrice !== null
+                        ? bestBreakdown.totalPrice
+                        : bestOffer.price,
+                      region
+                    )}
                   </span>
-                  {maxDiscountPct > 0 && ` (-${maxDiscountPct}%)`}
+                  {maxDiscountPct > 0 && ` (-${maxDiscountPct}%)`} · Verif.{' '}
+                  {formatVerifiedDate(manga.verifiedAt)}
                 </p>
               </div>
 
@@ -143,8 +155,9 @@ export function MangaModal({
 
             <div className="mt-3 overflow-hidden rounded-xl border border-white/10 bg-[#0B0B14]">
               <div className="divide-y divide-white/[0.07]">
-                {offers.map((offer, idx) => {
+                {sortedOffers.map((offer, idx) => {
                   const isBest = idx === 0;
+                  const breakdown = getOfferBreakdown(offer);
                   return (
                     <div
                       key={offer.store}
@@ -154,18 +167,21 @@ export function MangaModal({
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                          {isBest && <Check className="h-4 w-4 shrink-0 text-emerald-400" />}
+                          {isBest && (
+                            <Check className="h-4 w-4 shrink-0 text-emerald-400" aria-hidden="true" />
+                          )}
                           <span className="truncate text-sm font-semibold text-white">
                             {offer.store}
                           </span>
                           {isBest && (
                             <span className="hidden text-[11px] font-semibold text-emerald-300 sm:inline">
-                              Mejor opción
+                              {breakdown.hasKnownTotal ? 'Mejor total conocido' : 'Mejor precio base'}
                             </span>
                           )}
                         </div>
                         <p className="truncate text-xs text-[#9CA3AF]">
-                          {offer.shipping} · {offer.inStock ? 'En stock' : 'Consultar stock'}
+                          {offer.shipping} · {offer.inStock ? 'En stock' : 'Consultar stock'} ·
+                          Verif. {formatVerifiedDate(offer.verifiedAt)}
                         </p>
                       </div>
 
@@ -176,8 +192,13 @@ export function MangaModal({
                               {formatPrice(offer.originalPrice, region)}
                             </span>
                           )}
-                          <span className="font-mono-nums text-sm font-bold text-white sm:text-base">
-                            {formatPrice(offer.price, region)}
+                          <span className="font-mono-nums block text-sm font-bold text-white sm:text-base">
+                            Producto: {formatPrice(breakdown.productPrice, region)}
+                          </span>
+                          <span className="font-mono-nums block text-[11px] text-[#9CA3AF]">
+                            {breakdown.hasKnownTotal && breakdown.totalPrice !== null
+                              ? `Total: ${formatPrice(breakdown.totalPrice, region)}`
+                              : 'Envío aparte'}
                           </span>
                         </div>
 
@@ -185,15 +206,16 @@ export function MangaModal({
                           href={offer.url}
                           target="_blank"
                           rel="sponsored noopener noreferrer"
+                          aria-label={`Comprar ${manga.title} (${manga.editionName}, ${manga.volumeLabel}) en ${offer.store}`}
                           onClick={() => onTrackOfferClick(manga.title, offer.store)}
-                          className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all whitespace-nowrap ${
+                          className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
                             isBest
                               ? 'bg-[#7C3AED] text-white shadow-[0_0_18px_rgba(124,58,237,0.45)] hover:bg-[#6D28D9]'
                               : 'border border-white/15 bg-white/5 text-white hover:border-violet-400/50'
                           }`}
                         >
                           <span>Ver oferta</span>
-                          <ArrowUpRight className="h-3.5 w-3.5" />
+                          <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
                         </a>
                       </div>
                     </div>

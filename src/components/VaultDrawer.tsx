@@ -145,8 +145,8 @@ export function VaultDrawer({
                               </p>
                             )}
                             <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-violet-300">
-                              {catalogMatch ? 'Ver comparativa' : 'Buscar precios hoy'}{' '}
-                              <ExternalLink className="h-3 w-3" />
+                              {catalogMatch ? 'Ver comparativa' : 'Buscar ediciones y tiendas'}{' '}
+                              <ExternalLink className="h-3 w-3" aria-hidden="true" />
                             </span>
                           </div>
                         </button>

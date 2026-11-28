@@ -5,8 +5,9 @@ export type ServerRegionCode = 'ES' | 'MX' | 'LATAM';
 export interface ServerStoreOffer {
   store: string;
   priceText: string;
+  priceVerified: boolean;
   shipping: string;
-  inStock: boolean;
+  inStock: boolean | null;
   buyUrl: string;
   isDirectGrounded: boolean;
 }
@@ -430,11 +431,19 @@ const RESPONSE_SCHEMA = {
               type: Type.OBJECT,
               properties: {
                 store: { type: Type.STRING },
-                priceText: { type: Type.STRING },
+                priceText: {
+                  type: Type.STRING,
+                  description:
+                    'Precio exacto SOLO si aparece confirmado en Google Search; de lo contrario "Precio no verificado — consultar en tienda".',
+                },
+                priceVerified: {
+                  type: Type.BOOLEAN,
+                  description: 'true solo si Google Search confirmó ese precio exacto en esa tienda.',
+                },
                 shipping: { type: Type.STRING },
-                inStock: { type: Type.BOOLEAN },
+                inStock: { type: Type.BOOLEAN, nullable: true },
               },
-              required: ['store', 'priceText', 'shipping', 'inStock'],
+              required: ['store', 'priceText', 'priceVerified', 'shipping'],
             },
           },
         },
@@ -479,8 +488,9 @@ interface RawGeminiResult {
     stores?: Array<{
       store?: string;
       priceText?: string;
+      priceVerified?: boolean;
       shipping?: string;
-      inStock?: boolean;
+      inStock?: boolean | null;
     }>;
   }>;
   relatedQueries?: string[];
@@ -550,12 +560,13 @@ export async function executeMangaSearch(
       },
     });
 
-    const systemInstruction = `Eres el motor de búsqueda especializado de Tenkai Vault para manga (Shonen, Deportes/Spokon, Seinen y cualquier manga oficial).
-Usa SIEMPRE Google Search para obtener precios ACTUALIZADOS, editoriales oficiales en español y disponibilidad en tiendas de ${regionInfo.label} (${regionInfo.currency}).
-REGLAS DE PRECISIÓN:
-- Si el usuario busca un tomo específico (por ejemplo "manga naruto vol. 5" o "Blue Lock tomo 12"), devuelve EXACTAMENTE 1 elemento en "results" enfocado en ese tomo específico (con volumeNumber correcto, sinopsis de ese tomo y precios reales del tomo en ${regionInfo.currency}).
-- Si pide recomendaciones (ej. "mangas parecidos a Blue Lock"), devuelve 3 o 4 mangas recomendados con precios actuales en ${regionInfo.currency}.
-- En "stores" incluye entre 3 y 4 librerías confiables para ${regionInfo.label} (prioriza: ${regionInfo.stores}) con precios realistas y actualizados en ${regionInfo.currency}.`;
+    const systemInstruction = `Eres un complemento de búsqueda externo para Tenkai Vault (títulos fuera del catálogo principal).
+REGLAS ESTRICTAS DE HONESTIDAD Y PRECISIÓN:
+- NO inventes precios, disponibilidad, editoriales, tomos ni enlaces.
+- Solo incluye un precio en "priceText" y marca "priceVerified": true si ese precio exacto para ${regionInfo.label} (${regionInfo.currency}) aparece confirmado en los resultados de Google Search.
+- Si NO encuentras un precio confirmado para una tienda o edición, escribe exactamente "Precio no verificado — consultar en tienda" y marca "priceVerified": false (e "inStock": null si no conoces disponibilidad).
+- Nunca mezcles monedas ni países; responde solo en ${regionInfo.currency} para ${regionInfo.label}.
+- Si pide un tomo específico (ej. "Vagabond vol. 3"), devuelve ese tomo; si pide recomendaciones, devuelve hasta 3 obras separadas.`;
 
     const prompt = `Consulta del usuario: "${query}"
 Región: ${regionInfo.label} (${regionInfo.currency})
@@ -614,20 +625,21 @@ Busca en Google precios vigentes hoy, editorial en español y disponibilidad.`;
             {
               seriesTitle: parsedHint.seriesHint,
               volumeNumber: parsedHint.volumeNumber,
-              volumeLabel: parsedHint.volumeNumber ? `Vol. ${parsedHint.volumeNumber}` : 'Serie / Tomo 1',
-              author: 'Ver fuentes verificadas',
+              volumeLabel: parsedHint.volumeNumber ? `Vol. ${parsedHint.volumeNumber}` : 'Edición por confirmar',
+              author: 'Consultar ficha en tienda',
               genre: 'Manga',
-              editorialEs: region === 'ES' ? 'Planeta / Norma / Ivrea' : 'Panini / Ivrea',
+              editorialEs: 'Editorial por confirmar en tienda',
               totalVolumes: 'Consultar edición',
-              editionType: 'Tankobon oficial',
-              synopsis: (response.text || `Resultados actualizados para ${query}.`).slice(0, 320),
-              updatedPriceSummary: 'Consultar tiendas',
-              bestPriceText: 'Ver oferta',
+              editionType: 'Edición por confirmar',
+              synopsis: (response.text || `Búsqueda externa para ${query}.`).slice(0, 320),
+              updatedPriceSummary: 'Precio no verificado',
+              bestPriceText: 'Consultar en tienda',
               stores: regionInfo.stores.split(',').map((s) => ({
                 store: s.trim(),
-                priceText: 'Ver precio actual',
-                shipping: 'Envío disponible',
-                inStock: true,
+                priceText: 'Precio no verificado — consultar en tienda',
+                priceVerified: false,
+                shipping: 'Consultar envío en tienda',
+                inStock: null,
               })),
             },
           ];
@@ -649,20 +661,27 @@ Busca en Google precios vigentes hoy, editorial en español y disponibilidad.`;
             ? item.stores
             : defaultStores.map((name) => ({
                 store: name,
-                priceText: item.bestPriceText || 'Consultar',
+                priceText: 'Precio no verificado — consultar en tienda',
+                priceVerified: false as boolean | undefined,
                 shipping: 'Consultar envío en tienda',
-                inStock: true,
+                inStock: null as boolean | null | undefined,
               }));
 
         const stores: ServerStoreOffer[] = storeList.slice(0, 4).map((st) => {
           const storeName = (st.store || 'Librería oficial').trim();
           const directUrl = matchGroundedStoreUrl(storeName, sources);
+          const verified = Boolean(st.priceVerified && st.priceText && !st.priceText.toLowerCase().includes('no verificado'));
           return {
             store: storeName,
-            priceText: (st.priceText || item.bestPriceText || 'Consultar').trim(),
-            shipping: (st.shipping || 'Disponible en tienda').trim(),
-            inStock: typeof st.inStock === 'boolean' ? st.inStock : true,
-            buyUrl: directUrl || buildStoreSearchUrl(storeName, seriesTitle, volumeNum, region),
+            priceText: verified
+              ? (st.priceText || '').trim()
+              : 'Precio no verificado — consultar en tienda',
+            priceVerified: verified,
+            shipping: (st.shipping || 'Envío según condiciones de tienda').trim(),
+            inStock: typeof st.inStock === 'boolean' ? st.inStock : null,
+            buyUrl:
+              sanitizeUrl(directUrl) ||
+              buildStoreSearchUrl(storeName, seriesTitle, volumeNum, region),
             isDirectGrounded: Boolean(directUrl),
           };
         });
