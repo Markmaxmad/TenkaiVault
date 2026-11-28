@@ -27,8 +27,8 @@ export function Footer({ onNavSelect, onOpenLegal }: FooterProps) {
 
             <p className="mt-3.5 text-xs leading-relaxed text-[#9CA3AF] sm:text-sm">
               Tenkai Vault participa en programas de afiliados y puede recibir una comisión sin costo
-              extra para ti. Comparamos ediciones oficiales de Deportes (Spokon) y Shonen en
-              España, México y Latinoamérica.
+              extra para ti. Comparamos ediciones oficiales de Deportes (Spokon), Shonen, Comedia
+              romántica y Seinen en España, México y Latinoamérica.
             </p>
           </div>
 
@@ -64,6 +64,24 @@ export function Footer({ onNavSelect, onOpenLegal }: FooterProps) {
                     className="min-h-[28px] text-left hover:text-white transition-colors"
                   >
                     Shonen Imprescindibles
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => onNavSelect('comedia-romantica')}
+                    className="min-h-[28px] text-left hover:text-white transition-colors"
+                  >
+                    Comedia romántica
+                  </button>
+                </li>
+                <li>
+                  <button
+                    type="button"
+                    onClick={() => onNavSelect('seinen')}
+                    className="min-h-[28px] text-left hover:text-white transition-colors"
+                  >
+                    Seinen destacados
                   </button>
                 </li>
                 <li>

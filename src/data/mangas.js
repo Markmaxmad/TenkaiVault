@@ -57,38 +57,232 @@ export const SERIES_ALIASES = {
     'Naruto Uzumaki',
     'Naruto Shippuden',
     'Naruto Jump Remix',
+    'Naruto Box Set',
   ],
-  'blue-lock': ['Blue Lock', 'Bluelock', 'BlueLock'],
+  'hunter-x-hunter': [
+    'Hunter x Hunter',
+    'HunterxHunter',
+    'Hunter × Hunter',
+    'HxH',
+    'Cazador X',
+    'Hanta Hanta',
+  ],
+  'blue-lock': ['Blue Lock', 'Bluelock', 'BlueLock', 'Blue Lock Pack'],
   haikyu: [
     'Haikyu!!',
     'Haikyu',
     'Haikyuu',
     'Haikyuu!!',
     'Haikyu Los Ases del Voley',
+    'Los ases del voley',
+    'Hq',
   ],
   'slam-dunk': [
     'Slam Dunk',
     'SlamDunk',
     'Slam Dunk Kanzenban',
     'Slam Dunk Tankobon',
+    'Sakuragi',
   ],
   'hajime-no-ippo': [
     'Hajime no Ippo',
     'Ippo',
     'Espiritu de Lucha',
+    'Fighting Spirit',
   ],
-  'ao-ashi': ['Ao Ashi', 'Aoashi'],
-  'one-piece': ['One Piece', 'Onepiece', 'One Piece 3 en 1'],
-  'jujutsu-kaisen': ['Jujutsu Kaisen', 'Jujutsu', 'JJK'],
-  'dragon-ball-super': ['Dragon Ball Super', 'Dragon Ball', 'DB Super', 'DBS'],
-  'chainsaw-man': ['Chainsaw Man', 'Chainsawman', 'CSM'],
+  'ao-ashi': ['Ao Ashi', 'Aoashi', 'Ashito'],
+  'one-piece': [
+    'One Piece',
+    'Onepiece',
+    'One Piece 3 en 1',
+    'One Piece Box Set',
+    'Luffy',
+  ],
+  'jujutsu-kaisen': ['Jujutsu Kaisen', 'Jujutsu', 'JJK', 'Jujutsu Kaisen 0'],
+  'dragon-ball-super': ['Dragon Ball Super', 'Dragon Ball', 'DB Super', 'DBS', 'Goku'],
+  'chainsaw-man': ['Chainsaw Man', 'Chainsawman', 'CSM', 'El hombre motosierra'],
   'my-hero-academia': [
     'My Hero Academia',
     'Boku no Hero Academia',
     'Boku no Hero',
     'MHA',
     'BNHA',
+    'My Hero',
   ],
+  'kaguya-sama': [
+    'Kaguya-sama',
+    'Kaguya-sama: Love is War',
+    'Kaguya sama',
+    'Love is War',
+    'El amor es una guerra',
+  ],
+  horimiya: ['Horimiya', 'Hori-san to Miyamura-kun', 'Hori y Miyamura'],
+  'komi-san': [
+    'Komi-san',
+    'Komi-san no puede comunicarse',
+    'Komi Can\'t Communicate',
+    'Komi san',
+    'Komi no puede comunicarse',
+  ],
+  'sono-bisque-doll': [
+    'Sono Bisque Doll',
+    'My Dress-Up Darling',
+    'Dress-Up Darling',
+    'Bisque Doll',
+  ],
+  berserk: ['Berserk', 'Berserk Maximum', 'Guts', 'La espada negra'],
+  'vinland-saga': ['Vinland Saga', 'Vinland', 'Thorfinn'],
+};
+
+/**
+ * Metadatos editoriales verificados por serie (año de estreno del manga, estado,
+ * total de tomos publicados, valoración y guía de inicio para coleccionar).
+ */
+export const SERIES_METADATA = {
+  naruto: {
+    releaseYear: 1999,
+    publicationStatus: 'Finalizado',
+    totalVolumesLabel: '72 tomos (completa)',
+    communityScore: 9.4,
+    starterGuide:
+      'Empieza por el Tankōbon Tomo #1 si buscas una lectura manejable, o elige la edición Jump Remix (3 en 1) para ahorrar por capítulo al coleccionar la serie completa.',
+  },
+  'hunter-x-hunter': {
+    releaseYear: 1998,
+    publicationStatus: 'En pausa',
+    totalVolumesLabel: '38 tomos publicados',
+    communityScore: 9.7,
+    starterGuide:
+      'Ideal empezar con el Tankōbon Tomo #1 (Examen del Cazador) en la edición de Panini; si ya conoces el inicio, el Tomo #11 abre el arco de Ciudad Yorknew.',
+  },
+  'blue-lock': {
+    releaseYear: 2018,
+    publicationStatus: 'En emisión',
+    totalVolumesLabel: '30+ tomos en publicación',
+    communityScore: 9.3,
+    starterGuide:
+      'Arranca con el Tankōbon Tomo #1 y aprovecha los packs de inicio o envío gratis por carrito en tu librería local para encadenar los tres primeros volúmenes.',
+  },
+  haikyu: {
+    releaseYear: 2012,
+    publicationStatus: 'Finalizado',
+    totalVolumesLabel: '45 tomos (completa)',
+    communityScore: 9.6,
+    starterGuide:
+      'Comienza con el Tomo #1 en formato Tankōbon; al ser una serie cerrada de 45 volúmenes, conviene comparar packs promocionales antes de comprar tomos sueltos.',
+  },
+  'slam-dunk': {
+    releaseYear: 1990,
+    publicationStatus: 'Finalizado',
+    totalVolumesLabel: '20 tomos (Ed. Kanzenban) / 31 Tankōbon',
+    communityScore: 9.8,
+    starterGuide:
+      'Para coleccionistas recomendamos directamente la Edición Kanzenban Tomo #1 por su formato grande, papel de alto gramaje y páginas a color originales.',
+  },
+  'hajime-no-ippo': {
+    releaseYear: 1989,
+    publicationStatus: 'En emisión',
+    totalVolumesLabel: '140+ tomos (edición doble en español)',
+    communityScore: 9.5,
+    starterGuide:
+      'La edición doble (2 en 1) reúne dos volúmenes japoneses por entrega, siendo la puerta de entrada más rentable para seguir una serie tan longeva.',
+  },
+  'ao-ashi': {
+    releaseYear: 2015,
+    publicationStatus: 'En emisión',
+    totalVolumesLabel: '37+ tomos publicados',
+    communityScore: 9.1,
+    starterGuide:
+      'Empieza por el Tankōbon Tomo #1 en edición oficial de Norma/Panini para descubrir desde el inicio las pruebas de ingreso de Ashito Aoi.',
+  },
+  'one-piece': {
+    releaseYear: 1997,
+    publicationStatus: 'En emisión',
+    totalVolumesLabel: '110+ tomos publicados',
+    communityScore: 9.7,
+    starterGuide:
+      'Si empiezas desde cero, la edición 3 en 1 reduce drásticamente el precio por tomo frente al Tankōbon individual en la saga del East Blue.',
+  },
+  'jujutsu-kaisen': {
+    releaseYear: 2018,
+    publicationStatus: 'Finalizado',
+    totalVolumesLabel: '30 tomos (completa)',
+    communityScore: 9.2,
+    starterGuide:
+      'Puedes iniciar tanto por el Tomo #1 como por el Tomo #0 (precuela directa de Yuta Okkotsu) en edición Tankōbon.',
+  },
+  'dragon-ball-super': {
+    releaseYear: 2015,
+    publicationStatus: 'En emisión',
+    totalVolumesLabel: '23+ tomos publicados',
+    communityScore: 8.9,
+    starterGuide:
+      'Comienza por el Tankōbon Tomo #1 si quieres seguir la trama dibujada por Toyotaro supervisada por Akira Toriyama tras la saga de Majin Buu.',
+  },
+  'chainsaw-man': {
+    releaseYear: 2018,
+    publicationStatus: 'En emisión',
+    totalVolumesLabel: '18+ tomos (Parte 1: tomos 1–11)',
+    communityScore: 9.3,
+    starterGuide:
+      'Ideal empezar con el Tomo #1; los primeros 11 tomos forman una primera parte autoconclusiva perfecta para coleccionar de principio a fin.',
+  },
+  'my-hero-academia': {
+    releaseYear: 2014,
+    publicationStatus: 'Finalizado',
+    totalVolumesLabel: '42 tomos (completa)',
+    communityScore: 9.0,
+    starterGuide:
+      'Empieza con el Tankōbon Tomo #1 comparando ofertas con envío incluido para conseguir el mejor precio desde el primer volumen de la U.A.',
+  },
+  'kaguya-sama': {
+    releaseYear: 2015,
+    publicationStatus: 'Finalizado',
+    totalVolumesLabel: '28 tomos (completa)',
+    communityScore: 9.4,
+    starterGuide:
+      'Comienza con el Tomo #1 en edición Tankōbon con sobrecubierta; al estar terminada en 28 tomos, es una comedia romántica muy agradecida de completar.',
+  },
+  horimiya: {
+    releaseYear: 2011,
+    publicationStatus: 'Finalizado',
+    totalVolumesLabel: '16 tomos (completa)',
+    communityScore: 9.1,
+    starterGuide:
+      'Con solo 16 tomos en formato Tankōbon, empezar por el Tomo #1 te permite reunir toda la colección sin ocupar demasiado espacio ni presupuesto.',
+  },
+  'komi-san': {
+    releaseYear: 2016,
+    publicationStatus: 'En emisión',
+    totalVolumesLabel: '35+ tomos publicados',
+    communityScore: 8.9,
+    starterGuide:
+      'Empieza con el Tomo #1 de Ivrea/Panini para conocer los primeros capítulos cortos y la dinámica de Komi y Tadano.',
+  },
+  'sono-bisque-doll': {
+    releaseYear: 2018,
+    publicationStatus: 'En emisión',
+    totalVolumesLabel: '14+ tomos publicados',
+    communityScore: 9.2,
+    starterGuide:
+      'Arranca por el Tankōbon Tomo #1; su ritmo ligero y pocos tomos publicados la convierten en una compra sencilla para empezar hoy mismo.',
+  },
+  berserk: {
+    releaseYear: 1989,
+    publicationStatus: 'En emisión',
+    totalVolumesLabel: '42 tomos estándar / 21 Maximum',
+    communityScore: 9.9,
+    starterGuide:
+      'La Edición Maximum (2 en 1) en gran formato ofrece la mejor relación calidad-precio para apreciar el trazo detallado de Kentaro Miura.',
+  },
+  'vinland-saga': {
+    releaseYear: 2005,
+    publicationStatus: 'En emisión',
+    totalVolumesLabel: '28 tomos estándar / 14 dobles',
+    communityScore: 9.6,
+    starterGuide:
+      'Recomendamos empezar por el Tomo #1 en edición Cartoné doble (2 en 1) para leer todo el prólogo vikingo con encuadernación resistente.',
+  },
 };
 
 /**
@@ -144,6 +338,10 @@ export function getOfferBreakdown(offer) {
  */
 export function sortOffersByTotal(offers) {
   return [...offers].sort((a, b) => {
+    if (Boolean(a.inStock) !== Boolean(b.inStock)) {
+      return a.inStock ? -1 : 1;
+    }
+
     const ba = getOfferBreakdown(a);
     const bb = getOfferBreakdown(b);
 
@@ -181,6 +379,211 @@ export function getBestOffer(manga, region) {
 
   return { bestOffer, maxDiscountPct, sortedOffers: sorted };
 }
+
+/**
+ * Clasifica un tomo o edición dentro de las categorías de formato del comparador.
+ * @param {any} manga
+ * @returns {'Tomo individual' | 'Pack inicio' | 'Box Set' | 'Edición coleccionista'}
+ */
+export function classifyMangaFormat(manga) {
+  const combined = `${manga.editionName || ''} ${manga.format || ''} ${manga.volumeLabel || ''}`.toLowerCase();
+  if (combined.includes('box set') || combined.includes('cofre')) {
+    return 'Box Set';
+  }
+  if (combined.includes('pack inicio') || combined.includes('pack')) {
+    return 'Pack inicio';
+  }
+  if (
+    combined.includes('kanzenban') ||
+    combined.includes('maximum') ||
+    combined.includes('cartoné') ||
+    combined.includes('cartone') ||
+    combined.includes('3 en 1') ||
+    combined.includes('2 en 1') ||
+    combined.includes('ómnibus') ||
+    combined.includes('omnibus') ||
+    combined.includes('remix')
+  ) {
+    return 'Edición coleccionista';
+  }
+  return 'Tomo individual';
+}
+
+/**
+ * Comprueba si un artículo coincide con el filtro de formato seleccionado.
+ * @param {any} manga
+ * @param {'Todos' | 'Tomo individual' | 'Pack inicio' | 'Box Set' | 'Edición coleccionista'} formatFilter
+ */
+export function matchesFormatFilter(manga, formatFilter) {
+  if (!formatFilter || formatFilter === 'Todos') return true;
+  const category = classifyMangaFormat(manga);
+  if (formatFilter === 'Pack inicio') {
+    const combined = `${manga.editionName || ''} ${manga.format || ''}`.toLowerCase();
+    return category === 'Pack inicio' || combined.includes('3 en 1') || combined.includes('2 en 1');
+  }
+  return category === formatFilter;
+}
+
+/**
+ * Devuelve los umbrales y etiquetas de presupuesto máximo según país/moneda.
+ * @param {'ES' | 'MX' | 'LATAM'} region
+ */
+export function getBudgetPresetLabels(region) {
+  if (region === 'ES') {
+    return {
+      budgetLabel: 'Hasta 9 €',
+      midLabel: 'Hasta 20 €',
+      budgetMax: 9,
+      midMax: 20,
+    };
+  }
+  if (region === 'MX') {
+    return {
+      budgetLabel: 'Hasta $160 MXN',
+      midLabel: 'Hasta $400 MXN',
+      budgetMax: 160,
+      midMax: 400,
+    };
+  }
+  return {
+    budgetLabel: 'Hasta $11 USD',
+    midLabel: 'Hasta $24 USD',
+    budgetMax: 11,
+    midMax: 24,
+  };
+}
+
+/**
+ * Evalúa si un tomo cumple con el presupuesto máximo seleccionado para la región.
+ * @param {any} manga
+ * @param {'all' | 'budget' | 'mid'} budgetFilter
+ * @param {'ES' | 'MX' | 'LATAM'} region
+ */
+export function matchesBudgetFilter(manga, budgetFilter, region) {
+  if (!budgetFilter || budgetFilter === 'all') return true;
+  const { bestOffer } = getBestOffer(manga, region);
+  const breakdown = getOfferBreakdown(bestOffer);
+  const effectivePrice = breakdown.totalPrice ?? bestOffer.price;
+  const { budgetMax, midMax } = getBudgetPresetLabels(region);
+  if (budgetFilter === 'budget') return effectivePrice <= budgetMax;
+  if (budgetFilter === 'mid') return effectivePrice <= midMax;
+  return true;
+}
+
+/**
+ * Afinidades editoriales curadas para recomendar mangas sin spoilers.
+ * @type {Record<string, Array<{ seriesId: string; reason: string }>>}
+ */
+export const RELATED_SERIES_GRAPH = {
+  naruto: [
+    { seriesId: 'hunter-x-hunter', reason: 'Mismo género: Shonen táctico y exámenes épicos' },
+    { seriesId: 'one-piece', reason: 'Clásico imprescindible de aventura y sueños' },
+    { seriesId: 'jujutsu-kaisen', reason: 'Energía maldita heredada de los grandes shonen' },
+    { seriesId: 'my-hero-academia', reason: 'Ideal si buscas superación y academias de élite' },
+  ],
+  'hunter-x-hunter': [
+    { seriesId: 'jujutsu-kaisen', reason: 'Combates estratégicos inspirados en el Nen' },
+    { seriesId: 'naruto', reason: 'Mismo género: Shonen de pruebas y alianzas' },
+    { seriesId: 'chainsaw-man', reason: 'Shonen oscuro de ritmo impredecible' },
+    { seriesId: 'berserk', reason: 'Para coleccionistas de fantasía oscura exigente' },
+  ],
+  'blue-lock': [
+    { seriesId: 'ao-ashi', reason: 'Mismo deporte: Fútbol juvenil y táctica pura' },
+    { seriesId: 'haikyu', reason: 'Ideal si buscas rivalidades intensas en equipo' },
+    { seriesId: 'slam-dunk', reason: 'Clásico imprescindible del manga deportivo' },
+    { seriesId: 'hajime-no-ippo', reason: 'Duelos individuales y presión competitiva' },
+  ],
+  haikyu: [
+    { seriesId: 'slam-dunk', reason: 'Clásico imprescindible del spokon de instituto' },
+    { seriesId: 'blue-lock', reason: 'Mismo género: Adrenalina deportiva moderna' },
+    { seriesId: 'ao-ashi', reason: 'Crecimiento colectivo y estrategia deportiva' },
+    { seriesId: 'hajime-no-ippo', reason: 'Superación diaria y espíritu de vestuario' },
+  ],
+  'slam-dunk': [
+    { seriesId: 'haikyu', reason: 'El sucesor espiritual más querido del spokon' },
+    { seriesId: 'hajime-no-ippo', reason: 'Clásico imprescindible de esfuerzo y humor' },
+    { seriesId: 'blue-lock', reason: 'Rivalidades intensas y jugadas decisivas' },
+    { seriesId: 'ao-ashi', reason: 'Realismo deportivo y evolución técnica' },
+  ],
+  'hajime-no-ippo': [
+    { seriesId: 'slam-dunk', reason: 'Clásico imprescindible de los años 90' },
+    { seriesId: 'haikyu', reason: 'Entrenamiento constante y superación pura' },
+    { seriesId: 'blue-lock', reason: 'Duelos mano a mano cargados de tensión' },
+    { seriesId: 'ao-ashi', reason: 'Progreso desde cero hacia la élite' },
+  ],
+  'ao-ashi': [
+    { seriesId: 'blue-lock', reason: 'Mismo deporte: Fútbol japonés en ebullición' },
+    { seriesId: 'haikyu', reason: 'Táctica de equipo y lectura del campo' },
+    { seriesId: 'slam-dunk', reason: 'Clásico imprescindible del deporte escolar' },
+    { seriesId: 'hajime-no-ippo', reason: 'Disciplina y aprendizaje paso a paso' },
+  ],
+  'one-piece': [
+    { seriesId: 'naruto', reason: 'Mismo género: Pilares históricos del Shonen' },
+    { seriesId: 'hunter-x-hunter', reason: 'Aventura, mundos vastos y recompensas' },
+    { seriesId: 'dragon-ball-super', reason: 'Espíritu clásico de aventura y acción' },
+    { seriesId: 'my-hero-academia', reason: 'Ideal para continuar tu colección Shonen' },
+  ],
+  'jujutsu-kaisen': [
+    { seriesId: 'chainsaw-man', reason: 'Mismo estilo: Shonen moderno de acción oscura' },
+    { seriesId: 'hunter-x-hunter', reason: 'Sistemas de poder profundos y estratégicos' },
+    { seriesId: 'naruto', reason: 'Dinámica de tríos y maestros carismáticos' },
+    { seriesId: 'my-hero-academia', reason: 'Batallas de alta intensidad en tomo físico' },
+  ],
+  'dragon-ball-super': [
+    { seriesId: 'one-piece', reason: 'Mismo género: Aventura Shonen atemporal' },
+    { seriesId: 'naruto', reason: 'Combates icónicos y evolución constante' },
+    { seriesId: 'my-hero-academia', reason: 'Acción luminosa y torneos épicos' },
+    { seriesId: 'jujutsu-kaisen', reason: 'Enfrentamientos dinámicos de alto impacto' },
+  ],
+  'chainsaw-man': [
+    { seriesId: 'jujutsu-kaisen', reason: 'Mismo género: Shonen contemporáneo oscuro' },
+    { seriesId: 'berserk', reason: 'Ideal si buscas acción cruda y estética oscura' },
+    { seriesId: 'hunter-x-hunter', reason: 'Giros narrativos y tensión constante' },
+    { seriesId: 'vinland-saga', reason: 'Obras con fuerte carga dramática y trazo único' },
+  ],
+  'my-hero-academia': [
+    { seriesId: 'naruto', reason: 'Mismo género: Shonen de aprendizaje y rivales' },
+    { seriesId: 'jujutsu-kaisen', reason: 'Acción escolar con gran ritmo visual' },
+    { seriesId: 'one-piece', reason: 'Colección esencial de la Weekly Shonen Jump' },
+    { seriesId: 'haikyu', reason: 'Trabajo en equipo y superación constante' },
+  ],
+  'kaguya-sama': [
+    { seriesId: 'horimiya', reason: 'Mismo género: Comedia romántica escolar cerrada' },
+    { seriesId: 'komi-san', reason: 'Humor estudiantil y personajes entrañables' },
+    { seriesId: 'sono-bisque-doll', reason: 'Química protagonista y gran expresividad' },
+    { seriesId: 'haikyu', reason: 'Ritmo ágil de comedia y rivalidad amistosa' },
+  ],
+  horimiya: [
+    { seriesId: 'kaguya-sama', reason: 'Mismo género: Romance y comedia estudiantil' },
+    { seriesId: 'sono-bisque-doll', reason: 'Relación cercana y desarrollo sin rodeos' },
+    { seriesId: 'komi-san', reason: 'Lectura ligera y cotidiana en Tomo Tankōbon' },
+    { seriesId: 'haikyu', reason: 'Amistad juvenil y tono optimista' },
+  ],
+  'komi-san': [
+    { seriesId: 'horimiya', reason: 'Mismo género: Slice of life y amistad escolar' },
+    { seriesId: 'kaguya-sama', reason: 'Comedia coral de instituto muy coleccionable' },
+    { seriesId: 'sono-bisque-doll', reason: 'Empatía, aficiones y ternura en cada tomo' },
+    { seriesId: 'haikyu', reason: 'Superación personal en entorno estudiantil' },
+  ],
+  'sono-bisque-doll': [
+    { seriesId: 'horimiya', reason: 'Mismo género: Comedia romántica moderna' },
+    { seriesId: 'kaguya-sama', reason: 'Dibujo expresivo y química protagonista' },
+    { seriesId: 'komi-san', reason: 'Historias cálidas centradas en la confianza' },
+    { seriesId: 'chainsaw-man', reason: 'Dibujo contemporáneo de alto impacto visual' },
+  ],
+  berserk: [
+    { seriesId: 'vinland-saga', reason: 'Mismo género: Seinen histórico en gran formato' },
+    { seriesId: 'chainsaw-man', reason: 'Acción intensa y temática oscura sin concesiones' },
+    { seriesId: 'hunter-x-hunter', reason: 'Oscuridad narrativa y construcción de mundo' },
+    { seriesId: 'slam-dunk', reason: 'Edición de lujo imprescindible para estantería' },
+  ],
+  'vinland-saga': [
+    { seriesId: 'berserk', reason: 'Mismo género: Seinen épico y ediciones de lujo' },
+    { seriesId: 'slam-dunk', reason: 'Maestría visual y evolución personal profunda' },
+    { seriesId: 'hunter-x-hunter', reason: 'Viajes complejos y conflictos morales' },
+    { seriesId: 'ao-ashi', reason: 'Realismo detallado y crecimiento del protagonista' },
+  ],
+};
 
 export const MANGAS = [
   {
@@ -998,8 +1401,8 @@ export const MANGAS = [
           price: 7.60,
           originalPrice: 8.00,
           shippingCost: 0,
-          shipping: 'Envío gratis Prime',
-          inStock: true,
+          shipping: 'Envío gratis Prime · Reimpresión pendiente',
+          inStock: false,
           verifiedAt: CATALOG_VERIFIED_AT,
           url: 'https://www.amazon.es/s?k=Slam+Dunk+1+Ivrea&tag=tenkaivault-21',
         },
@@ -1009,8 +1412,8 @@ export const MANGAS = [
           store: 'Panini México',
           price: 139,
           shippingCost: null,
-          shipping: 'Edición oficial Panini México',
-          inStock: true,
+          shipping: 'Edición oficial Panini México · Agotado',
+          inStock: false,
           verifiedAt: CATALOG_VERIFIED_AT,
           url: 'https://tiendapanini.com.mx/catalogsearch/result/?q=Slam+Dunk+1',
         },
@@ -1019,8 +1422,8 @@ export const MANGAS = [
           price: 129,
           originalPrice: 139,
           shippingCost: 0,
-          shipping: 'Envío gratis Prime',
-          inStock: true,
+          shipping: 'Agotado temporalmente',
+          inStock: false,
           verifiedAt: CATALOG_VERIFIED_AT,
           url: 'https://www.amazon.com.mx/s?k=Slam+Dunk+1+Panini&tag=tenkaivaultmx-20',
         },
@@ -1031,8 +1434,8 @@ export const MANGAS = [
           price: 9.80,
           originalPrice: 11.50,
           shippingCost: null,
-          shipping: 'Envío internacional según país',
-          inStock: true,
+          shipping: 'Sin stock temporal',
+          inStock: false,
           verifiedAt: CATALOG_VERIFIED_AT,
           url: 'https://www.buscalibre.com/libros/search?q=Slam+Dunk+1+manga',
         },
@@ -1759,6 +2162,870 @@ export const MANGAS = [
           inStock: true,
           verifiedAt: CATALOG_VERIFIED_AT,
           url: 'https://www.buscalibre.com/libros/search?q=My+Hero+Academia+1',
+        },
+      ],
+    },
+  },
+  {
+    id: 'hunter-x-hunter-1',
+    seriesId: 'hunter-x-hunter',
+    seriesTitle: 'Hunter x Hunter',
+    editionName: 'Edición Tankōbon',
+    volumeNumber: 1,
+    malId: 26,
+    title: 'Hunter x Hunter',
+    japaneseTitle: 'HUNTER×HUNTER',
+    volumeLabel: 'Tomo #1',
+    author: 'Yoshihiro Togashi',
+    genre: 'Shonen',
+    subgenre: 'Aventura y estrategia',
+    editorial: 'Panini',
+    format: 'Tankōbon · Rústica con sobrecubierta',
+    pages: 192,
+    cover: '',
+    accentColor: '#16A34A',
+    badge: 'Clásico',
+    popularity: 98,
+    verifiedAt: CATALOG_VERIFIED_AT,
+    synopsis:
+      'Gon Freecss descubre que su padre está vivo y es uno de los mejores Cazadores del mundo. Decidido a seguir sus pasos, parte hacia el peligroso Examen de Cazador.',
+    offers: {
+      ES: [
+        {
+          store: 'Amazon ES',
+          price: 8.50,
+          originalPrice: 9.00,
+          shippingCost: 0,
+          shipping: 'Envío gratis Prime',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.amazon.es/s?k=Hunter+x+Hunter+1+Panini&tag=tenkaivault-21',
+        },
+        {
+          store: 'Casa del Libro',
+          price: 8.55,
+          originalPrice: 9.00,
+          shippingCost: 0,
+          shipping: 'Recogida gratis en tienda',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.casadellibro.com/?q=Hunter+x+Hunter+1',
+        },
+        {
+          store: 'Fnac ES',
+          price: 8.55,
+          originalPrice: 9.00,
+          shippingCost: 2.99,
+          shipping: '5% dto. socios (+2,99 € envío)',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.fnac.es/SearchResult/ResultList.aspx?Search=Hunter+x+Hunter+1',
+        },
+      ],
+      MX: [
+        {
+          store: 'Panini México',
+          price: 139,
+          originalPrice: 159,
+          shippingCost: null,
+          shipping: 'Edición oficial Panini México',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://tiendapanini.com.mx/catalogsearch/result/?q=Hunter+x+Hunter+1',
+        },
+        {
+          store: 'Amazon MX',
+          price: 145,
+          originalPrice: 159,
+          shippingCost: 0,
+          shipping: 'Envío gratis Prime',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.amazon.com.mx/s?k=Hunter+x+Hunter+1+Panini&tag=tenkaivaultmx-20',
+        },
+      ],
+      LATAM: [
+        {
+          store: 'Buscalibre',
+          price: 9.90,
+          originalPrice: 11.50,
+          shippingCost: null,
+          shipping: 'Envío internacional según país',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.buscalibre.com/libros/search?q=Hunter+x+Hunter+1',
+        },
+      ],
+    },
+  },
+  {
+    id: 'hunter-x-hunter-11',
+    seriesId: 'hunter-x-hunter',
+    seriesTitle: 'Hunter x Hunter',
+    editionName: 'Edición Tankōbon',
+    volumeNumber: 11,
+    malId: 26,
+    title: 'Hunter x Hunter',
+    japaneseTitle: 'HUNTER×HUNTER',
+    volumeLabel: 'Tomo #11 (Arco Yorknew)',
+    author: 'Yoshihiro Togashi',
+    genre: 'Shonen',
+    subgenre: 'Aventura y estrategia',
+    editorial: 'Panini',
+    format: 'Tankōbon · Rústica con sobrecubierta',
+    pages: 192,
+    cover: '',
+    accentColor: '#16A34A',
+    badge: 'Destacado',
+    popularity: 95,
+    verifiedAt: CATALOG_VERIFIED_AT,
+    synopsis:
+      'El choque contra la Brigada Fantasma en Ciudad Yorknew llega a su clímax mientras Kurapika pone a prueba el juramento de sus cadenas Nen.',
+    offers: {
+      ES: [
+        {
+          store: 'Amazon ES',
+          price: 8.55,
+          originalPrice: 9.00,
+          shippingCost: 0,
+          shipping: 'Reimpresión en curso · Sin stock',
+          inStock: false,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.amazon.es/s?k=Hunter+x+Hunter+11+Panini&tag=tenkaivault-21',
+        },
+        {
+          store: 'Casa del Libro',
+          price: 8.55,
+          originalPrice: 9.00,
+          shippingCost: null,
+          shipping: 'Agotado temporalmente',
+          inStock: false,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.casadellibro.com/?q=Hunter+x+Hunter+11',
+        },
+      ],
+      MX: [
+        {
+          store: 'Amazon MX',
+          price: 149,
+          originalPrice: 159,
+          shippingCost: 0,
+          shipping: 'Sin existencias por ahora',
+          inStock: false,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.amazon.com.mx/s?k=Hunter+x+Hunter+11+Panini&tag=tenkaivaultmx-20',
+        },
+      ],
+      LATAM: [
+        {
+          store: 'Buscalibre',
+          price: 10.20,
+          originalPrice: 11.90,
+          shippingCost: null,
+          shipping: 'Sin stock temporal',
+          inStock: false,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.buscalibre.com/libros/search?q=Hunter+x+Hunter+11',
+        },
+      ],
+    },
+  },
+  {
+    id: 'kaguya-sama-1',
+    seriesId: 'kaguya-sama',
+    seriesTitle: 'Kaguya-sama: Love is War',
+    editionName: 'Edición Tankōbon',
+    volumeNumber: 1,
+    malId: 90125,
+    title: 'Kaguya-sama: Love is War',
+    japaneseTitle: 'かぐや様は告らせたい',
+    volumeLabel: 'Tomo #1',
+    author: 'Aka Akasaka',
+    genre: 'Comedia romántica',
+    subgenre: 'Comedia escolar y duelo mental',
+    editorial: 'Ivrea',
+    format: 'Tankōbon · Rústica con sobrecubierta',
+    pages: 200,
+    cover: '',
+    accentColor: '#EC4899',
+    badge: 'Top Romcom',
+    popularity: 95,
+    verifiedAt: CATALOG_VERIFIED_AT,
+    synopsis:
+      'En la élite de la Academia Shuchiin, Miyuki Shirogane y Kaguya Shinomiya libran una guerra psicológica diaria para obligar al otro a confesarse primero.',
+    offers: {
+      ES: [
+        {
+          store: 'Amazon ES',
+          price: 8.55,
+          originalPrice: 9.00,
+          shippingCost: 0,
+          shipping: 'Envío gratis con Prime',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.amazon.es/s?k=Kaguya+sama+1+Ivrea&tag=tenkaivault-21',
+        },
+        {
+          store: 'Casa del Libro',
+          price: 8.55,
+          originalPrice: 9.00,
+          shippingCost: null,
+          shipping: 'Gratis desde 19 € o recogida en tienda',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.casadellibro.com/?q=Kaguya+sama+1+manga',
+        },
+      ],
+      MX: [
+        {
+          store: 'Amazon MX',
+          price: 139,
+          originalPrice: 159,
+          shippingCost: 0,
+          shipping: 'Envío gratis Prime',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.amazon.com.mx/s?k=Kaguya+sama+1+Panini&tag=tenkaivaultmx-20',
+        },
+      ],
+      LATAM: [
+        {
+          store: 'Buscalibre',
+          price: 10.40,
+          originalPrice: 12.00,
+          shippingCost: null,
+          shipping: 'Envío internacional según país',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.buscalibre.com/libros/search?q=Kaguya+sama+1',
+        },
+      ],
+    },
+  },
+  {
+    id: 'horimiya-1',
+    seriesId: 'horimiya',
+    seriesTitle: 'Horimiya',
+    editionName: 'Edición Tankōbon',
+    volumeNumber: 1,
+    malId: 42451,
+    title: 'Horimiya',
+    japaneseTitle: 'ホリミヤ',
+    volumeLabel: 'Tomo #1',
+    author: 'HERO · Daisuke Hagiwara',
+    genre: 'Comedia romántica',
+    subgenre: 'Recuentos de la vida y romance',
+    editorial: 'Norma',
+    format: 'Tankōbon · Rústica con sobrecubierta',
+    pages: 178,
+    cover: '',
+    accentColor: '#F43F5E',
+    badge: 'Favorito',
+    popularity: 93,
+    verifiedAt: CATALOG_VERIFIED_AT,
+    synopsis:
+      'Kyoko Hori, popular en clase pero hogareña en casa, descubre el lado relajado y tatuado de su reservado compañero Izumi Miyamura, iniciando una amistad inolvidable.',
+    offers: {
+      ES: [
+        {
+          store: 'Norma Comics',
+          price: 8.55,
+          originalPrice: 9.00,
+          shippingCost: 3.95,
+          shipping: 'Envío 24/48h (+3,95 €)',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.normacomics.com/catalogsearch/result/?q=Horimiya+1',
+        },
+        {
+          store: 'Amazon ES',
+          price: 8.55,
+          originalPrice: 9.00,
+          shippingCost: 0,
+          shipping: 'Envío gratis con Prime',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.amazon.es/s?k=Horimiya+1+Norma&tag=tenkaivault-21',
+        },
+      ],
+      MX: [
+        {
+          store: 'Amazon MX',
+          price: 145,
+          originalPrice: 159,
+          shippingCost: 0,
+          shipping: 'Envío gratis Prime',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.amazon.com.mx/s?k=Horimiya+1+Panini&tag=tenkaivaultmx-20',
+        },
+      ],
+      LATAM: [
+        {
+          store: 'Buscalibre',
+          price: 10.10,
+          originalPrice: 11.80,
+          shippingCost: null,
+          shipping: 'Envío internacional según país',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.buscalibre.com/libros/search?q=Horimiya+1',
+        },
+      ],
+    },
+  },
+  {
+    id: 'komi-san-1',
+    seriesId: 'komi-san',
+    seriesTitle: 'Komi-san no puede comunicarse',
+    editionName: 'Edición Tankōbon',
+    volumeNumber: 1,
+    malId: 99007,
+    title: 'Komi-san no puede comunicarse',
+    japaneseTitle: '古見さんは、コミュ症です。',
+    volumeLabel: 'Tomo #1',
+    author: 'Tomohito Oda',
+    genre: 'Comedia romántica',
+    subgenre: 'Comedia escolar',
+    editorial: 'Ivrea',
+    format: 'Tankōbon · Rústica con sobrecubierta',
+    pages: 192,
+    cover: '',
+    accentColor: '#A855F7',
+    badge: 'Éxito',
+    popularity: 91,
+    verifiedAt: CATALOG_VERIFIED_AT,
+    synopsis:
+      'Shoko Komi es admirada por todo su instituto pero sufre ansiedad social extrema. Con la ayuda de Hitohito Tadano, se propone conseguir cien amigos.',
+    offers: {
+      ES: [
+        {
+          store: 'Amazon ES',
+          price: 8.55,
+          originalPrice: 9.00,
+          shippingCost: 0,
+          shipping: 'Envío gratis con Prime',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.amazon.es/s?k=Komi+san+1+Ivrea&tag=tenkaivault-21',
+        },
+        {
+          store: 'Casa del Libro',
+          price: 8.55,
+          originalPrice: 9.00,
+          shippingCost: null,
+          shipping: 'Gratis desde 19 € o recogida en tienda',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.casadellibro.com/?q=Komi+san+1+manga',
+        },
+      ],
+      MX: [
+        {
+          store: 'Amazon MX',
+          price: 139,
+          originalPrice: 159,
+          shippingCost: 0,
+          shipping: 'Envío gratis Prime',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.amazon.com.mx/s?k=Komi+san+1+Panini&tag=tenkaivaultmx-20',
+        },
+      ],
+      LATAM: [
+        {
+          store: 'Buscalibre',
+          price: 9.95,
+          originalPrice: 11.50,
+          shippingCost: null,
+          shipping: 'Envío internacional según país',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.buscalibre.com/libros/search?q=Komi+san+no+puede+comunicarse+1',
+        },
+      ],
+    },
+  },
+  {
+    id: 'sono-bisque-doll-1',
+    seriesId: 'sono-bisque-doll',
+    seriesTitle: 'My Dress-Up Darling',
+    editionName: 'Edición Tankōbon',
+    volumeNumber: 1,
+    malId: 112268,
+    title: 'My Dress-Up Darling',
+    japaneseTitle: 'その着せ替え人形は恋をする',
+    volumeLabel: 'Tomo #1',
+    author: 'Shinichi Fukuda',
+    genre: 'Comedia romántica',
+    subgenre: 'Cosplay y romance',
+    editorial: 'Panini',
+    format: 'Tankōbon · Rústica con sobrecubierta',
+    pages: 196,
+    cover: '',
+    accentColor: '#FB7185',
+    badge: 'Popular',
+    popularity: 92,
+    verifiedAt: CATALOG_VERIFIED_AT,
+    synopsis:
+      'Wakana Gojo, apasionado por confeccionar muñecas Hina, une su talento de costura con la extrovertida Marin Kitagawa para diseñar los cosplays de sus personajes favoritos.',
+    offers: {
+      ES: [
+        {
+          store: 'Amazon ES',
+          price: 8.50,
+          originalPrice: 8.95,
+          shippingCost: 0,
+          shipping: 'Envío gratis con Prime',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.amazon.es/s?k=My+Dress+Up+Darling+1+Panini&tag=tenkaivault-21',
+        },
+      ],
+      MX: [
+        {
+          store: 'Amazon MX',
+          price: 139,
+          originalPrice: 159,
+          shippingCost: 0,
+          shipping: 'Envío gratis Prime',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.amazon.com.mx/s?k=My+Dress+Up+Darling+1+Panini&tag=tenkaivaultmx-20',
+        },
+      ],
+      LATAM: [
+        {
+          store: 'Buscalibre',
+          price: 10.15,
+          originalPrice: 11.75,
+          shippingCost: null,
+          shipping: 'Envío internacional según país',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.buscalibre.com/libros/search?q=My+Dress+Up+Darling+1',
+        },
+      ],
+    },
+  },
+  {
+    id: 'berserk-maximum-1',
+    seriesId: 'berserk',
+    seriesTitle: 'Berserk',
+    editionName: 'Edición Maximum (2 en 1)',
+    volumeNumber: 1,
+    malId: 2,
+    title: 'Berserk',
+    japaneseTitle: 'ベルセルク',
+    volumeLabel: 'Tomo #1 (Maximum)',
+    author: 'Kentaro Miura',
+    genre: 'Seinen',
+    subgenre: 'Fantasía oscura',
+    editorial: 'Panini',
+    format: 'Maximum 2 en 1 · Gran formato',
+    pages: 448,
+    cover: '',
+    accentColor: '#EF4444',
+    badge: 'Obra maestra',
+    popularity: 98,
+    verifiedAt: CATALOG_VERIFIED_AT,
+    synopsis:
+      'Guts, el Espadachín Negro marcado por el sacrificio, recorre un mundo medieval implacable enfrentándose a apóstoles demoníacos con su colosal espada Matadragones.',
+    offers: {
+      ES: [
+        {
+          store: 'Amazon ES',
+          price: 16.10,
+          originalPrice: 16.95,
+          shippingCost: 0,
+          shipping: 'Envío gratis con Prime',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.amazon.es/s?k=Berserk+Maximum+1+Panini&tag=tenkaivault-21',
+        },
+        {
+          store: 'Casa del Libro',
+          price: 16.10,
+          originalPrice: 16.95,
+          shippingCost: null,
+          shipping: 'Reposición pendiente en tienda',
+          inStock: false,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.casadellibro.com/?q=Berserk+Maximum+1',
+        },
+      ],
+      MX: [
+        {
+          store: 'Amazon MX',
+          price: 299,
+          originalPrice: 349,
+          shippingCost: 0,
+          shipping: 'Envío gratis Prime',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.amazon.com.mx/s?k=Berserk+1+Panini&tag=tenkaivaultmx-20',
+        },
+      ],
+      LATAM: [
+        {
+          store: 'Buscalibre',
+          price: 18.90,
+          originalPrice: 21.50,
+          shippingCost: null,
+          shipping: 'Envío internacional según país',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.buscalibre.com/libros/search?q=Berserk+Maximum+1',
+        },
+      ],
+    },
+  },
+  {
+    id: 'vinland-saga-1',
+    seriesId: 'vinland-saga',
+    seriesTitle: 'Vinland Saga',
+    editionName: 'Edición Cartoné (2 en 1)',
+    volumeNumber: 1,
+    malId: 642,
+    title: 'Vinland Saga',
+    japaneseTitle: 'ヴィンランド・サガ',
+    volumeLabel: 'Tomo #1 (Doble)',
+    author: 'Makoto Yukimura',
+    genre: 'Seinen',
+    subgenre: 'Histórico y aventura vikinga',
+    editorial: 'Planeta',
+    format: 'Cartoné · Edición doble',
+    pages: 432,
+    cover: '',
+    accentColor: '#38BDF8',
+    badge: 'Seinen top',
+    popularity: 94,
+    verifiedAt: CATALOG_VERIFIED_AT,
+    synopsis:
+      'Thorfinn crece entre mercenarios vikingos buscando venganza por la muerte de su padre, mientras descubre el verdadero significado de un guerrero y la tierra prometida de Vinland.',
+    offers: {
+      ES: [
+        {
+          store: 'Amazon ES',
+          price: 14.20,
+          originalPrice: 14.95,
+          shippingCost: 0,
+          shipping: 'Envío gratis con Prime',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.amazon.es/s?k=Vinland+Saga+1+Planeta&tag=tenkaivault-21',
+        },
+      ],
+      MX: [
+        {
+          store: 'Amazon MX',
+          price: 249,
+          originalPrice: 279,
+          shippingCost: 0,
+          shipping: 'Envío gratis Prime',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.amazon.com.mx/s?k=Vinland+Saga+1+Panini&tag=tenkaivaultmx-20',
+        },
+      ],
+      LATAM: [
+        {
+          store: 'Buscalibre',
+          price: 16.50,
+          originalPrice: 18.90,
+          shippingCost: null,
+          shipping: 'Envío internacional según país',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.buscalibre.com/libros/search?q=Vinland+Saga+1',
+        },
+      ],
+    },
+  },
+  {
+    id: 'haikyu-pack-inicio',
+    seriesId: 'haikyu',
+    seriesTitle: 'Haikyu!!',
+    editionName: 'Pack Inicio (Tomos 1–3)',
+    volumeNumber: 1,
+    malId: 35243,
+    title: 'Haikyu!! (Pack Inicio)',
+    japaneseTitle: 'ハイキュー!!',
+    volumeLabel: 'Pack Tomos #1–3',
+    author: 'Haruichi Furudate',
+    genre: 'Deportes',
+    subgenre: 'Voleibol',
+    editorial: 'Planeta',
+    format: 'Pack inicio · Lote 3 primeros tomos',
+    pages: 576,
+    cover: './covers/haikyu.jpg',
+    accentColor: '#EA580C',
+    badge: 'Pack Inicio',
+    popularity: 94,
+    verifiedAt: CATALOG_VERIFIED_AT,
+    synopsis:
+      'Lote de iniciación con los tres primeros volúmenes de Haikyu!! para seguir el ingreso de Hinata y Kageyama al club de voleibol del instituto Karasuno.',
+    offers: {
+      ES: [
+        {
+          store: 'Amazon ES',
+          price: 21.50,
+          originalPrice: 25.50,
+          shippingCost: 0,
+          shipping: 'Envío gratis Prime',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.amazon.es/s?k=Haikyu+Pack+1+2+3+Planeta&tag=tenkaivault-21',
+        },
+        {
+          store: 'Casa del Libro',
+          price: 22.90,
+          originalPrice: 25.50,
+          shippingCost: 0,
+          shipping: 'Recogida gratis en tienda',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.casadellibro.com/busqueda-libros?busqueda=Haikyu+Pack+Planeta',
+        },
+      ],
+      MX: [
+        {
+          store: 'Panini México',
+          price: 399,
+          originalPrice: 447,
+          shippingCost: 0,
+          shipping: 'Envío gratis incluido',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://tiendapanini.com.mx/catalogsearch/result/?q=Haikyu+pack',
+        },
+        {
+          store: 'Amazon MX',
+          price: 419,
+          originalPrice: 447,
+          shippingCost: 0,
+          shipping: 'Envío gratis Prime',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.amazon.com.mx/s?k=Haikyu+Pack+1+3+Panini&tag=tenkaivaultmx-20',
+        },
+      ],
+      LATAM: [
+        {
+          store: 'Buscalibre',
+          price: 24.90,
+          originalPrice: 29.90,
+          shippingCost: null,
+          shipping: 'Envío internacional según país',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.buscalibre.com/libros/search?q=Haikyu+Pack+1+3',
+        },
+      ],
+    },
+  },
+  {
+    id: 'blue-lock-pack-inicio',
+    seriesId: 'blue-lock',
+    seriesTitle: 'Blue Lock',
+    editionName: 'Pack Inicio (Tomos 1–3)',
+    volumeNumber: 1,
+    malId: 114745,
+    title: 'Blue Lock (Pack Inicio)',
+    japaneseTitle: 'ブルーロック',
+    volumeLabel: 'Pack Tomos #1–3',
+    author: 'Muneyuki Kaneshiro & Yusuke Nomura',
+    genre: 'Deportes',
+    subgenre: 'Fútbol',
+    editorial: 'Planeta',
+    format: 'Pack inicio · Lote 3 primeros tomos',
+    pages: 576,
+    cover: './covers/blue-lock.jpg',
+    accentColor: '#2563EB',
+    badge: 'Pack Inicio',
+    popularity: 95,
+    verifiedAt: CATALOG_VERIFIED_AT,
+    synopsis:
+      'Set de arranque con los tomos #1, #2 y #3 de Blue Lock para completar de una sola compra la primera fase de selección del proyecto.',
+    offers: {
+      ES: [
+        {
+          store: 'Amazon ES',
+          price: 20.95,
+          originalPrice: 25.50,
+          shippingCost: 0,
+          shipping: 'Envío gratis Prime',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.amazon.es/s?k=Blue+Lock+Pack+1+2+3&tag=tenkaivault-21',
+        },
+        {
+          store: 'Norma Comics',
+          price: 23.95,
+          originalPrice: 25.50,
+          shippingCost: 0,
+          shipping: 'Envío gratis desde 20 €',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.normacomics.com/catalogsearch/result/?q=Blue+Lock+Pack',
+        },
+      ],
+      MX: [
+        {
+          store: 'Panini México',
+          price: 389,
+          originalPrice: 447,
+          shippingCost: 0,
+          shipping: 'Envío gratis promocional',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://tiendapanini.com.mx/catalogsearch/result/?q=Blue+Lock+pack',
+        },
+      ],
+      LATAM: [
+        {
+          store: 'Buscalibre',
+          price: 25.40,
+          originalPrice: 29.90,
+          shippingCost: null,
+          shipping: 'Envío internacional según país',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.buscalibre.com/libros/search?q=Blue+Lock+Pack+1+3',
+        },
+      ],
+    },
+  },
+  {
+    id: 'naruto-box-set-1',
+    seriesId: 'naruto',
+    seriesTitle: 'Naruto',
+    editionName: 'Box Set 1 (Tomos 1–27)',
+    volumeNumber: 1,
+    malId: 11,
+    title: 'Naruto Box Set 1',
+    japaneseTitle: 'NARUTO -ナルト-',
+    volumeLabel: 'Box Set Tomos #1–27',
+    author: 'Masashi Kishimoto',
+    genre: 'Shonen',
+    subgenre: 'Aventura ninja',
+    editorial: 'Planeta',
+    format: 'Box Set · Cofre coleccionista con póster',
+    pages: 5184,
+    cover: '',
+    accentColor: '#EA580C',
+    badge: 'Box Set',
+    popularity: 93,
+    verifiedAt: CATALOG_VERIFIED_AT,
+    synopsis:
+      'Cofre recopilatorio completo de la primera etapa de Naruto (tomos 1 al 27) con caja ilustrada rígida y extras editoriales para coleccionistas.',
+    offers: {
+      ES: [
+        {
+          store: 'Amazon ES',
+          price: 169.00,
+          originalPrice: 215.00,
+          shippingCost: 0,
+          shipping: 'Envío gratis 24/48h',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.amazon.es/s?k=Naruto+Box+Set+1+manga&tag=tenkaivault-21',
+        },
+        {
+          store: 'Casa del Libro',
+          price: 184.50,
+          originalPrice: 215.00,
+          shippingCost: 0,
+          shipping: 'Envío gratis asegurado',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.casadellibro.com/busqueda-libros?busqueda=Naruto+Box+Set+1',
+        },
+      ],
+      MX: [
+        {
+          store: 'Amazon MX',
+          price: 3190,
+          originalPrice: 3990,
+          shippingCost: 0,
+          shipping: 'Envío gratis incluido',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.amazon.com.mx/s?k=Naruto+Box+Set+1&tag=tenkaivaultmx-20',
+        },
+      ],
+      LATAM: [
+        {
+          store: 'Buscalibre',
+          price: 179.00,
+          originalPrice: 220.00,
+          shippingCost: 0,
+          shipping: 'Envío internacional incluido',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.buscalibre.com/libros/search?q=Naruto+Box+Set+1',
+        },
+      ],
+    },
+  },
+  {
+    id: 'one-piece-box-set-1',
+    seriesId: 'one-piece',
+    seriesTitle: 'One Piece',
+    editionName: 'Box Set East Blue (Tomos 1–23)',
+    volumeNumber: 1,
+    malId: 13,
+    title: 'One Piece Box Set 1',
+    japaneseTitle: 'ONE PIECE',
+    volumeLabel: 'Box Set Tomos #1–23',
+    author: 'Eiichiro Oda',
+    genre: 'Shonen',
+    subgenre: 'Aventura épica',
+    editorial: 'Planeta',
+    format: 'Box Set · Cofre East Blue & Alabasta',
+    pages: 4416,
+    cover: './covers/one-piece.jpg',
+    accentColor: '#DC2626',
+    badge: 'Box Set',
+    popularity: 95,
+    verifiedAt: CATALOG_VERIFIED_AT,
+    synopsis:
+      'Cofre de colección que reúne las primeras sagas desde East Blue hasta Alabasta en estuche ilustrado de tapa dura con libreto especial.',
+    offers: {
+      ES: [
+        {
+          store: 'Amazon ES',
+          price: 154.00,
+          originalPrice: 189.00,
+          shippingCost: 0,
+          shipping: 'Envío gratis Prime',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.amazon.es/s?k=One+Piece+Box+Set+1+manga&tag=tenkaivault-21',
+        },
+      ],
+      MX: [
+        {
+          store: 'Amazon MX',
+          price: 2890,
+          originalPrice: 3450,
+          shippingCost: 0,
+          shipping: 'Envío gratis incluido',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.amazon.com.mx/s?k=One+Piece+Box+Set+1&tag=tenkaivaultmx-20',
+        },
+      ],
+      LATAM: [
+        {
+          store: 'Buscalibre',
+          price: 162.00,
+          originalPrice: 199.00,
+          shippingCost: 0,
+          shipping: 'Envío internacional incluido',
+          inStock: true,
+          verifiedAt: CATALOG_VERIFIED_AT,
+          url: 'https://www.buscalibre.com/libros/search?q=One+Piece+Box+Set+1',
         },
       ],
     },

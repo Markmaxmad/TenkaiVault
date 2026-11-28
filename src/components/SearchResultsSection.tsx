@@ -1,34 +1,36 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  ArrowLeft,
   ArrowUpRight,
   Bookmark,
-  Check,
-  Clock,
   Globe,
-  Layers,
   Loader2,
   PencilLine,
   RotateCcw,
-  Sparkles,
-  X,
+  Star,
 } from 'lucide-react';
 import {
   REGIONS,
+  SERIES_METADATA,
   formatPrice,
-  formatVerifiedDate,
   getBestOffer,
+  getBudgetPresetLabels,
   getOfferBreakdown,
+  matchesBudgetFilter,
+  matchesFormatFilter,
 } from '../data/mangas.js';
-import { searchMangaCatalog } from '../lib/mangaSearch';
+import { SeriesGroup, searchMangaCatalog } from '../lib/mangaSearch';
 import { searchMangaWithGoogle } from '../services/geminiSearch';
 import {
+  BudgetFilter,
+  FormatFilter,
   GroundedMangaResult,
   MangaItem,
   MangaSearchResult,
   RegionCode,
+  SeriesMetadata,
 } from '../types/manga';
-import { MangaCoverArt } from './MangaCoverArt';
 
 interface SearchResultsSectionProps {
   query: string;
@@ -37,19 +39,60 @@ interface SearchResultsSectionProps {
   catalog: MangaItem[];
   liveCovers: Record<number, string>;
   savedIds: string[];
-  onSelectSeriesTitle: (seriesTitle: string) => void;
-  onSelectCatalogManga: (manga: MangaItem) => void;
-  onToggleSaveCatalogManga: (manga: MangaItem) => void;
+  onOpenSeriesDetail: (series: SeriesGroup, requestedVolume: number | null) => void;
   onToggleSaveExternalManga: (item: GroundedMangaResult) => void;
   onCorrectSearch: () => void;
-  onClearSearch: () => void;
+  onBackToCatalog: () => void;
   onTrackOfferClick: (mangaTitle: string, store: string) => void;
 }
+
+type ResultFilterTab =
+  | 'Todos'
+  | 'Shonen'
+  | 'Deportes'
+  | 'Comedia romántica'
+  | 'Seinen'
+  | 'Packs y Especiales';
+
+const FILTER_TABS: ResultFilterTab[] = [
+  'Todos',
+  'Shonen',
+  'Deportes',
+  'Comedia romántica',
+  'Seinen',
+  'Packs y Especiales',
+];
 
 const REGION_MAP = REGIONS as Record<
   RegionCode,
   { code: string; label: string; currency: string; flag: string; storesNote: string }
 >;
+
+const METADATA_DICT = SERIES_METADATA as Record<string, SeriesMetadata>;
+
+function hasSpecialEditionOrPack(series: SeriesGroup): boolean {
+  return series.editions.some((ed) => {
+    const label = `${ed.editionName} ${ed.format}`.toLowerCase();
+    return (
+      label.includes('3 en 1') ||
+      label.includes('2 en 1') ||
+      label.includes('kanzenban') ||
+      label.includes('maximum') ||
+      label.includes('remix') ||
+      label.includes('carton')
+    );
+  });
+}
+
+type ResultsSortOrder = 'relevance' | 'price' | 'discount';
+
+const FORMAT_FILTERS: FormatFilter[] = [
+  'Todos',
+  'Tomo individual',
+  'Pack inicio',
+  'Box Set',
+  'Edición coleccionista',
+];
 
 export function SearchResultsSection({
   query,
@@ -58,54 +101,29 @@ export function SearchResultsSection({
   catalog,
   liveCovers,
   savedIds,
-  onSelectSeriesTitle,
-  onSelectCatalogManga,
-  onToggleSaveCatalogManga,
+  onOpenSeriesDetail,
   onToggleSaveExternalManga,
   onCorrectSearch,
-  onClearSearch,
+  onBackToCatalog,
   onTrackOfferClick,
 }: SearchResultsSectionProps) {
   const outcome = useMemo(() => searchMangaCatalog(query, catalog), [query, catalog]);
-  const primaryMatch = outcome.status === 'exact_series' ? outcome.matches[0] : null;
-  const primarySeries = primaryMatch?.series ?? null;
-  const requestedVolume = outcome.parsed.requestedVolume;
+  const [activeFilter, setActiveFilter] = useState<ResultFilterTab>('Todos');
+  const [formatFilter, setFormatFilter] = useState<FormatFilter>('Todos');
+  const [budgetFilter, setBudgetFilter] = useState<BudgetFilter>('all');
+  const [sortOrder, setSortOrder] = useState<ResultsSortOrder>('relevance');
+  const [brokenCovers, setBrokenCovers] = useState<Record<string, boolean>>({});
 
-  const [selectedEditionName, setSelectedEditionName] = useState<string>('');
-  const [selectedVolumeNum, setSelectedVolumeNum] = useState<number | null>(null);
-
-  // Estado del complemento externo (Google Search / IA) para títulos fuera del catálogo
+  // Estado del complemento externo (Google Search / Gemini solo manga)
   const [externalResult, setExternalResult] = useState<MangaSearchResult | null>(null);
   const [externalLoading, setExternalLoading] = useState(false);
   const [externalError, setExternalError] = useState<string | null>(null);
 
-  // Sincroniza edición y tomo seleccionados cuando cambia la serie o la consulta
   useEffect(() => {
-    if (!primarySeries) {
-      setSelectedEditionName('');
-      setSelectedVolumeNum(null);
-      return;
-    }
-
-    let preferredEdition = primarySeries.editions[0];
-    let preferredVolume = preferredEdition?.items[0]?.volumeNumber ?? null;
-
-    if (requestedVolume !== null) {
-      const editionWithVol = primarySeries.editions.find((ed) =>
-        ed.items.some((item) => item.volumeNumber === requestedVolume)
-      );
-      if (editionWithVol) {
-        preferredEdition = editionWithVol;
-        preferredVolume = requestedVolume;
-      }
-    }
-
-    setSelectedEditionName(preferredEdition?.editionName || '');
-    setSelectedVolumeNum(preferredVolume);
-  }, [primarySeries, requestedVolume, query]);
-
-  // Limpia complemento externo cuando cambia a una coincidencia local o cambia la consulta
-  useEffect(() => {
+    setActiveFilter('Todos');
+    setFormatFilter('Todos');
+    setBudgetFilter('all');
+    setSortOrder('relevance');
     setExternalResult(null);
     setExternalError(null);
     setExternalLoading(false);
@@ -128,7 +146,6 @@ export function SearchResultsSection({
     }
   };
 
-  // Si el usuario envió directamente una búsqueda sin coincidencias en catálogo, lanzamos el complemento externo
   useEffect(() => {
     if (externalSearchNonce > 0 && outcome.status === 'no_match' && query.trim().length >= 2) {
       void runExternalSearch(query);
@@ -136,475 +153,367 @@ export function SearchResultsSection({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [externalSearchNonce, outcome.status, query, region]);
 
+  const budgetPresets = getBudgetPresetLabels(region);
+
+  const getSeriesMinPrice = (series: SeriesGroup): number => {
+    const matchingItems = series.items.filter(
+      (item) =>
+        matchesFormatFilter(item, formatFilter) &&
+        matchesBudgetFilter(item, budgetFilter, region)
+    );
+    const pool = matchingItems.length > 0 ? matchingItems : series.items;
+    return Math.min(
+      ...pool.map((item) => {
+        const best = getBestOffer(item, region).bestOffer;
+        return getOfferBreakdown(best).totalPrice ?? best.price;
+      })
+    );
+  };
+
+  const getSeriesMaxDiscount = (series: SeriesGroup): number => {
+    return Math.max(...series.items.map((item) => getBestOffer(item, region).maxDiscountPct));
+  };
+
+  const filteredMatches = useMemo(() => {
+    const list = outcome.matches.filter(({ series }) => {
+      if (activeFilter === 'Packs y Especiales' && !hasSpecialEditionOrPack(series)) return false;
+      if (
+        activeFilter !== 'Todos' &&
+        activeFilter !== 'Packs y Especiales' &&
+        series.genre !== activeFilter
+      ) {
+        return false;
+      }
+
+      if (formatFilter !== 'Todos') {
+        const hasFormat = series.items.some((item) => matchesFormatFilter(item, formatFilter));
+        if (!hasFormat) return false;
+      }
+
+      if (budgetFilter !== 'all') {
+        const fitsBudget = series.items.some(
+          (item) =>
+            matchesFormatFilter(item, formatFilter) &&
+            matchesBudgetFilter(item, budgetFilter, region)
+        );
+        if (!fitsBudget) return false;
+      }
+
+      return true;
+    });
+
+    if (sortOrder === 'price') {
+      return [...list].sort(
+        (a, b) => getSeriesMinPrice(a.series) - getSeriesMinPrice(b.series)
+      );
+    }
+    if (sortOrder === 'discount') {
+      return [...list].sort(
+        (a, b) => getSeriesMaxDiscount(b.series) - getSeriesMaxDiscount(a.series)
+      );
+    }
+    return list;
+  }, [outcome.matches, activeFilter, formatFilter, budgetFilter, sortOrder, region]);
+
   if (outcome.status === 'empty') {
     return null;
   }
 
   const regionCfg = REGION_MAP[region];
 
-  const activeEdition =
-    primarySeries?.editions.find((ed) => ed.editionName === selectedEditionName) ||
-    primarySeries?.editions[0] ||
-    null;
-
-  const activeItem =
-    activeEdition?.items.find((item) => item.volumeNumber === selectedVolumeNum) ||
-    activeEdition?.items[0] ||
-    null;
-
-  const requestedVolExistsAnywhere =
-    requestedVolume !== null && primarySeries
-      ? primarySeries.items.some((i) => i.volumeNumber === requestedVolume)
-      : true;
-
   return (
     <section
       id="resultados-busqueda"
       aria-labelledby="search-results-heading"
-      className="relative mx-auto max-w-7xl px-4 pb-8 pt-2 sm:px-6 lg:px-8"
+      className="relative mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8"
     >
-      <div className="rounded-2xl border border-violet-400/25 bg-[#121222]/90 p-4 shadow-[0_24px_60px_rgba(0,0,0,0.65)] backdrop-blur-xl sm:p-6">
-        {/* Cabecera de resultados integrados */}
-        <div className="flex flex-col gap-3 border-b border-white/10 pb-4 sm:flex-row sm:items-center sm:justify-between">
+      {/* Botón superior Volver al catálogo */}
+      <div className="mb-4">
+        <button
+          type="button"
+          onClick={onBackToCatalog}
+          className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:border-violet-400/50 hover:bg-[#7C3AED]/20 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+        >
+          <ArrowLeft className="h-3.5 w-3.5 text-violet-300" aria-hidden="true" />
+          <span>Volver al catálogo</span>
+        </button>
+      </div>
+
+      <div className="rounded-2xl border border-white/12 bg-[#111120] p-5 shadow-[0_24px_60px_rgba(0,0,0,0.65)] sm:p-7">
+        {/* Cabecera estilo IMDb /find solo de mangas */}
+        <div className="flex flex-col gap-3 border-b border-white/10 pb-5 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <p className="text-xs font-semibold uppercase tracking-widest text-violet-300">
-              Búsqueda integrada · {regionCfg.flag} {regionCfg.label} ({regionCfg.currency})
+            <p className="text-xs font-medium text-violet-300">
+              Catálogo de mangas · {regionCfg.flag} {regionCfg.label} ({regionCfg.currency})
             </p>
-            <h2
+            <h1
               id="search-results-heading"
-              className="font-display mt-1 text-xl font-extrabold uppercase tracking-tight text-white sm:text-2xl"
+              className="font-display mt-1 text-2xl font-extrabold uppercase tracking-tight text-white sm:text-3xl"
             >
-              Resultados para “{outcome.parsed.rawQuery}”
-            </h2>
+              Resultados de manga para “{outcome.parsed.rawQuery}”
+            </h1>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={onCorrectSearch}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-gray-200 transition-colors hover:border-violet-400/50 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
-            >
-              <PencilLine className="h-3.5 w-3.5 text-violet-300" aria-hidden="true" />
-              <span>Corregir búsqueda</span>
-            </button>
-            <button
-              type="button"
-              onClick={onClearSearch}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs font-medium text-gray-400 transition-colors hover:border-white/25 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
-            >
-              <X className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Cerrar resultados</span>
-            </button>
-          </div>
+          <button
+            type="button"
+            onClick={onCorrectSearch}
+            className="inline-flex min-h-[38px] items-center gap-1.5 self-start rounded-lg border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-gray-200 transition-colors hover:border-violet-400/50 hover:text-white whitespace-nowrap shrink-0 sm:self-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+          >
+            <PencilLine className="h-3.5 w-3.5 text-violet-300" aria-hidden="true" />
+            <span>Corregir búsqueda</span>
+          </button>
         </div>
 
-        {/* Anuncio accesible de estado */}
+        {/* Región viva accesible */}
         <div className="sr-only" aria-live="polite">
-          {outcome.status === 'exact_series' && primarySeries
-            ? `Mostrando ${primarySeries.seriesTitle} con ${primarySeries.editions.length} ediciones disponibles en ${regionCfg.label}.`
-            : outcome.status === 'ambiguous'
-            ? `Se encontraron ${outcome.matches.length} series posibles para ${outcome.parsed.rawQuery}.`
-            : `Sin coincidencias en el catálogo local para ${outcome.parsed.rawQuery}.`}
+          {filteredMatches.length > 0
+            ? `Se encontraron ${filteredMatches.length} serie(s) de manga para ${outcome.parsed.rawQuery}.`
+            : `Sin coincidencias directas en el catálogo local para ${outcome.parsed.rawQuery}.`}
         </div>
 
-        {/* 1. COINCIDENCIA DE SERIE PRINCIPAL */}
-        {outcome.status === 'exact_series' && primarySeries && activeEdition && activeItem && (
-          <div className="mt-5 space-y-5">
-            {primaryMatch?.matchedAlias && (
-              <div className="flex items-center gap-2 rounded-xl border border-violet-400/25 bg-[#7C3AED]/12 px-3.5 py-2.5 text-xs text-violet-100">
-                <Sparkles className="h-4 w-4 shrink-0 text-violet-300" aria-hidden="true" />
-                <span>
-                  Reconocido como alias <strong>“{primaryMatch.matchedAlias}”</strong> → mostrando
-                  ediciones oficiales de <strong>{primarySeries.seriesTitle}</strong>.
-                </span>
-              </div>
-            )}
-
-            {/* Selector separado por EDICIONES (nunca mezcla precios de ediciones distintas) */}
-            <div className="space-y-3 rounded-xl border border-white/10 bg-[#0B0B14]/70 p-3.5 sm:p-4">
-              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                <span className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-gray-300">
-                  <Layers className="h-3.5 w-3.5 text-violet-400" aria-hidden="true" />
-                  <span>
-                    Ediciones disponibles ({primarySeries.editions.length}) — precios separados por
-                    edición
-                  </span>
-                </span>
-                <span className="text-[11px] text-[#9CA3AF]">
-                  Editorial principal: {activeEdition.editorial}
-                </span>
-              </div>
-
+        {/* Filtros rápidos estilo /find + Formato, Presupuesto y Ordenar por menor precio */}
+        {outcome.matches.length > 0 && (
+          <div className="mt-4 space-y-3 border-b border-white/10 pb-4">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div
                 role="tablist"
-                aria-label={`Ediciones de ${primarySeries.seriesTitle}`}
-                className="flex flex-wrap gap-2"
+                aria-label="Filtrar resultados de manga"
+                className="flex flex-wrap items-center gap-1.5"
               >
-                {primarySeries.editions.map((ed) => {
-                  const isActive = ed.editionName === activeEdition.editionName;
+                {FILTER_TABS.map((tab) => {
+                  const active = activeFilter === tab;
                   return (
                     <button
-                      key={ed.editionName}
+                      key={tab}
                       type="button"
                       role="tab"
-                      aria-selected={isActive}
-                      onClick={() => {
-                        setSelectedEditionName(ed.editionName);
-                        const matchVol =
-                          requestedVolume !== null
-                            ? ed.items.find((i) => i.volumeNumber === requestedVolume)
-                            : undefined;
-                        setSelectedVolumeNum(
-                          (matchVol ?? ed.items[0])?.volumeNumber ?? null
-                        );
-                      }}
-                      className={`min-h-[38px] rounded-xl border px-3.5 py-2 text-left text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
-                        isActive
-                          ? 'border-[#7C3AED] bg-[#7C3AED]/25 text-white shadow-[0_0_16px_rgba(124,58,237,0.3)]'
-                          : 'border-white/10 bg-white/5 text-gray-300 hover:border-white/25 hover:text-white'
+                      aria-selected={active}
+                      onClick={() => setActiveFilter(tab)}
+                      className={`min-h-[34px] rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+                        active
+                          ? 'bg-[#7C3AED] text-white shadow-sm'
+                          : 'border border-white/10 bg-white/[0.04] text-[#9CA3AF] hover:border-white/20 hover:text-white'
                       }`}
                     >
-                      <span>{ed.editionName}</span>
-                      <span className="ml-2 text-[11px] font-normal text-violet-200/80">
-                        ({ed.editorial} · {ed.items.length}{' '}
-                        {ed.items.length === 1 ? 'tomo' : 'tomos'})
-                      </span>
+                      {tab}
                     </button>
                   );
                 })}
               </div>
 
-              {/* Selector de TOMOS dentro de la edición elegida */}
-              <div className="border-t border-white/10 pt-3">
-                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-gray-300">
-                    {requestedVolume === null
-                      ? `Tomos disponibles en ${activeEdition.editionName} (elige el tomo que buscas):`
-                      : requestedVolExistsAnywhere
-                      ? `Tomos disponibles en ${activeEdition.editionName}:`
-                      : `El Tomo #${requestedVolume} no está verificado en el catálogo local. Tomos disponibles:`}
-                  </span>
-                </div>
-
-                <div
-                  role="group"
-                  aria-label={`Tomos disponibles de ${activeEdition.editionName}`}
-                  className="flex flex-wrap gap-2"
+              <label className="flex min-h-[34px] items-center gap-2 self-start rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1 text-xs text-gray-300 sm:self-auto shrink-0">
+                <span className="text-[#9CA3AF] whitespace-nowrap">Ordenar:</span>
+                <select
+                  value={sortOrder}
+                  onChange={(e) => setSortOrder(e.target.value as ResultsSortOrder)}
+                  aria-label="Ordenar resultados de búsqueda"
+                  className="bg-transparent font-semibold text-white focus:outline-none cursor-pointer"
                 >
-                  {activeEdition.items.map((item) => {
-                    const isSelected = item.id === activeItem.id;
-                    const { bestOffer } = getBestOffer(item, region);
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        aria-pressed={isSelected}
-                        onClick={() => setSelectedVolumeNum(item.volumeNumber)}
-                        className={`flex min-h-[36px] items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
-                          isSelected
-                            ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-200'
-                            : 'border-white/10 bg-white/5 text-gray-300 hover:border-white/25 hover:text-white'
-                        }`}
-                      >
-                        <span>{item.volumeLabel}</span>
-                        <span className="font-mono-nums text-[11px] opacity-85">
-                          · desde {formatPrice(bestOffer.price, region)}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-
-                {requestedVolume !== null && !requestedVolExistsAnywhere && (
-                  <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-400/25 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
-                    <span>
-                      ¿Necesitas específicamente el Tomo #{requestedVolume}? Puedes consultarlo fuera
-                      del catálogo verificado.
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        void runExternalSearch(`${primarySeries.seriesTitle} vol ${requestedVolume}`)
-                      }
-                      className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-amber-300/40 bg-amber-500/20 px-3 py-1 text-xs font-semibold text-white hover:bg-amber-500/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300"
-                    >
-                      <Globe className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Buscar Tomo #{requestedVolume} en tiendas externas</span>
-                    </button>
-                  </div>
-                )}
-              </div>
+                  <option value="relevance" className="bg-[#121222] text-white">
+                    Relevancia
+                  </option>
+                  <option value="price" className="bg-[#121222] text-white">
+                    Menor precio
+                  </option>
+                  <option value="discount" className="bg-[#121222] text-white">
+                    Mayor descuento
+                  </option>
+                </select>
+              </label>
             </div>
 
-            {/* Ficha del tomo y edición seleccionados + tabla de ofertas verificadas */}
-            {(() => {
-              const { bestOffer, maxDiscountPct, sortedOffers } = getBestOffer(activeItem, region);
-              const bestBreakdown = getOfferBreakdown(bestOffer);
-              const isSaved = savedIds.includes(activeItem.id);
-
-              return (
-                <article className="grid grid-cols-1 gap-5 rounded-2xl border border-white/10 bg-[#0B0B14]/85 p-4 sm:p-5 lg:grid-cols-[190px_1fr]">
-                  <div className="mx-auto w-40 lg:mx-0 lg:w-full">
-                    <MangaCoverArt
-                      manga={activeItem}
-                      coverUrl={liveCovers[activeItem.malId]}
-                      sizes="md"
-                      className="border border-white/15 shadow-lg"
-                    />
+            <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-[11px] font-medium text-[#9CA3AF]">Edición:</span>
+                {FORMAT_FILTERS.map((fmt) => {
+                  const active = formatFilter === fmt;
+                  return (
                     <button
+                      key={fmt}
                       type="button"
-                      onClick={() => onToggleSaveCatalogManga(activeItem)}
-                      aria-pressed={isSaved}
-                      className={`mt-3 flex min-h-[40px] w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
-                        isSaved
-                          ? 'border-violet-400/50 bg-[#7C3AED]/25 text-white'
-                          : 'border-white/15 bg-white/5 text-gray-200 hover:border-violet-400/50 hover:text-white'
+                      onClick={() => setFormatFilter(fmt)}
+                      className={`min-h-[30px] rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                        active
+                          ? 'border border-violet-400/50 bg-[#7C3AED]/25 text-white'
+                          : 'border border-white/10 bg-white/[0.03] text-gray-300 hover:text-white'
                       }`}
                     >
-                      <Bookmark
-                        className={`h-3.5 w-3.5 ${isSaved ? 'fill-violet-300 text-violet-300' : ''}`}
-                        aria-hidden="true"
-                      />
-                      <span>{isSaved ? 'Guardado en Mi Vault' : 'Guardar en mi Vault'}</span>
+                      {fmt}
                     </button>
-                  </div>
+                  );
+                })}
+              </div>
 
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div>
-                        <p className="text-xs font-medium text-violet-300">
-                          {activeItem.genre} · {activeItem.subgenre} · {activeItem.editorial}
-                        </p>
-                        <h3 className="font-display mt-1 text-2xl font-extrabold uppercase tracking-tight text-white">
-                          {activeItem.seriesTitle} — {activeItem.volumeLabel}
-                        </h3>
-                        <p className="mt-0.5 text-xs text-[#9CA3AF]">
-                          {activeItem.editionName} · {activeItem.format} · {activeItem.pages} págs. ·
-                          Autor: {activeItem.author}
-                        </p>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 text-[11px] font-medium text-[#9CA3AF]">Presupuesto:</span>
+                {(
+                  [
+                    { id: 'all', label: 'Todos' },
+                    { id: 'budget', label: budgetPresets.budgetLabel },
+                    { id: 'mid', label: budgetPresets.midLabel },
+                  ] as Array<{ id: BudgetFilter; label: string }>
+                ).map((opt) => {
+                  const active = budgetFilter === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setBudgetFilter(opt.id)}
+                      className={`min-h-[30px] rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                        active
+                          ? 'border border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                          : 'border border-white/10 bg-white/[0.03] text-gray-300 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Lista de tarjetas horizontales compactas que abren la Ficha Dedicada */}
+        {filteredMatches.length > 0 && (
+          <div className="mt-5 space-y-2.5">
+            {filteredMatches.map(({ series }) => {
+              const coverSrc = liveCovers[series.malId] || series.cover;
+              const coverBroken = brokenCovers[series.seriesId];
+              const displayItems = series.items.filter(
+                (item) =>
+                  matchesFormatFilter(item, formatFilter) &&
+                  matchesBudgetFilter(item, budgetFilter, region)
+              );
+              const firstItem = displayItems[0] || series.items[0];
+              const meta = METADATA_DICT[series.seriesId];
+              const minSeriesPrice = getSeriesMinPrice(series);
+
+              return (
+                <div
+                  key={series.seriesId}
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => onOpenSeriesDetail(series, outcome.parsed.requestedVolume)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      onOpenSeriesDetail(series, outcome.parsed.requestedVolume);
+                    }
+                  }}
+                  className="group relative flex cursor-pointer flex-col gap-4 overflow-hidden rounded-xl border border-white/10 bg-[#0B0B14]/85 p-4 transition-[transform,border-color,background-color,box-shadow] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:border-violet-400/45 hover:bg-[#151428] hover:shadow-[0_14px_32px_-10px_rgba(124,58,237,0.34),0_0_0_1px_rgba(167,139,250,0.16)] active:translate-y-0 motion-reduce:hover:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] sm:flex-row sm:items-center sm:justify-between"
+                >
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute inset-0 rounded-xl bg-gradient-to-r from-[#7C3AED]/[0.08] via-transparent to-violet-400/[0.06] opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+                  />
+                  <div className="relative flex min-w-0 flex-1 gap-4">
+                    {coverSrc && !coverBroken ? (
+                      <img
+                        src={coverSrc}
+                        alt={`Portada de ${series.seriesTitle}`}
+                        referrerPolicy="no-referrer"
+                        onError={() =>
+                          setBrokenCovers((prev) => ({ ...prev, [series.seriesId]: true }))
+                        }
+                        className="h-28 w-20 shrink-0 rounded-lg border border-white/10 object-cover shadow-md transition-transform duration-200 group-hover:scale-[1.03]"
+                      />
+                    ) : (
+                      <div className="flex h-28 w-20 shrink-0 flex-col items-center justify-center rounded-lg border border-violet-400/30 bg-gradient-to-br from-[#231942] to-[#0B0B14] p-2 text-center text-[10px] font-bold text-violet-200">
+                        <span className="line-clamp-3 uppercase">{series.seriesTitle}</span>
                       </div>
+                    )}
 
-                      <div className="rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-3.5 py-2 text-right">
-                        <span className="block text-[11px] text-emerald-200/80">
-                          {bestBreakdown.hasKnownTotal ? 'Mejor total verificado' : 'Menor precio base'}
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-base font-bold text-white transition-colors group-hover:text-violet-200 sm:text-lg">
+                          {series.seriesTitle}
+                        </h2>
+                        {meta?.releaseYear && (
+                          <span className="font-mono-nums text-xs text-gray-400">
+                            ({meta.releaseYear})
+                          </span>
+                        )}
+                        <span className="rounded-md border border-violet-400/35 bg-[#7C3AED]/15 px-2 py-0.5 text-[11px] font-semibold text-violet-200">
+                          {series.genre}
                         </span>
-                        <span className="font-mono-nums text-lg font-extrabold text-emerald-300">
-                          {formatPrice(
-                            bestBreakdown.hasKnownTotal && bestBreakdown.totalPrice !== null
-                              ? bestBreakdown.totalPrice
-                              : bestOffer.price,
-                            region
-                          )}
-                        </span>
-                        {maxDiscountPct > 0 && (
-                          <span className="ml-2 text-xs font-bold text-emerald-300">
-                            (-{maxDiscountPct}%)
+                        {meta && (
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-300">
+                            <Star className="h-3 w-3 fill-amber-400 text-amber-400" aria-hidden="true" />
+                            <span>{meta.communityScore.toFixed(1)}</span>
                           </span>
                         )}
                       </div>
-                    </div>
 
-                    <p className="mt-3 text-sm leading-relaxed text-gray-300">
-                      {activeItem.synopsis}
-                    </p>
+                      <p className="mt-0.5 text-xs text-[#9CA3AF]">
+                        Mangaka: <strong className="text-gray-200">{series.author}</strong> ·{' '}
+                        {meta ? `${meta.publicationStatus} · ${meta.totalVolumesLabel}` : series.subgenre}
+                      </p>
 
-                    {/* Encabezado de precisión de precios */}
-                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#9CA3AF]">
-                      <span className="flex items-center gap-1.5">
-                        <Clock className="h-3.5 w-3.5 text-violet-400" aria-hidden="true" />
-                        <span>
-                          Catálogo verificado el{' '}
-                          <strong className="text-gray-200">
-                            {formatVerifiedDate(activeItem.verifiedAt)}
-                          </strong>{' '}
-                          (no es scraping en vivo de tiendas).
-                        </span>
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onSelectCatalogManga(activeItem)}
-                        className="font-semibold text-violet-300 underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] rounded"
-                      >
-                        Abrir ficha completa
-                      </button>
-                    </div>
-
-                    {/* Tabla de ofertas ordenadas por costo total */}
-                    <div className="mt-2.5 overflow-hidden rounded-xl border border-white/10 bg-[#10101D]">
-                      <div className="divide-y divide-white/[0.07]">
-                        {sortedOffers.map((offer, idx) => {
-                          const breakdown = getOfferBreakdown(offer);
-                          const isBest = idx === 0;
-                          return (
-                            <div
-                              key={offer.store}
-                              className={`flex flex-col gap-3 px-3.5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-4 ${
-                                isBest ? 'bg-[#7C3AED]/12' : ''
-                              }`}
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  {isBest && (
-                                    <Check
-                                      className="h-4 w-4 shrink-0 text-emerald-400"
-                                      aria-hidden="true"
-                                    />
-                                  )}
-                                  <span className="text-sm font-semibold text-white">
-                                    {offer.store}
-                                  </span>
-                                  <span
-                                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                                      offer.inStock
-                                        ? 'bg-emerald-500/15 text-emerald-300'
-                                        : 'bg-amber-500/15 text-amber-200'
-                                    }`}
-                                  >
-                                    {offer.inStock ? 'En stock' : 'Consultar stock'}
-                                  </span>
-                                  <span className="text-[11px] text-gray-400">
-                                    · Verif. {formatVerifiedDate(offer.verifiedAt)}
-                                  </span>
-                                </div>
-                                <p className="mt-0.5 text-xs text-[#9CA3AF]">
-                                  {offer.shipping}
-                                  {breakdown.shippingCost !== null && breakdown.shippingCost > 0
-                                    ? ` · Envío: ${formatPrice(breakdown.shippingCost, region)}`
-                                    : breakdown.shippingCost === 0
-                                    ? ' · Envío incluido'
-                                    : ' · Coste de envío no confirmado hasta carrito'}
-                                </p>
-                              </div>
-
-                              <div className="flex items-center justify-between gap-3 sm:justify-end">
-                                <div className="text-left sm:text-right">
-                                  <div className="flex items-baseline gap-2 sm:justify-end">
-                                    {offer.originalPrice && offer.originalPrice > offer.price && (
-                                      <span className="font-mono-nums text-xs text-gray-500 line-through">
-                                        {formatPrice(offer.originalPrice, region)}
-                                      </span>
-                                    )}
-                                    <span className="font-mono-nums text-sm font-bold text-white">
-                                      Producto: {formatPrice(breakdown.productPrice, region)}
-                                    </span>
-                                  </div>
-                                  <p
-                                    className={`font-mono-nums text-[11px] ${
-                                      breakdown.hasKnownTotal
-                                        ? 'font-semibold text-emerald-300'
-                                        : 'text-amber-200/90'
-                                    }`}
-                                  >
-                                    {breakdown.hasKnownTotal && breakdown.totalPrice !== null
-                                      ? `Total estimado con envío: ${formatPrice(
-                                          breakdown.totalPrice,
-                                          region
-                                        )}`
-                                      : 'Envío aparte (coste final en tienda)'}
-                                  </p>
-                                </div>
-
-                                <a
-                                  href={offer.url}
-                                  target="_blank"
-                                  rel="sponsored noopener noreferrer"
-                                  aria-label={`Comprar ${activeItem.seriesTitle} ${activeItem.editionName} ${activeItem.volumeLabel} en ${offer.store}`}
-                                  onClick={() =>
-                                    onTrackOfferClick(
-                                      `${activeItem.seriesTitle} (${activeItem.volumeLabel})`,
-                                      offer.store
-                                    )
-                                  }
-                                  className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
-                                    isBest
-                                      ? 'bg-[#7C3AED] text-white shadow-[0_0_16px_rgba(124,58,237,0.4)] hover:bg-[#6D28D9]'
-                                      : 'border border-white/15 bg-white/5 text-white hover:border-violet-400/50'
-                                  }`}
-                                >
-                                  <span>Ver oferta</span>
-                                  <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                                </a>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
+                      {firstItem?.synopsis && (
+                        <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-gray-300">
+                          {firstItem.synopsis}
+                        </p>
+                      )}
                     </div>
                   </div>
-                </article>
-              );
-            })()}
-          </div>
-        )}
 
-        {/* 2. CONSULTA AMBIGUA — MOSTRAR OPCIONES PARA ELEGIR */}
-        {outcome.status === 'ambiguous' && (
-          <div className="mt-5 space-y-4">
-            <p className="text-sm text-gray-300">
-              Encontramos varias series posibles para{' '}
-              <strong className="text-white">“{outcome.parsed.rawQuery}”</strong>. Elige una para
-              ver sus ediciones y precios separados por tomo:
-            </p>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {outcome.matches.slice(0, 6).map(({ series }) => {
-                const coverSrc = liveCovers[series.malId] || series.cover;
-                return (
-                  <button
-                    key={series.seriesId}
-                    type="button"
-                    onClick={() => onSelectSeriesTitle(series.seriesTitle)}
-                    className="flex items-center gap-3.5 rounded-xl border border-white/10 bg-[#0B0B14]/80 p-3 text-left transition-all hover:border-violet-400/50 hover:bg-white/[0.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
-                  >
-                    {coverSrc ? (
-                      <img
-                        src={coverSrc}
-                        alt=""
-                        referrerPolicy="no-referrer"
-                        className="h-16 w-12 shrink-0 rounded-lg border border-white/10 object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-16 w-12 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#1B1333] text-[10px] font-bold text-violet-300">
-                        MANGA
-                      </div>
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <h3 className="truncate text-sm font-bold text-white">
-                        {series.seriesTitle}
-                      </h3>
-                      <p className="truncate text-xs text-[#9CA3AF]">
-                        {series.genre} · {series.subgenre} · {series.author}
-                      </p>
-                      <p className="mt-1 text-[11px] font-semibold text-violet-300">
-                        {series.editions.length}{' '}
-                        {series.editions.length === 1 ? 'edición' : 'ediciones'} ·{' '}
-                        {series.availableVolumes.length}{' '}
-                        {series.availableVolumes.length === 1 ? 'tomo' : 'tomos'}
-                      </p>
+                  <div className="relative flex items-center justify-between gap-4 sm:flex-col sm:items-end sm:justify-center sm:shrink-0">
+                    <div className="text-left sm:text-right">
+                      <span className="block text-[11px] text-[#9CA3AF]">Desde</span>
+                      <span className="font-mono-nums text-base font-bold text-emerald-300">
+                        {formatPrice(minSeriesPrice, region)}
+                      </span>
                     </div>
-                  </button>
-                );
-              })}
-            </div>
+
+                    <span className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#7C3AED] px-4 py-2 text-xs font-semibold text-white transition-colors group-hover:bg-[#6D28D9] whitespace-nowrap">
+                      <span>Ver ficha y tiendas</span>
+                      <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                    </span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
 
-        {/* 3. SIN RESULTADOS EN CATÁLOGO LOCAL */}
+        {/* Filtro activo sin resultados dentro de matches existentes */}
+        {outcome.matches.length > 0 && filteredMatches.length === 0 && (
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-[#0B0B14]/80 p-5 text-xs text-gray-300">
+            <span>
+              No hay coincidencias de “{outcome.parsed.rawQuery}” con los filtros actuales.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveFilter('Todos');
+                setFormatFilter('Todos');
+                setBudgetFilter('all');
+              }}
+              className="rounded-lg bg-[#7C3AED] px-3.5 py-2 font-semibold text-white hover:bg-[#6D28D9]"
+            >
+              Mostrar todos los resultados
+            </button>
+          </div>
+        )}
+
+        {/* Sin coincidencias en el catálogo local */}
         {outcome.status === 'no_match' && !externalLoading && !externalResult && !externalError && (
           <div className="mt-5 flex flex-col items-start justify-between gap-4 rounded-xl border border-white/10 bg-[#0B0B14]/80 p-5 sm:flex-row sm:items-center">
             <div>
-              <h3 className="text-base font-bold text-white">
-                No encontramos “{outcome.parsed.rawQuery}” en el catálogo local
-              </h3>
+              <h2 className="text-base font-bold text-white">
+                No encontramos “{outcome.parsed.rawQuery}” en el catálogo verificado
+              </h2>
               <p className="mt-1 text-xs leading-relaxed text-[#9CA3AF]">
-                Prueba escribiendo solo el nombre de la serie (por ejemplo: Naruto, Haikyu, Blue Lock
-                o Slam Dunk) o consulta fuentes externas como complemento.
+                Prueba otro título de manga (ej. Hunter x Hunter, Naruto, Kaguya-sama, Berserk) o
+                consulta fuentes externas de manga para ver su sinopsis y dónde comprarlo.
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 onClick={onCorrectSearch}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-white hover:border-violet-400/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-white hover:border-violet-400/50 whitespace-nowrap"
               >
                 <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Corregir búsqueda</span>
@@ -612,7 +521,7 @@ export function SearchResultsSection({
               <button
                 type="button"
                 onClick={() => void runExternalSearch(outcome.parsed.rawQuery)}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#7C3AED] px-4 py-2 text-xs font-semibold text-white shadow-[0_0_16px_rgba(124,58,237,0.4)] hover:bg-[#6D28D9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#7C3AED] px-4 py-2 text-xs font-semibold text-white hover:bg-[#6D28D9] whitespace-nowrap"
               >
                 <Globe className="h-3.5 w-3.5" aria-hidden="true" />
                 <span>Buscar en fuentes externas</span>
@@ -621,17 +530,17 @@ export function SearchResultsSection({
           </div>
         )}
 
-        {/* COMPLEMENTO EXTERNO (GOOGLE SEARCH / IA) */}
+        {/* Complemento externo de Google Search / Gemini (100% manga) */}
         {(externalLoading || externalError || externalResult) && (
-          <div className="mt-5 space-y-4 border-t border-white/10 pt-5">
+          <div className="mt-6 space-y-4 border-t border-white/10 pt-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-violet-300">
                 <Globe className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Complemento externo (Google Search / IA) — fuera del catálogo local</span>
+                <span>Búsqueda externa de mangas (fuera del catálogo local)</span>
               </span>
               {externalResult?.isDemoMode && (
-                <span className="rounded-md border border-amber-400/30 bg-amber-500/10 px-2.5 py-1 text-[11px] font-medium text-amber-200">
-                  Precios no verificados — consultar en librería
+                <span className="text-xs font-medium text-amber-200">
+                  Precios y disponibilidad por confirmar en librería
                 </span>
               )}
             </div>
@@ -642,7 +551,9 @@ export function SearchResultsSection({
                 className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#0B0B14]/75 p-5 text-sm text-gray-300"
               >
                 <Loader2 className="h-5 w-5 animate-spin text-violet-400" aria-hidden="true" />
-                <span>Consultando información externa y librerías en {regionCfg.label}...</span>
+                <span>
+                  Buscando sinopsis, ediciones y librerías para “{query}” en {regionCfg.label}...
+                </span>
               </div>
             )}
 
@@ -684,23 +595,42 @@ export function SearchResultsSection({
 
                 {externalResult.results.map((item) => {
                   const isSaved = savedIds.includes(item.id);
-                  const coverSrc = item.coverUrl || item.fallbackCoverUrl;
+                  const primaryCover = item.coverUrl || item.fallbackCoverUrl;
+                  const coverBroken = brokenCovers[item.id];
+                  const activeCover =
+                    brokenCovers[`${item.id}-primary`] && item.fallbackCoverUrl
+                      ? item.fallbackCoverUrl
+                      : primaryCover;
                   return (
                     <article
                       key={item.id}
-                      className="grid grid-cols-1 gap-4 rounded-2xl border border-white/10 bg-[#0B0B14]/85 p-4 lg:grid-cols-[150px_1fr]"
+                      className="group relative grid grid-cols-1 gap-5 overflow-hidden rounded-2xl border border-white/10 bg-[#0B0B14]/85 p-4 transition-[transform,border-color,background-color,box-shadow] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:border-violet-400/45 hover:bg-[#141326] hover:shadow-[0_14px_32px_-10px_rgba(124,58,237,0.3),0_0_0_1px_rgba(167,139,250,0.14)] motion-reduce:hover:translate-y-0 sm:p-5 lg:grid-cols-[160px_1fr]"
                     >
-                      <div className="mx-auto w-32 lg:mx-0 lg:w-full">
-                        {coverSrc ? (
+                      <div className="mx-auto w-36 lg:mx-0 lg:w-full">
+                        {activeCover && !coverBroken ? (
                           <img
-                            src={coverSrc}
+                            src={activeCover}
                             alt={`Portada de ${item.seriesTitle}`}
                             referrerPolicy="no-referrer"
+                            onError={() => {
+                              if (
+                                activeCover === item.coverUrl &&
+                                item.fallbackCoverUrl &&
+                                item.fallbackCoverUrl !== item.coverUrl
+                              ) {
+                                setBrokenCovers((prev) => ({
+                                  ...prev,
+                                  [`${item.id}-primary`]: true,
+                                }));
+                              } else {
+                                setBrokenCovers((prev) => ({ ...prev, [item.id]: true }));
+                              }
+                            }}
                             className="aspect-[2/3] w-full rounded-xl border border-white/15 object-cover shadow-md"
                           />
                         ) : (
-                          <div className="flex aspect-[2/3] w-full items-center justify-center rounded-xl border border-white/15 bg-[#1B1333] p-3 text-center text-xs font-bold text-violet-200">
-                            {item.seriesTitle}
+                          <div className="flex aspect-[2/3] w-full flex-col items-center justify-center rounded-xl border border-violet-400/30 bg-gradient-to-br from-[#231942] to-[#0B0B14] p-3 text-center text-xs font-bold text-violet-200">
+                            <span>{item.seriesTitle}</span>
                           </div>
                         )}
 
@@ -722,21 +652,23 @@ export function SearchResultsSection({
                         </button>
                       </div>
 
-                      <div className="min-w-0">
-                        <p className="text-xs font-medium text-violet-300">
-                          {item.genre} · {item.editorialEs}
-                        </p>
-                        <h4 className="font-display mt-0.5 text-xl font-extrabold uppercase text-white">
-                          {item.seriesTitle} — {item.volumeLabel}
-                        </h4>
-                        <p className="mt-1 text-xs text-[#9CA3AF]">
-                          {item.editionType} · {item.totalVolumes} · Autor: {item.author}
-                        </p>
-                        <p className="mt-2.5 text-sm leading-relaxed text-gray-300">
-                          {item.synopsis}
-                        </p>
+                      <div className="min-w-0 space-y-4">
+                        <div>
+                          <p className="text-xs font-medium text-violet-300">
+                            {item.genre} · {item.editorialEs} · {item.editionType}
+                          </p>
+                          <h3 className="font-display mt-0.5 text-2xl font-extrabold uppercase text-white">
+                            {item.seriesTitle} — {item.volumeLabel}
+                          </h3>
+                          <p className="mt-1 text-xs text-[#9CA3AF]">
+                            {item.totalVolumes} · Mangaka: {item.author}
+                          </p>
+                          <p className="mt-2.5 text-sm leading-relaxed text-gray-200">
+                            {item.synopsis}
+                          </p>
+                        </div>
 
-                        <div className="mt-3 divide-y divide-white/[0.07] overflow-hidden rounded-xl border border-white/10 bg-[#10101D]">
+                        <div className="divide-y divide-white/[0.07] overflow-hidden rounded-xl border border-white/10 bg-[#10101D]">
                           {item.stores.map((offer) => (
                             <div
                               key={offer.store}
@@ -748,8 +680,8 @@ export function SearchResultsSection({
                                     {offer.store}
                                   </span>
                                   {!offer.priceVerified && (
-                                    <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
-                                      No verificado
+                                    <span className="text-[11px] font-medium text-amber-200">
+                                      · Precio no verificado
                                     </span>
                                   )}
                                 </div>
@@ -773,9 +705,9 @@ export function SearchResultsSection({
                                   rel="sponsored noopener noreferrer"
                                   aria-label={`Consultar ${item.seriesTitle} en ${offer.store}`}
                                   onClick={() => onTrackOfferClick(item.seriesTitle, offer.store)}
-                                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-semibold text-white hover:border-violet-400/50"
+                                  className="inline-flex min-h-[34px] items-center gap-1 rounded-lg bg-[#7C3AED] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#6D28D9]"
                                 >
-                                  <span>Consultar</span>
+                                  <span>Ver oferta</span>
                                   <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
                                 </a>
                               </div>

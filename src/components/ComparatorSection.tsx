@@ -13,9 +13,10 @@ import {
   formatPrice,
   formatVerifiedDate,
   getBestOffer,
+  getBudgetPresetLabels,
   getOfferBreakdown,
 } from '../data/mangas.js';
-import { Editorial, Genre, MangaItem, RegionCode } from '../types/manga';
+import { BudgetFilter, Editorial, FormatFilter, Genre, MangaItem, RegionCode } from '../types/manga';
 import { MangaCoverArt } from './MangaCoverArt';
 
 export type SortOption = 'discount' | 'popularity' | 'price';
@@ -28,6 +29,10 @@ interface ComparatorSectionProps {
   onGenreChange: (genre: 'Todos' | Genre) => void;
   editorialFilter: 'Todas' | Editorial;
   onEditorialChange: (editorial: 'Todas' | Editorial) => void;
+  formatFilter: FormatFilter;
+  onFormatChange: (format: FormatFilter) => void;
+  budgetFilter: BudgetFilter;
+  onBudgetChange: (budget: BudgetFilter) => void;
   onlyDeals: boolean;
   onOnlyDealsChange: (val: boolean) => void;
   sortBy: SortOption;
@@ -40,8 +45,21 @@ interface ComparatorSectionProps {
   onTrackOfferClick: (mangaTitle: string, store: string) => void;
 }
 
-const GENRES: ('Todos' | Genre)[] = ['Todos', 'Deportes', 'Shonen'];
+const GENRES: ('Todos' | Genre)[] = [
+  'Todos',
+  'Deportes',
+  'Shonen',
+  'Comedia romántica',
+  'Seinen',
+];
 const EDITORIALS: ('Todas' | Editorial)[] = ['Todas', 'Panini', 'Ivrea', 'Norma', 'Planeta'];
+const FORMAT_FILTERS: FormatFilter[] = [
+  'Todos',
+  'Tomo individual',
+  'Pack inicio',
+  'Box Set',
+  'Edición coleccionista',
+];
 
 export function ComparatorSection({
   mangas,
@@ -51,6 +69,10 @@ export function ComparatorSection({
   onGenreChange,
   editorialFilter,
   onEditorialChange,
+  formatFilter,
+  onFormatChange,
+  budgetFilter,
+  onBudgetChange,
   onlyDeals,
   onOnlyDealsChange,
   sortBy,
@@ -63,9 +85,12 @@ export function ComparatorSection({
   onTrackOfferClick,
 }: ComparatorSectionProps) {
   const regionConfig = REGIONS[region];
+  const budgetPresets = getBudgetPresetLabels(region);
   const hasActiveFilters =
     genreFilter !== 'Todos' ||
     editorialFilter !== 'Todas' ||
+    formatFilter !== 'Todos' ||
+    budgetFilter !== 'all' ||
     onlyDeals ||
     searchQuery.trim() !== '';
 
@@ -133,25 +158,87 @@ export function ComparatorSection({
       </div>
 
       {/* Barra de Filtros Animados */}
-      <div className="mb-7 flex flex-col gap-3.5 rounded-2xl border border-white/10 bg-white/5 p-3.5 backdrop-blur-md sm:mb-8 sm:p-4 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
+      <div className="mb-7 space-y-3 rounded-2xl border border-white/10 bg-white/5 p-3.5 backdrop-blur-md sm:mb-8 sm:p-4">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-[#9CA3AF] whitespace-nowrap">Género:</span>
+              <div className="flex flex-wrap items-center gap-1 rounded-xl border border-white/10 bg-[#0B0B14]/70 p-1">
+                {GENRES.map((genre) => {
+                  const active = genreFilter === genre;
+                  return (
+                    <button
+                      key={genre}
+                      type="button"
+                      onClick={() => onGenreChange(genre)}
+                      className={`min-h-[34px] rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+                        active
+                          ? 'bg-[#7C3AED] text-white shadow-sm'
+                          : 'text-[#9CA3AF] hover:text-white'
+                      }`}
+                    >
+                      {genre}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-medium text-[#9CA3AF] whitespace-nowrap">Editorial:</span>
+              <div className="flex flex-wrap items-center gap-1 rounded-xl border border-white/10 bg-[#0B0B14]/70 p-1">
+                {EDITORIALS.map((ed) => {
+                  const active = editorialFilter === ed;
+                  return (
+                    <button
+                      key={ed}
+                      type="button"
+                      onClick={() => onEditorialChange(ed)}
+                      className={`min-h-[34px] rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 sm:px-3 ${
+                        active
+                          ? 'bg-white/15 text-white'
+                          : 'text-[#9CA3AF] hover:text-white'
+                      }`}
+                    >
+                      {ed}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={onResetFilters}
+              className="flex min-h-[38px] items-center justify-center gap-1.5 self-start rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-gray-300 transition-colors hover:border-violet-400/40 hover:text-white lg:self-auto whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>Limpiar filtros</span>
+            </button>
+          )}
+        </div>
+
+        {/* Fila inferior: Formato / Edición y Presupuesto */}
+        <div className="flex flex-col gap-3 border-t border-white/10 pt-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-medium text-[#9CA3AF] whitespace-nowrap">Género:</span>
-            <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-[#0B0B14]/70 p-1">
-              {GENRES.map((genre) => {
-                const active = genreFilter === genre;
+            <span className="text-xs font-medium text-[#9CA3AF] whitespace-nowrap">Formato:</span>
+            <div className="flex flex-wrap items-center gap-1 rounded-xl border border-white/10 bg-[#0B0B14]/70 p-1">
+              {FORMAT_FILTERS.map((fmt) => {
+                const active = formatFilter === fmt;
                 return (
                   <button
-                    key={genre}
+                    key={fmt}
                     type="button"
-                    onClick={() => onGenreChange(genre)}
-                    className={`min-h-[34px] rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
+                    onClick={() => onFormatChange(fmt)}
+                    className={`min-h-[32px] rounded-lg px-2.5 py-1 text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
                       active
-                        ? 'bg-[#7C3AED] text-white shadow-sm'
+                        ? 'bg-[#7C3AED]/85 text-white shadow-sm'
                         : 'text-[#9CA3AF] hover:text-white'
                     }`}
                   >
-                    {genre}
+                    {fmt}
                   </button>
                 );
               })}
@@ -159,39 +246,36 @@ export function ComparatorSection({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <span className="text-xs font-medium text-[#9CA3AF] whitespace-nowrap">Editorial:</span>
+            <span className="text-xs font-medium text-[#9CA3AF] whitespace-nowrap">
+              Presupuesto:
+            </span>
             <div className="flex flex-wrap items-center gap-1 rounded-xl border border-white/10 bg-[#0B0B14]/70 p-1">
-              {EDITORIALS.map((ed) => {
-                const active = editorialFilter === ed;
+              {(
+                [
+                  { id: 'all', label: 'Todos' },
+                  { id: 'budget', label: budgetPresets.budgetLabel },
+                  { id: 'mid', label: budgetPresets.midLabel },
+                ] as Array<{ id: BudgetFilter; label: string }>
+              ).map((opt) => {
+                const active = budgetFilter === opt.id;
                 return (
                   <button
-                    key={ed}
+                    key={opt.id}
                     type="button"
-                    onClick={() => onEditorialChange(ed)}
-                    className={`min-h-[34px] rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 sm:px-3 ${
+                    onClick={() => onBudgetChange(opt.id)}
+                    className={`min-h-[32px] rounded-lg px-2.5 py-1 text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
                       active
-                        ? 'bg-white/15 text-white'
+                        ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/40'
                         : 'text-[#9CA3AF] hover:text-white'
                     }`}
                   >
-                    {ed}
+                    {opt.label}
                   </button>
                 );
               })}
             </div>
           </div>
         </div>
-
-        {hasActiveFilters && (
-          <button
-            type="button"
-            onClick={onResetFilters}
-            className="flex min-h-[38px] items-center justify-center gap-1.5 self-start rounded-lg border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-gray-300 transition-colors hover:border-violet-400/40 hover:text-white lg:self-auto whitespace-nowrap shrink-0"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            <span>Limpiar filtros</span>
-          </button>
-        )}
       </div>
 
       {/* Cuadrícula Animada */}

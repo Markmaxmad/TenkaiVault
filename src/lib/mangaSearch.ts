@@ -1,5 +1,5 @@
-import { SERIES_ALIASES } from '../data/mangas.js';
-import { MangaItem } from '../types/manga';
+import { SERIES_ALIASES, SERIES_METADATA } from '../data/mangas.js';
+import { MangaItem, SeriesMetadata } from '../types/manga';
 
 const STOPWORDS = new Set([
   'el',
@@ -121,6 +121,7 @@ export interface SeriesGroup {
   malId: number;
   cover: string;
   popularity: number;
+  releaseYear: number | null;
   aliases: string[];
   items: MangaItem[];
   editions: SeriesEditionGroup[];
@@ -142,6 +143,7 @@ export interface SearchSuggestion {
   genre: string;
   subgenre: string;
   author: string;
+  releaseYear: number | null;
   editionCount: number;
   volumeCount: number;
   resultCount: number;
@@ -157,6 +159,7 @@ export interface CatalogSearchOutcome {
 }
 
 const ALIAS_DICT = SERIES_ALIASES as Record<string, string[]>;
+const METADATA_DICT = SERIES_METADATA as Record<string, SeriesMetadata>;
 
 /**
  * Agrupa los tomos y ediciones del catálogo por `seriesId`.
@@ -199,6 +202,7 @@ export function groupCatalogBySeries(catalog: MangaItem[]): SeriesGroup[] {
     );
 
     const aliases = ALIAS_DICT[seriesId] || [primary.seriesTitle || primary.title];
+    const meta = METADATA_DICT[seriesId];
 
     groups.push({
       seriesId,
@@ -210,6 +214,7 @@ export function groupCatalogBySeries(catalog: MangaItem[]): SeriesGroup[] {
       malId: primary.malId,
       cover: sortedItems.find((i) => i.cover)?.cover || primary.cover,
       popularity: Math.max(...sortedItems.map((i) => i.popularity)),
+      releaseYear: meta?.releaseYear ?? null,
       aliases,
       items: sortedItems,
       editions,
@@ -233,17 +238,26 @@ function scoreSeriesMatch(
 
   const canonicalNorm = normalizeText(series.seriesTitle);
   const canonicalFolded = foldRomajiVowels(canonicalNorm);
+  const queryNoSpaces = queryFolded.replace(/\s+/g, '');
 
   // 1. Coincidencia exacta con título canónico
-  if (canonicalNorm === seriesQuery || canonicalFolded === queryFolded) {
+  if (
+    canonicalNorm === seriesQuery ||
+    canonicalFolded === queryFolded ||
+    canonicalFolded.replace(/\s+/g, '') === queryNoSpaces
+  ) {
     return { score: 1000, matchType: 'exact', matchedAlias: null };
   }
 
-  // 2. Coincidencia exacta con algún alias registrado (ej. "Haikyuu" -> "Haikyu!!")
+  // 2. Coincidencia exacta con algún alias registrado (ej. "Haikyuu" -> "Haikyu!!", "hunterxhunter" -> "Hunter x Hunter")
   for (const alias of series.aliases) {
     const aliasNorm = normalizeText(alias);
     const aliasFolded = foldRomajiVowels(aliasNorm);
-    if (aliasNorm === seriesQuery || aliasFolded === queryFolded) {
+    if (
+      aliasNorm === seriesQuery ||
+      aliasFolded === queryFolded ||
+      aliasFolded.replace(/\s+/g, '') === queryNoSpaces
+    ) {
       return {
         score: 980,
         matchType: 'alias',
@@ -291,8 +305,25 @@ function scoreSeriesMatch(
     }
   }
 
-  // 5. Coincidencia por subgénero, género o autor (consultas temáticas como "voleibol" o "Inoue")
-  const metaNorm = normalizeText(`${series.author} ${series.subgenre} ${series.genre}`);
+  // 5. Coincidencia por subgénero, género, autor, editorial o formato/pack (ej. "voleibol", "deportes", "box set", "kanzenban")
+  const editionTokens = series.editions
+    .map((ed) => {
+      const lowerEd = `${ed.editionName} ${ed.format}`.toLowerCase();
+      const isSpecialPack =
+        lowerEd.includes('3 en 1') ||
+        lowerEd.includes('2 en 1') ||
+        lowerEd.includes('kanzenban') ||
+        lowerEd.includes('maximum') ||
+        lowerEd.includes('remix') ||
+        lowerEd.includes('cartone') ||
+        lowerEd.includes('cartoné');
+      return `${ed.editionName} ${ed.editorial} ${ed.format} ${isSpecialPack ? 'box set pack especial' : ''}`;
+    })
+    .join(' ');
+
+  const metaNorm = normalizeText(
+    `${series.author} ${series.subgenre} ${series.genre} ${series.genre === 'Deportes' ? 'sports spokon' : ''} ${editionTokens}`
+  );
   if (
     seriesQuery.length >= 3 &&
     (metaNorm.includes(seriesQuery) ||
@@ -301,16 +332,57 @@ function scoreSeriesMatch(
     return { score: 340, matchType: 'partial', matchedAlias: null };
   }
 
-  // 6. Tolerancia moderada a errores tipográficos en palabras de >= 4 caracteres (ej. "nauto")
-  if (seriesQuery.length >= 4 && !seriesQuery.includes(' ')) {
+  // 6. Tolerancia a errores tipográficos tanto en una palabra ("nauto", "hikyu") como en varias ("slma dunk", "blue lok")
+  if (seriesQuery.length >= 4) {
     const candidateTokens = titleAndAliasNorms.flatMap((t) =>
-      [t, ...t.split(' ')].filter((w) => w.length >= 4)
+      [t, ...t.split(' ')].filter((w) => w.length >= 3)
     );
-    for (const token of candidateTokens) {
-      const dist = levenshtein(queryFolded, foldRomajiVowels(token));
-      const maxAllowed = token.length >= 7 ? 2 : 1;
-      if (dist <= maxAllowed) {
-        return { score: 210 - dist * 20, matchType: 'fuzzy', matchedAlias: null };
+
+    if (!seriesQuery.includes(' ')) {
+      for (const token of candidateTokens) {
+        const dist = levenshtein(queryFolded, foldRomajiVowels(token));
+        const maxAllowed = token.length >= 7 ? 2 : 1;
+        if (dist <= maxAllowed) {
+          return { score: 240 - dist * 20, matchType: 'fuzzy', matchedAlias: null };
+        }
+      }
+    } else if (queryWords.length >= 2) {
+      for (const candidate of titleAndAliasNorms) {
+        const candidateWords = candidate.split(' ').filter((w) => w.length >= 2);
+        if (candidateWords.length === 0) continue;
+
+        let matchedCount = 0;
+        let totalDistance = 0;
+
+        for (const qw of queryWords) {
+          const qwFolded = foldRomajiVowels(qw);
+          let bestDist = Infinity;
+          for (const cw of candidateWords) {
+            const cwFolded = foldRomajiVowels(cw);
+            if (cwFolded === qwFolded || (qwFolded.length >= 3 && cwFolded.startsWith(qwFolded))) {
+              bestDist = 0;
+              break;
+            }
+            const d = levenshtein(qwFolded, cwFolded);
+            if (d < bestDist) bestDist = d;
+          }
+          const maxAllowed = qw.length >= 7 ? 2 : 1;
+          if (bestDist <= maxAllowed) {
+            matchedCount += 1;
+            totalDistance += bestDist;
+          }
+        }
+
+        if (matchedCount === queryWords.length) {
+          return {
+            score: 420 - totalDistance * 30,
+            matchType: 'fuzzy',
+            matchedAlias:
+              candidate !== canonicalNorm
+                ? series.aliases.find((a) => normalizeText(a) === candidate) || null
+                : null,
+          };
+        }
       }
     }
   }
@@ -361,6 +433,7 @@ export function searchMangaCatalog(
     genre: m.series.genre,
     subgenre: m.series.subgenre,
     author: m.series.author,
+    releaseYear: m.series.releaseYear,
     editionCount: m.series.editions.length,
     volumeCount: m.series.availableVolumes.length,
     resultCount: m.series.items.length,

@@ -63,3 +63,37 @@ GEMINI_API_KEY=tu_clave_de_google_gemini
 1. En Supabase ve a **Authentication → Providers → Google** y activa **Enable Sign in with Google**.
 2. Pega tu **Client ID** y **Client Secret** obtenidos en Google Cloud Console.
 3. En **Authentication → URL Configuration → Redirect URLs**, añade la URL de tu sitio (por ejemplo `https://tu-app.vercel.app` o `https://tu-usuario.github.io/tenkai-vault/`).
+
+## 4. (Opcional) Tabla `stock_alerts` para alertas de reposición por email
+
+Si quieres guardar las alertas de stock en Supabase además del navegador, ejecuta este SQL en el **SQL Editor**:
+
+```sql
+create table if not exists public.stock_alerts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid references auth.users(id) on delete set null,
+  email text not null,
+  manga_id text not null,
+  manga_title text not null,
+  edition_name text not null,
+  volume_label text not null,
+  region text not null default 'ES',
+  created_at timestamptz not null default now(),
+  constraint stock_alerts_email_manga_region_unique unique (email, manga_id, region)
+);
+
+alter table public.stock_alerts enable row level security;
+
+create policy "Cualquier visitante puede crear alerta de stock"
+  on public.stock_alerts
+  for insert
+  to anon, authenticated
+  with check (true);
+
+create policy "Usuarios autenticados gestionan sus alertas"
+  on public.stock_alerts
+  for all
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+```

@@ -99,7 +99,7 @@ export function StatsBar() {
           target={1200}
           prefix="+"
           label="Tomos rastreados"
-          detail="Series de Deportes y Shonen actualizadas"
+          detail="Deportes, Shonen, Comedia romántica y Seinen"
           delay={0}
           inView={inView}
         />

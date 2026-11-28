@@ -4,6 +4,8 @@ import {
   REGIONS,
   getBestOffer,
   getOfferBreakdown,
+  matchesBudgetFilter,
+  matchesFormatFilter,
 } from './data/mangas.js';
 import {
   supabase,
@@ -13,11 +15,18 @@ import {
   saveMangaToVault,
   removeMangaFromVault,
 } from './lib/supabase.js';
-import { searchMangaCatalog } from './lib/mangaSearch';
+import { groupCatalogBySeries, searchMangaCatalog } from './lib/mangaSearch';
+import {
+  addRecentSearch,
+  clearRecentSearches,
+  getRecentSearches,
+} from './lib/recentSearches';
 import { getCachedTenraiCovers, syncTenraiCovers } from './services/tenraiApi';
 import {
+  BudgetFilter,
   BuyingGuide,
   Editorial,
+  FormatFilter,
   Genre,
   GroundedMangaResult,
   MangaItem,
@@ -25,7 +34,7 @@ import {
   SavedMangaRecord,
   UserProfile,
 } from './types/manga';
-import { Navbar, NavSectionKey } from './components/Navbar';
+import { Navbar, NavSectionKey, SearchScope } from './components/Navbar';
 import { HeroSection } from './components/HeroSection';
 import { StatsBar } from './components/StatsBar';
 import { HowItWorksSection } from './components/HowItWorksSection';
@@ -35,9 +44,13 @@ import { Footer, LegalTopic } from './components/Footer';
 import { VaultDrawer } from './components/VaultDrawer';
 import { AuthPage } from './components/AuthPage';
 import { SearchResultsSection } from './components/SearchResultsSection';
-import { GuideModal, LegalModal, MangaModal } from './components/Modals';
+import { MangaDetailView } from './components/MangaDetailView';
+import { GuideModal, LegalModal } from './components/Modals';
 
 const CATALOG = MANGAS as MangaItem[];
+const SERIES_GROUPS = groupCatalogBySeries(CATALOG);
+
+type AppViewMode = 'catalog' | 'results' | 'detail';
 
 export default function App() {
   const [region, setRegion] = useState<RegionCode>(() => {
@@ -131,14 +144,26 @@ export default function App() {
   const [activeNav, setActiveNav] = useState<NavSectionKey>('inicio');
   const [genreFilter, setGenreFilter] = useState<'Todos' | Genre>('Todos');
   const [editorialFilter, setEditorialFilter] = useState<'Todas' | Editorial>('Todas');
+  const [formatFilter, setFormatFilter] = useState<FormatFilter>('Todos');
+  const [budgetFilter, setBudgetFilter] = useState<BudgetFilter>('all');
   const [onlyDeals, setOnlyDeals] = useState(false);
   const [sortBy, setSortBy] = useState<SortOption>('discount');
   const [searchQuery, setSearchQuery] = useState('');
   const [activeSearchQuery, setActiveSearchQuery] = useState('');
+  const [recentSearches, setRecentSearches] = useState<string[]>(() => getRecentSearches());
+  const [searchScope, setSearchScope] = useState<SearchScope>('Todos');
   const [externalSearchNonce, setExternalSearchNonce] = useState(0);
-  const heroSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const [searchOpenNonce, setSearchOpenNonce] = useState(0);
+  const [viewMode, setViewMode] = useState<AppViewMode>('catalog');
+  const [detailTarget, setDetailTarget] = useState<{
+    seriesId: string;
+    editionName: string | null;
+    volumeNumber: number | null;
+    requestedVolume: number | null;
+    cameFromResults: boolean;
+  } | null>(null);
+  const headerSearchInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [selectedManga, setSelectedManga] = useState<MangaItem | null>(null);
   const [selectedGuide, setSelectedGuide] = useState<BuyingGuide | null>(null);
   const [legalTopic, setLegalTopic] = useState<LegalTopic | null>(null);
   const [authModal, setAuthModal] = useState<{
@@ -184,6 +209,7 @@ export default function App() {
 
   const handleNavSelect = (section: NavSectionKey) => {
     setActiveNav(section);
+    setViewMode('catalog');
     if (section === 'inicio') {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
@@ -191,26 +217,38 @@ export default function App() {
     if (section === 'deportes') {
       setGenreFilter('Deportes');
       setOnlyDeals(false);
-      scrollToSection('comparativas');
+      window.setTimeout(() => scrollToSection('comparativas'), 50);
       return;
     }
     if (section === 'shonen') {
       setGenreFilter('Shonen');
       setOnlyDeals(false);
-      scrollToSection('comparativas');
+      window.setTimeout(() => scrollToSection('comparativas'), 50);
+      return;
+    }
+    if (section === 'comedia-romantica') {
+      setGenreFilter('Comedia romántica');
+      setOnlyDeals(false);
+      window.setTimeout(() => scrollToSection('comparativas'), 50);
+      return;
+    }
+    if (section === 'seinen') {
+      setGenreFilter('Seinen');
+      setOnlyDeals(false);
+      window.setTimeout(() => scrollToSection('comparativas'), 50);
       return;
     }
     if (section === 'como-funciona') {
-      scrollToSection('como-funciona');
+      window.setTimeout(() => scrollToSection('como-funciona'), 50);
       return;
     }
     if (section === 'guias') {
-      scrollToSection('guias');
+      window.setTimeout(() => scrollToSection('guias'), 50);
     }
   };
 
   const handleQuickFilter = (
-    action: 'deportes' | 'shonen' | 'ofertas' | 'filtro' | 'guias'
+    action: 'deportes' | 'shonen' | 'comedia-romantica' | 'seinen' | 'ofertas' | 'filtro' | 'guias'
   ) => {
     if (action === 'guias') {
       setActiveNav('guias');
@@ -231,6 +269,20 @@ export default function App() {
       scrollToSection('comparativas');
       return;
     }
+    if (action === 'comedia-romantica') {
+      setActiveNav('comedia-romantica');
+      setGenreFilter('Comedia romántica');
+      setOnlyDeals(false);
+      scrollToSection('comparativas');
+      return;
+    }
+    if (action === 'seinen') {
+      setActiveNav('seinen');
+      setGenreFilter('Seinen');
+      setOnlyDeals(false);
+      scrollToSection('comparativas');
+      return;
+    }
     if (action === 'ofertas') {
       setGenreFilter('Todos');
       setOnlyDeals(true);
@@ -244,6 +296,8 @@ export default function App() {
   const handleResetFilters = () => {
     setGenreFilter('Todos');
     setEditorialFilter('Todas');
+    setFormatFilter('Todos');
+    setBudgetFilter('all');
     setOnlyDeals(false);
     setSearchQuery('');
     setActiveSearchQuery('');
@@ -304,33 +358,66 @@ export default function App() {
     }
   };
 
-  // Búsqueda integrada directa sin exigir cuenta previa
+  // Búsqueda integrada directa: exacto -> Ficha Dedicada del Manga; amplio/externo -> Vista /find
   const runIntegratedSearch = (queryText: string, triggerExternalIfMissing = true) => {
     const clean = queryText.trim();
     if (!clean) return;
     setSearchQuery(clean);
     setActiveSearchQuery(clean);
+    setRecentSearches(addRecentSearch(clean));
+
+    const outcome = searchMangaCatalog(clean, CATALOG);
+    if (outcome.status === 'exact_series' && outcome.matches[0]) {
+      setDetailTarget({
+        seriesId: outcome.matches[0].series.seriesId,
+        editionName: null,
+        volumeNumber: outcome.parsed.requestedVolume,
+        requestedVolume: outcome.parsed.requestedVolume,
+        cameFromResults: false,
+      });
+      setViewMode('detail');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+
     if (triggerExternalIfMissing) {
       setExternalSearchNonce((prev) => prev + 1);
     }
-    window.requestAnimationFrame(() => {
-      window.setTimeout(() => {
-        scrollToSection('resultados-busqueda');
-      }, 40);
+    setViewMode('results');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openMangaDetailFromItem = (manga: MangaItem) => {
+    setDetailTarget({
+      seriesId: manga.seriesId,
+      editionName: manga.editionName,
+      volumeNumber: manga.volumeNumber,
+      requestedVolume: null,
+      cameFromResults: false,
     });
+    setViewMode('detail');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleCorrectSearch = () => {
     window.scrollTo({ top: 0, behavior: 'smooth' });
+    setSearchOpenNonce((prev) => prev + 1);
     window.setTimeout(() => {
-      heroSearchInputRef.current?.focus();
-      heroSearchInputRef.current?.select();
+      headerSearchInputRef.current?.focus();
+      headerSearchInputRef.current?.select();
     }, 180);
   };
 
   const handleClearSearch = () => {
     setSearchQuery('');
     setActiveSearchQuery('');
+  };
+
+  const handleBackToCatalog = () => {
+    setViewMode('catalog');
+    setActiveSearchQuery('');
+    setDetailTarget(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   // Guardar resultado externo en Mi Vault (también protegido por cuenta)
@@ -473,6 +560,8 @@ export default function App() {
     const list = CATALOG.filter((manga) => {
       if (genreFilter !== 'Todos' && manga.genre !== genreFilter) return false;
       if (editorialFilter !== 'Todas' && manga.editorial !== editorialFilter) return false;
+      if (!matchesFormatFilter(manga, formatFilter)) return false;
+      if (!matchesBudgetFilter(manga, budgetFilter, region)) return false;
 
       if (onlyDeals) {
         const { maxDiscountPct } = getBestOffer(manga, region);
@@ -502,7 +591,7 @@ export default function App() {
       if (discB !== discA) return discB - discA;
       return b.popularity - a.popularity;
     });
-  }, [genreFilter, editorialFilter, onlyDeals, sortBy, searchQuery, region]);
+  }, [genreFilter, editorialFilter, formatFilter, budgetFilter, onlyDeals, sortBy, searchQuery, region]);
 
   if (authModal.open) {
     return (
@@ -538,72 +627,153 @@ export default function App() {
         onLogout={handleLogout}
         savedCount={savedRecords.length}
         onOpenVault={() => setVaultOpen(true)}
+        mangas={CATALOG}
+        liveCovers={liveCovers}
+        searchQuery={searchQuery}
+        onSearchChange={setSearchQuery}
+        searchScope={searchScope}
+        onSearchScopeChange={(scope) => {
+          setSearchScope(scope);
+          if (scope !== 'Todos') {
+            setGenreFilter(scope);
+          } else {
+            setGenreFilter('Todos');
+          }
+        }}
+        onSubmitSearch={(q) => runIntegratedSearch(q, true)}
+        onSelectSuggestion={(seriesTitle) => runIntegratedSearch(seriesTitle, false)}
+        onClearSearch={handleClearSearch}
+        recentSearches={recentSearches}
+        onClearRecentSearches={() => {
+          setRecentSearches(clearRecentSearches());
+          showToast('Historial de búsquedas limpiado.');
+        }}
+        searchInputRef={headerSearchInputRef}
+        forceOpenNonce={searchOpenNonce}
       />
 
       <main className="flex-1">
-        <HeroSection
-          mangas={CATALOG}
-          liveCovers={liveCovers}
-          region={region}
-          searchQuery={searchQuery}
-          onSearchChange={setSearchQuery}
-          onSubmitSearch={(q) => runIntegratedSearch(q, true)}
-          onSelectSuggestion={(seriesTitle) => runIntegratedSearch(seriesTitle, false)}
-          onClearSearch={handleClearSearch}
-          onSelectManga={setSelectedManga}
-          onQuickFilter={handleQuickFilter}
-          searchInputRef={heroSearchInputRef}
-        />
+        {viewMode === 'detail' && detailTarget ? (
+          (() => {
+            const matchedSeries = SERIES_GROUPS.find(
+              (s) => s.seriesId === detailTarget.seriesId
+            );
+            if (!matchedSeries) return null;
+            return (
+              <MangaDetailView
+                series={matchedSeries}
+                allSeries={SERIES_GROUPS}
+                initialEditionName={detailTarget.editionName}
+                initialVolumeNumber={detailTarget.volumeNumber}
+                requestedVolume={detailTarget.requestedVolume}
+                cameFromResults={detailTarget.cameFromResults}
+                region={region}
+                onRegionChange={handleRegionChange}
+                liveCovers={liveCovers}
+                savedIds={savedIds}
+                userId={user?.id || null}
+                userEmail={user?.email || null}
+                onToggleSave={handleToggleSave}
+                onSelectRelatedSeries={(nextSeries) => {
+                  setDetailTarget({
+                    seriesId: nextSeries.seriesId,
+                    editionName: null,
+                    volumeNumber: null,
+                    requestedVolume: null,
+                    cameFromResults: detailTarget.cameFromResults,
+                  });
+                  setViewMode('detail');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onBackToCatalog={handleBackToCatalog}
+                onBackToResults={() => {
+                  setViewMode('results');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onTrackOfferClick={(title, store) =>
+                  showToast(`Abriendo oferta de ${title} en ${store}...`)
+                }
+                onNotifyToast={showToast}
+              />
+            );
+          })()
+        ) : viewMode === 'results' && activeSearchQuery ? (
+          <SearchResultsSection
+            query={activeSearchQuery}
+            externalSearchNonce={externalSearchNonce}
+            region={region}
+            catalog={CATALOG}
+            liveCovers={liveCovers}
+            savedIds={savedIds}
+            onOpenSeriesDetail={(series, requestedVol) => {
+              setDetailTarget({
+                seriesId: series.seriesId,
+                editionName: null,
+                volumeNumber: requestedVol,
+                requestedVolume: requestedVol,
+                cameFromResults: true,
+              });
+              setViewMode('detail');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onToggleSaveExternalManga={handleToggleSaveExternalManga}
+            onCorrectSearch={handleCorrectSearch}
+            onBackToCatalog={handleBackToCatalog}
+            onTrackOfferClick={(title, store) =>
+              showToast(`Abriendo oferta de ${title} en ${store}...`)
+            }
+          />
+        ) : (
+          <>
+            <HeroSection
+              mangas={CATALOG}
+              liveCovers={liveCovers}
+              region={region}
+              onSelectManga={openMangaDetailFromItem}
+              onQuickFilter={handleQuickFilter}
+              onQuickSearch={(q) => runIntegratedSearch(q, false)}
+              onFocusSearch={handleCorrectSearch}
+            />
 
-        <SearchResultsSection
-          query={activeSearchQuery}
-          externalSearchNonce={externalSearchNonce}
-          region={region}
-          catalog={CATALOG}
-          liveCovers={liveCovers}
-          savedIds={savedIds}
-          onSelectSeriesTitle={(seriesTitle) => runIntegratedSearch(seriesTitle, false)}
-          onSelectCatalogManga={setSelectedManga}
-          onToggleSaveCatalogManga={handleToggleSave}
-          onToggleSaveExternalManga={handleToggleSaveExternalManga}
-          onCorrectSearch={handleCorrectSearch}
-          onClearSearch={handleClearSearch}
-          onTrackOfferClick={(title, store) =>
-            showToast(`Abriendo oferta de ${title} en ${store}...`)
-          }
-        />
+            <StatsBar />
 
-        <StatsBar />
+            <HowItWorksSection />
 
-        <HowItWorksSection />
+            <ComparatorSection
+              mangas={filteredMangas}
+              liveCovers={liveCovers}
+              region={region}
+              genreFilter={genreFilter}
+              onGenreChange={(g) => {
+                setGenreFilter(g);
+                if (g === 'Deportes') setActiveNav('deportes');
+                else if (g === 'Shonen') setActiveNav('shonen');
+                else if (g === 'Comedia romántica') setActiveNav('comedia-romantica');
+                else if (g === 'Seinen') setActiveNav('seinen');
+              }}
+              editorialFilter={editorialFilter}
+              onEditorialChange={setEditorialFilter}
+              formatFilter={formatFilter}
+              onFormatChange={setFormatFilter}
+              budgetFilter={budgetFilter}
+              onBudgetChange={setBudgetFilter}
+              onlyDeals={onlyDeals}
+              onOnlyDealsChange={setOnlyDeals}
+              sortBy={sortBy}
+              onSortChange={setSortBy}
+              searchQuery={searchQuery}
+              onResetFilters={handleResetFilters}
+              onSelectManga={openMangaDetailFromItem}
+              savedIds={savedIds}
+              onToggleSave={handleToggleSave}
+              onTrackOfferClick={(title, store) =>
+                showToast(`Abriendo oferta de ${title} en ${store}...`)
+              }
+            />
 
-        <ComparatorSection
-          mangas={filteredMangas}
-          liveCovers={liveCovers}
-          region={region}
-          genreFilter={genreFilter}
-          onGenreChange={(g) => {
-            setGenreFilter(g);
-            if (g === 'Deportes') setActiveNav('deportes');
-            else if (g === 'Shonen') setActiveNav('shonen');
-          }}
-          editorialFilter={editorialFilter}
-          onEditorialChange={setEditorialFilter}
-          onlyDeals={onlyDeals}
-          onOnlyDealsChange={setOnlyDeals}
-          sortBy={sortBy}
-          onSortChange={setSortBy}
-          searchQuery={searchQuery}
-          onResetFilters={handleResetFilters}
-          onSelectManga={setSelectedManga}
-          savedIds={savedIds}
-          onToggleSave={handleToggleSave}
-          onTrackOfferClick={(title, store) =>
-            showToast(`Abriendo oferta de ${title} en ${store}...`)
-          }
-        />
-
-        <GuidesSection onSelectGuide={setSelectedGuide} />
+            <GuidesSection onSelectGuide={setSelectedGuide} />
+          </>
+        )}
       </main>
 
       <Footer onNavSelect={handleNavSelect} onOpenLegal={setLegalTopic} />
@@ -616,32 +786,26 @@ export default function App() {
         savedRecords={savedRecords}
         liveCovers={liveCovers}
         region={region}
-        onSelectManga={setSelectedManga}
-        onSearchSavedTitle={(title) => runIntegratedSearch(title, true)}
+        onSelectManga={(manga) => {
+          setVaultOpen(false);
+          openMangaDetailFromItem(manga);
+        }}
+        onSearchSavedTitle={(title) => {
+          setVaultOpen(false);
+          runIntegratedSearch(title, true);
+        }}
         onRemoveSaved={handleRemoveFromDrawer}
       />
 
       {/* Modales */}
-      <MangaModal
-        manga={selectedManga}
-        liveCoverUrl={selectedManga ? liveCovers[selectedManga.malId] : undefined}
-        region={region}
-        onRegionChange={handleRegionChange}
-        onClose={() => setSelectedManga(null)}
-        isSaved={selectedManga ? savedIds.includes(selectedManga.id) : false}
-        onToggleSave={handleToggleSave}
-        onTrackOfferClick={(title, store) =>
-          showToast(`Abriendo oferta de ${title} en ${store}...`)
-        }
-      />
-
       <GuideModal
         guide={selectedGuide}
         onClose={() => setSelectedGuide(null)}
         onExploreGenre={(genre) => {
+          setViewMode('catalog');
           setGenreFilter(genre);
           setOnlyDeals(false);
-          scrollToSection('comparativas');
+          window.setTimeout(() => scrollToSection('comparativas'), 50);
         }}
       />
 

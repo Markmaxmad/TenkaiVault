@@ -102,7 +102,12 @@ function buildStoreSearchLinks(
   ];
 }
 
-async function fetchExternalCover(seriesTitle: string): Promise<string | null> {
+async function fetchExternalSeriesMeta(
+  seriesTitle: string
+): Promise<{ coverUrl: string | null; synopsis: string | null }> {
+  let coverUrl: string | null = null;
+  let synopsis: string | null = null;
+
   try {
     const res = await fetch(
       `https://api.tenrai.org/v1/manga?q=${encodeURIComponent(seriesTitle)}&limit=1`
@@ -110,15 +115,18 @@ async function fetchExternalCover(seriesTitle: string): Promise<string | null> {
     if (res.ok) {
       const json = (await res.json()) as {
         data?: Array<{
+          synopsis?: string;
           images?: {
             webp?: { large_image_url?: string };
             jpg?: { large_image_url?: string };
           };
         }>;
       };
-      const imgs = json?.data?.[0]?.images;
-      const url = imgs?.webp?.large_image_url || imgs?.jpg?.large_image_url;
-      if (url) return url;
+      const first = json?.data?.[0];
+      coverUrl = first?.images?.webp?.large_image_url || first?.images?.jpg?.large_image_url || null;
+      if (first?.synopsis) {
+        synopsis = first.synopsis.replace(/\s+/g, ' ').trim();
+      }
     }
   } catch {
     // Fallback below
@@ -130,23 +138,34 @@ async function fetchExternalCover(seriesTitle: string): Promise<string | null> {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         query:
-          'query($search:String){Media(search:$search,type:MANGA){coverImage{extraLarge large}}}',
+          'query($search:String){Media(search:$search,type:MANGA){description(asHtml:false) coverImage{extraLarge large}}}',
         variables: { search: seriesTitle },
       }),
     });
     if (res.ok) {
       const json = (await res.json()) as {
-        data?: { Media?: { coverImage?: { extraLarge?: string; large?: string } } };
+        data?: {
+          Media?: {
+            description?: string;
+            coverImage?: { extraLarge?: string; large?: string };
+          };
+        };
       };
-      return (
-        json?.data?.Media?.coverImage?.extraLarge || json?.data?.Media?.coverImage?.large || null
-      );
+      if (!coverUrl) {
+        coverUrl =
+          json?.data?.Media?.coverImage?.extraLarge ||
+          json?.data?.Media?.coverImage?.large ||
+          null;
+      }
+      if (!synopsis && json?.data?.Media?.description) {
+        synopsis = json.data.Media.description.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+      }
     }
   } catch {
     // Ignore
   }
 
-  return null;
+  return { coverUrl, synopsis };
 }
 
 async function buildExternalFallback(
@@ -162,9 +181,14 @@ async function buildExternalFallback(
     .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
     .join(' ');
 
-  const coverUrl = serverCover?.coverUrl || (await fetchExternalCover(seriesQuery));
+  const meta = await fetchExternalSeriesMeta(seriesQuery);
+  const coverUrl = serverCover?.coverUrl || meta.coverUrl;
   const fallbackCoverUrl = serverCover?.fallbackCoverUrl || null;
   const stores = buildStoreSearchLinks(formattedTitle, requestedVolume, region);
+
+  const briefDescription = meta.synopsis
+    ? `${meta.synopsis.slice(0, 260)}${meta.synopsis.length > 260 ? '…' : ''}`
+    : `Este título aún no está en el catálogo verificado de Tenkai Vault. Consulta su disponibilidad y ediciones en librerías de ${regionCfg.label}.`;
 
   const card: GroundedMangaResult = {
     id: `ext-${seriesQuery.replace(/[^a-z0-9]+/g, '-')}-${requestedVolume ?? 'serie'}`,
@@ -176,7 +200,7 @@ async function buildExternalFallback(
     editorialEs: 'Comprobar editorial disponible en tienda',
     totalVolumes: 'Comprobar en librería',
     editionType: 'Comprobar formato en tienda',
-    synopsis: `Este título no forma parte aún del catálogo verificado de Tenkai Vault. Mostramos enlaces directos para comprobar edición, stock y precio real en ${regionCfg.label} (${regionCfg.currency}).`,
+    synopsis: briefDescription,
     updatedPriceSummary: 'Precio no verificado',
     bestPriceText: 'Consultar en tienda',
     coverUrl,

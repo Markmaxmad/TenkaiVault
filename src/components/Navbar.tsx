@@ -1,9 +1,38 @@
-import { useState, useRef, useEffect } from 'react';
-import { ChevronDown, Menu, X, Bookmark, LogOut } from 'lucide-react';
-import { REGIONS } from '../data/mangas.js';
-import { RegionCode, UserProfile } from '../types/manga';
+import { useState, useRef, useEffect, useId, useMemo } from 'react';
+import {
+  Bookmark,
+  BookOpen,
+  ChevronDown,
+  Clock,
+  Flame,
+  LogOut,
+  Menu,
+  Search,
+  Sparkles,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { REGIONS, SERIES_METADATA } from '../data/mangas.js';
+import { searchMangaCatalog } from '../lib/mangaSearch';
+import { TRENDING_SEARCHES } from '../lib/recentSearches';
+import {
+  Genre,
+  MangaItem,
+  RegionCode,
+  SeriesMetadata,
+  UserProfile,
+} from '../types/manga';
 
-export type NavSectionKey = 'inicio' | 'deportes' | 'shonen' | 'como-funciona' | 'guias';
+export type NavSectionKey =
+  | 'inicio'
+  | 'deportes'
+  | 'shonen'
+  | 'comedia-romantica'
+  | 'seinen'
+  | 'como-funciona'
+  | 'guias';
+
+export type SearchScope = 'Todos' | Genre;
 
 interface NavbarProps {
   region: RegionCode;
@@ -15,12 +44,27 @@ interface NavbarProps {
   onLogout: () => void;
   savedCount: number;
   onOpenVault: () => void;
+  mangas: MangaItem[];
+  liveCovers: Record<number, string>;
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
+  searchScope: SearchScope;
+  onSearchScopeChange: (scope: SearchScope) => void;
+  onSubmitSearch: (queryText: string) => void;
+  onSelectSuggestion: (seriesTitle: string) => void;
+  onClearSearch: () => void;
+  recentSearches: string[];
+  onClearRecentSearches: () => void;
+  searchInputRef?: React.RefObject<HTMLInputElement | null>;
+  forceOpenNonce?: number;
 }
 
 const NAV_ITEMS: { key: NavSectionKey; label: string }[] = [
   { key: 'inicio', label: 'Inicio' },
   { key: 'deportes', label: 'Deportes' },
   { key: 'shonen', label: 'Shonen' },
+  { key: 'comedia-romantica', label: 'Comedia romántica' },
+  { key: 'seinen', label: 'Seinen' },
   { key: 'como-funciona', label: 'Cómo funciona' },
   { key: 'guias', label: 'Guías' },
 ];
@@ -35,87 +79,718 @@ export function Navbar({
   onLogout,
   savedCount,
   onOpenVault,
+  mangas,
+  liveCovers,
+  searchQuery,
+  onSearchChange,
+  searchScope,
+  onSearchScopeChange,
+  onSubmitSearch,
+  onSelectSuggestion,
+  onClearSearch,
+  recentSearches,
+  onClearRecentSearches,
+  searchInputRef: externalInputRef,
+  forceOpenNonce = 0,
 }: NavbarProps) {
   const [regionOpen, setRegionOpen] = useState(false);
-  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const dropdownRef = useRef<HTMLDivElement>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [scopeOpen, setScopeOpen] = useState(false);
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+  const [brokenThumbs, setBrokenThumbs] = useState<Record<string, boolean>>({});
+
+  const regionDropdownRef = useRef<HTMLDivElement>(null);
+  const mobileMenuRef = useRef<HTMLDivElement>(null);
+  const desktopMenuRef = useRef<HTMLDivElement>(null);
+  const searchContainerRef = useRef<HTMLDivElement>(null);
+  const scopeRef = useRef<HTMLDivElement>(null);
+  const internalInputRef = useRef<HTMLInputElement>(null);
+  const inputRef = externalInputRef ?? internalInputRef;
+  const listboxId = useId();
+  const menuPopoverId = useId();
+
+  const scopedMangas = useMemo(() => {
+    if (searchScope === 'Todos') return mangas;
+    return mangas.filter((m) => m.genre === searchScope);
+  }, [mangas, searchScope]);
+
+  const catalogSearch = useMemo(
+    () => searchMangaCatalog(searchQuery, scopedMangas),
+    [searchQuery, scopedMangas]
+  );
+
+  const popularFallbackSuggestions = useMemo(() => {
+    const bySeries = new Map<
+      string,
+      {
+        seriesId: string;
+        seriesTitle: string;
+        malId: number;
+        cover: string;
+        genre: Genre;
+        subgenre: string;
+        author: string;
+        popularity: number;
+        editions: Set<string>;
+        volumes: Set<number>;
+      }
+    >();
+
+    for (const item of scopedMangas) {
+      const existing = bySeries.get(item.seriesId);
+      if (existing) {
+        existing.editions.add(item.editionName);
+        existing.volumes.add(item.volumeNumber);
+        if (item.popularity > existing.popularity) existing.popularity = item.popularity;
+      } else {
+        bySeries.set(item.seriesId, {
+          seriesId: item.seriesId,
+          seriesTitle: item.seriesTitle,
+          malId: item.malId,
+          cover: item.cover,
+          genre: item.genre,
+          subgenre: item.subgenre,
+          author: item.author,
+          popularity: item.popularity,
+          editions: new Set([item.editionName]),
+          volumes: new Set([item.volumeNumber]),
+        });
+      }
+    }
+
+    const metaDict = SERIES_METADATA as Record<string, SeriesMetadata>;
+
+    return [...bySeries.values()]
+      .sort((a, b) => b.popularity - a.popularity)
+      .slice(0, 6)
+      .map((entry) => ({
+        seriesId: entry.seriesId,
+        seriesTitle: entry.seriesTitle,
+        matchedAlias: undefined as string | undefined,
+        malId: entry.malId,
+        cover: entry.cover,
+        genre: entry.genre,
+        subgenre: entry.subgenre,
+        author: entry.author,
+        releaseYear: metaDict[entry.seriesId]?.releaseYear ?? null,
+        editionCount: entry.editions.size,
+        volumeCount: entry.volumes.size,
+      }));
+  }, [scopedMangas]);
+
+  const isQueryEmpty = searchQuery.trim().length === 0;
+  const suggestions = isQueryEmpty ? popularFallbackSuggestions : catalogSearch.suggestions;
+  const showExternalRow =
+    searchQuery.trim().length >= 2 && catalogSearch.suggestions.length === 0;
+  const totalOptions = suggestions.length + (showExternalRow ? 1 : 0);
+
+  useEffect(() => {
+    setActiveIndex(-1);
+  }, [searchQuery, searchScope]);
+
+  // Al pulsar "Buscar un manga" en portada, enfoca y abre el buscador del encabezado
+  useEffect(() => {
+    if (forceOpenNonce <= 0) return;
+    setDropdownOpen(true);
+    window.setTimeout(() => {
+      inputRef.current?.focus();
+    }, 120);
+  }, [forceOpenNonce, inputRef]);
 
   useEffect(() => {
     function handleOutsideClick(e: MouseEvent) {
-      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (regionDropdownRef.current && !regionDropdownRef.current.contains(target)) {
         setRegionOpen(false);
+      }
+      const insideMobileMenu = mobileMenuRef.current?.contains(target) ?? false;
+      const insideDesktopMenu = desktopMenuRef.current?.contains(target) ?? false;
+      if (!insideMobileMenu && !insideDesktopMenu) {
+        setMenuOpen(false);
+      }
+      if (scopeRef.current && !scopeRef.current.contains(target)) {
+        setScopeOpen(false);
+      }
+      if (searchContainerRef.current && !searchContainerRef.current.contains(target)) {
+        setDropdownOpen(false);
+      }
+    }
+    function handleEscape(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+        setScopeOpen(false);
+        setRegionOpen(false);
+        setDropdownOpen(false);
       }
     }
     document.addEventListener('mousedown', handleOutsideClick);
-    return () => document.removeEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleEscape);
+    };
   }, []);
 
+  const handleFormSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = searchQuery.trim();
+    if (!clean) {
+      setDropdownOpen(true);
+      inputRef.current?.focus();
+      return;
+    }
+
+    if (activeIndex >= 0 && activeIndex < suggestions.length) {
+      const picked = suggestions[activeIndex];
+      setDropdownOpen(false);
+      onSelectSuggestion(picked.seriesTitle);
+      return;
+    }
+
+    setDropdownOpen(false);
+    onSubmitSearch(clean);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Escape') {
+      setDropdownOpen(false);
+      setActiveIndex(-1);
+      return;
+    }
+
+    if (!dropdownOpen && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      if (totalOptions > 0) setDropdownOpen(true);
+      return;
+    }
+
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (totalOptions > 0) {
+        setActiveIndex((prev) => (prev + 1) % totalOptions);
+      }
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (totalOptions > 0) {
+        setActiveIndex((prev) => (prev <= 0 ? totalOptions - 1 : prev - 1));
+      }
+    }
+  };
+
+  const activeDescendantId =
+    dropdownOpen && activeIndex >= 0 ? `${listboxId}-opt-${activeIndex}` : undefined;
   const currentRegion = REGIONS[region];
 
-  return (
-    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0B0B14]/85 backdrop-blur-xl">
-      <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:gap-6 sm:px-6 lg:px-8">
-        {/* Zona Izquierda: Logo PNG 100% transparente (sin círculo ni fondo) + Tenkai Vault */}
-        <button
-          type="button"
-          onClick={() => {
-            onNavSelect('inicio');
-            setMobileMenuOpen(false);
-          }}
-          className="flex items-center gap-2.5 shrink-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] rounded-lg pr-1"
-        >
-          <img
-            src="./assets/aistudio/logo_tenkai_vault_png_7c621237.png"
-            alt="Logo Tenkai Vault"
-            className="h-9 w-auto shrink-0 object-contain bg-transparent sm:h-10"
-          />
-          <span className="font-display text-lg font-extrabold tracking-wide text-white whitespace-nowrap shrink-0 sm:text-xl">
-            Tenkai Vault
-          </span>
-        </button>
+  const renderHamburgerMenu = (keySuffix: string) => (
+    <div className="relative shrink-0">
+      <button
+        type="button"
+        onClick={() => setMenuOpen((prev) => !prev)}
+        aria-expanded={menuOpen}
+        aria-controls={`${menuPopoverId}-${keySuffix}`}
+        aria-label={menuOpen ? 'Cerrar menú de secciones' : 'Abrir menú de secciones'}
+        title="Secciones"
+        className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-gray-200 transition-colors hover:bg-white/10 hover:text-white shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+      >
+        {menuOpen ? (
+          <X className="h-4 w-4" aria-hidden="true" />
+        ) : (
+          <Menu className="h-4 w-4" aria-hidden="true" />
+        )}
+      </button>
 
-        {/* Zona Central: Enlaces suaves */}
-        <nav aria-label="Navegación principal" className="hidden lg:flex items-center gap-7">
+      {menuOpen && (
+        <nav
+          id={`${menuPopoverId}-${keySuffix}`}
+          aria-label="Navegación principal"
+          className="absolute right-0 top-full z-50 mt-2 w-56 rounded-xl border border-white/12 bg-[#121222]/98 p-1.5 shadow-2xl backdrop-blur-xl"
+        >
           {NAV_ITEMS.map((item) => {
             const isActive = activeNav === item.key;
             return (
               <button
                 key={item.key}
                 type="button"
-                onClick={() => onNavSelect(item.key)}
-                className={`relative py-1 text-sm font-medium transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] rounded ${
-                  isActive ? 'text-white' : 'text-[#9CA3AF] hover:text-white'
+                onClick={() => {
+                  onNavSelect(item.key);
+                  setMenuOpen(false);
+                }}
+                className={`flex min-h-[38px] w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-semibold transition-colors ${
+                  isActive
+                    ? 'bg-[#7C3AED]/25 text-white'
+                    : 'text-gray-300 hover:bg-white/[0.06] hover:text-white'
                 }`}
               >
-                {item.label}
-                <span
-                  className={`absolute inset-x-0 -bottom-[2px] h-[2px] rounded-full bg-[#7C3AED] transition-transform duration-200 ${
-                    isActive ? 'scale-x-100' : 'scale-x-0'
-                  }`}
-                />
+                <span>{item.label}</span>
               </button>
             );
           })}
         </nav>
+      )}
+    </div>
+  );
 
-        {/* Zona Derecha: Selector de Región + Sesión / Mi Vault */}
-        <div className="hidden md:flex items-center gap-2.5 lg:gap-3 shrink-0">
-          <div className="relative" ref={dropdownRef}>
+  return (
+    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0B0B14]/95 backdrop-blur-xl">
+      <div className="mx-auto flex max-w-[1440px] flex-col gap-2.5 px-4 py-2.5 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:gap-4 lg:py-3 xl:grid xl:grid-cols-[1fr_minmax(520px,620px)_1fr] 2xl:grid-cols-[1fr_minmax(600px,680px)_1fr]">
+        {/* Izquierda: Logotipo SOLO a la izquierda */}
+        <div className="flex items-center justify-between gap-2 lg:shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              onNavSelect('inicio');
+              setMenuOpen(false);
+            }}
+            className="flex items-center gap-2 shrink-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] rounded-lg"
+          >
+            <img
+              src="./assets/aistudio/logo_tenkai_vault_png_7c621237.png"
+              alt="Logo Tenkai Vault"
+              className="h-8 w-auto shrink-0 object-contain bg-transparent sm:h-9"
+            />
+            <span className="font-display text-lg font-extrabold tracking-wide text-white whitespace-nowrap shrink-0 sm:text-xl">
+              Tenkai Vault
+            </span>
+          </button>
+
+          {/* Controles compactos en móvil (< lg): Tres rayas al lado de Mi Vault + Región + Entrar */}
+          <div className="flex items-center gap-1.5 shrink-0 lg:hidden" ref={mobileMenuRef}>
+            {renderHamburgerMenu('mobile')}
+
+            <button
+              type="button"
+              onClick={() => {
+                if (user) onOpenVault();
+                else onOpenAuth('login');
+              }}
+              aria-label={user ? `Abrir Mi Vault (${savedCount})` : 'Mi Vault (iniciar sesión)'}
+              className="flex h-9 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+            >
+              <Bookmark className="h-3.5 w-3.5 text-violet-300" aria-hidden="true" />
+              <span className="hidden sm:inline">Mi Vault</span>
+              {user && <span className="font-mono-nums text-violet-300">{savedCount}</span>}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const order: RegionCode[] = ['ES', 'MX', 'LATAM'];
+                const next = order[(order.indexOf(region) + 1) % order.length];
+                onRegionChange(next);
+              }}
+              aria-label="Cambiar país o moneda"
+              className="flex h-9 items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+            >
+              <span>{currentRegion.flag}</span>
+              <span>{currentRegion.code === 'LATAM' ? 'USD' : currentRegion.code}</span>
+            </button>
+
+            {user ? (
+              <button
+                type="button"
+                onClick={onLogout}
+                aria-label="Cerrar sesión"
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-gray-300"
+              >
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onOpenAuth('login')}
+                className="flex h-9 items-center rounded-lg bg-[#7C3AED] px-3 text-xs font-semibold text-white whitespace-nowrap shrink-0"
+              >
+                Entrar
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Centro: Buscador más grande y sin texto recortado */}
+        <div
+          ref={searchContainerRef}
+          className="relative w-full min-w-0 lg:mx-auto lg:flex-1 lg:max-w-[540px] xl:max-w-none"
+        >
+          <form
+            onSubmit={handleFormSubmit}
+            role="search"
+            aria-label="Buscar mangas en Tenkai Vault"
+            className="flex h-11 w-full items-stretch rounded-xl border border-white/15 bg-[#151526] shadow-inner transition-colors focus-within:border-[#7C3AED] focus-within:ring-2 focus-within:ring-[#7C3AED]/40"
+          >
+            {/* Selector de categoría */}
+            <div ref={scopeRef} className="relative flex shrink-0 border-r border-white/15">
+              <button
+                type="button"
+                onClick={() => setScopeOpen((prev) => !prev)}
+                aria-expanded={scopeOpen}
+                aria-haspopup="listbox"
+                className="flex h-full items-center gap-1.5 rounded-l-xl bg-white/[0.04] px-3 text-xs font-semibold text-gray-200 transition-colors hover:bg-white/[0.08] hover:text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+              >
+                <span className="max-w-[110px] truncate">{searchScope}</span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 shrink-0 text-gray-400 transition-transform ${
+                    scopeOpen ? 'rotate-180' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              {scopeOpen && (
+                <div
+                  role="listbox"
+                  aria-label="Filtrar categoría de manga"
+                  className="absolute left-0 top-full z-50 mt-1.5 w-48 rounded-xl border border-white/12 bg-[#121222]/98 p-1 shadow-2xl backdrop-blur-xl"
+                >
+                  {(
+                    ['Todos', 'Deportes', 'Shonen', 'Comedia romántica', 'Seinen'] as SearchScope[]
+                  ).map((scope) => (
+                    <button
+                      key={scope}
+                      type="button"
+                      role="option"
+                      aria-selected={searchScope === scope}
+                      onClick={() => {
+                        onSearchScopeChange(scope);
+                        setScopeOpen(false);
+                        inputRef.current?.focus();
+                      }}
+                      className={`flex w-full items-center rounded-lg px-3 py-2 text-left text-xs font-medium transition-colors ${
+                        searchScope === scope
+                          ? 'bg-[#7C3AED]/25 font-semibold text-white'
+                          : 'text-gray-300 hover:bg-white/[0.06] hover:text-white'
+                      }`}
+                    >
+                      {scope}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Input principal sin recortes de texto */}
+            <div className="relative flex min-w-0 flex-1 items-center">
+              <label htmlFor="tenkai-header-search" className="sr-only">
+                Buscar manga, serie o tomo en Tenkai Vault
+              </label>
+              <input
+                id="tenkai-header-search"
+                ref={inputRef}
+                type="search"
+                role="combobox"
+                aria-autocomplete="list"
+                aria-expanded={dropdownOpen && totalOptions > 0}
+                aria-controls={listboxId}
+                aria-activedescendant={activeDescendantId}
+                value={searchQuery}
+                onFocus={() => setDropdownOpen(true)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  onSearchChange(val);
+                  setDropdownOpen(true);
+                }}
+                onKeyDown={handleKeyDown}
+                placeholder="Buscar manga, serie o tomo..."
+                className={`h-full w-full min-w-0 bg-transparent pl-3.5 text-sm text-white placeholder-[#9CA3AF] focus:outline-none ${
+                  searchQuery ? 'pr-8' : 'pr-3'
+                }`}
+              />
+
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClearSearch();
+                    setDropdownOpen(false);
+                    inputRef.current?.focus();
+                  }}
+                  aria-label="Limpiar búsqueda"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-1 text-gray-400 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+
+            {/* Botón lupa */}
+            <button
+              type="submit"
+              aria-label="Buscar manga"
+              className="flex shrink-0 items-center justify-center rounded-r-xl px-4 text-gray-300 transition-colors hover:bg-[#7C3AED] hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+            >
+              <Search className="h-4 w-4" aria-hidden="true" />
+            </button>
+          </form>
+
+          {/* Región viva accesible */}
+          <p className="sr-only" aria-live="polite">
+            {searchQuery.trim().length >= 1
+              ? suggestions.length > 0
+                ? `${suggestions.length} serie(s) de manga coinciden con ${searchQuery}. Usa las flechas para elegir.`
+                : `Sin coincidencias directas en el catálogo para ${searchQuery}.`
+              : ''}
+          </p>
+
+          {/* Desplegable de búsquedas recientes, tendencias y sugerencias al abrir el buscador */}
+          {dropdownOpen && (totalOptions > 0 || isQueryEmpty) && (
+            <ul
+              id={listboxId}
+              role="listbox"
+              aria-label="Sugerencias de mangas"
+              className="absolute left-0 right-0 z-50 mt-2 max-h-[420px] overflow-y-auto rounded-xl border border-white/15 bg-[#121224]/98 p-2 shadow-[0_24px_56px_rgba(0,0,0,0.85)] backdrop-blur-xl"
+            >
+              {isQueryEmpty && (
+                <li
+                  role="presentation"
+                  className="mb-2 space-y-2.5 border-b border-white/10 px-2 pb-3 pt-1"
+                >
+                  {recentSearches.length > 0 && (
+                    <div>
+                      <div className="mb-1.5 flex items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-violet-300">
+                          <Clock className="h-3 w-3" aria-hidden="true" />
+                          <span>Búsquedas recientes</span>
+                        </span>
+                        <button
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            onClearRecentSearches();
+                          }}
+                          className="inline-flex items-center gap-1 text-[11px] font-medium text-gray-400 transition-colors hover:text-white"
+                        >
+                          <Trash2 className="h-3 w-3" aria-hidden="true" />
+                          <span>Limpiar</span>
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-1.5">
+                        {recentSearches.map((term) => (
+                          <button
+                            key={`recent-${term}`}
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              setDropdownOpen(false);
+                              onSubmitSearch(term);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-1 text-xs font-medium text-gray-200 transition-colors hover:border-violet-400/50 hover:bg-[#7C3AED]/25 hover:text-white"
+                          >
+                            <span>{term}</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-violet-300">
+                      <Flame className="h-3 w-3 text-amber-400" aria-hidden="true" />
+                      <span>Tendencias del momento</span>
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {TRENDING_SEARCHES.map((trend) => (
+                        <button
+                          key={`trend-${trend}`}
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            setDropdownOpen(false);
+                            onSelectSuggestion(trend);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-full border border-violet-400/35 bg-[#7C3AED]/15 px-2.5 py-1 text-xs font-semibold text-violet-100 transition-colors hover:border-violet-400 hover:bg-[#7C3AED]/35 hover:text-white"
+                        >
+                          <span>{trend}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </li>
+              )}
+
+              {isQueryEmpty && (
+                <li
+                  role="presentation"
+                  className="px-3 py-1 text-[11px] font-semibold uppercase tracking-wider text-gray-400"
+                >
+                  Más comparados{searchScope !== 'Todos' ? ` en ${searchScope}` : ''}
+                </li>
+              )}
+
+              {suggestions.map((item, idx) => {
+                const isActive = idx === activeIndex;
+                const coverSrc = liveCovers[item.malId] || item.cover;
+                const thumbBroken = brokenThumbs[item.seriesId];
+                return (
+                  <li
+                    key={item.seriesId}
+                    id={`${listboxId}-opt-${idx}`}
+                    role="option"
+                    aria-selected={isActive}
+                    onMouseEnter={() => setActiveIndex(idx)}
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setDropdownOpen(false);
+                      onSelectSuggestion(item.seriesTitle);
+                    }}
+                    className={`flex cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 transition-colors ${
+                      isActive ? 'bg-[#7C3AED]/30 text-white' : 'hover:bg-white/[0.07]'
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-center gap-3">
+                      {coverSrc && !thumbBroken ? (
+                        <img
+                          src={coverSrc}
+                          alt=""
+                          referrerPolicy="no-referrer"
+                          onError={() =>
+                            setBrokenThumbs((prev) => ({ ...prev, [item.seriesId]: true }))
+                          }
+                          className="h-12 w-9 shrink-0 rounded border border-white/10 object-cover"
+                        />
+                      ) : (
+                        <div className="flex h-12 w-9 shrink-0 items-center justify-center rounded border border-white/10 bg-[#1B1333] text-violet-300">
+                          <BookOpen className="h-4 w-4" aria-hidden="true" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="truncate text-sm font-bold text-white">
+                            {item.seriesTitle}
+                          </span>
+                          {item.releaseYear && (
+                            <span className="font-mono-nums text-[11px] font-medium text-gray-400">
+                              ({item.releaseYear})
+                            </span>
+                          )}
+                          <span className="rounded-md border border-violet-400/30 bg-[#7C3AED]/15 px-1.5 py-0.5 text-[10px] font-semibold text-violet-200 whitespace-nowrap">
+                            {item.genre}
+                          </span>
+                          {item.matchedAlias && (
+                            <span className="text-[11px] font-medium text-violet-300">
+                              · Alias: {item.matchedAlias}
+                            </span>
+                          )}
+                        </div>
+                        <p className="mt-0.5 truncate text-xs text-[#9CA3AF]">
+                          Mangaka: {item.author} · {item.subgenre}
+                        </p>
+                      </div>
+                    </div>
+
+                    <span className="shrink-0 text-right text-xs font-medium text-violet-200 whitespace-nowrap">
+                      {item.editionCount} {item.editionCount === 1 ? 'ed.' : 'eds.'} ·{' '}
+                      {item.volumeCount} {item.volumeCount === 1 ? 'tomo' : 'tomos'}
+                    </span>
+                  </li>
+                );
+              })}
+
+              {showExternalRow && (
+                <li
+                  id={`${listboxId}-opt-0`}
+                  role="option"
+                  aria-selected={activeIndex === 0}
+                  onMouseEnter={() => setActiveIndex(0)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setDropdownOpen(false);
+                    onSubmitSearch(searchQuery.trim());
+                  }}
+                  className={`flex cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-xs transition-colors ${
+                    activeIndex === 0 ? 'bg-[#7C3AED]/30 text-white' : 'hover:bg-white/[0.07]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 font-medium text-violet-200">
+                    <Sparkles className="h-4 w-4 text-violet-400" aria-hidden="true" />
+                    <span>
+                      Buscar sinopsis, ediciones y tiendas para el manga{' '}
+                      <strong className="text-white">“{searchQuery.trim()}”</strong>
+                    </span>
+                  </span>
+                </li>
+              )}
+            </ul>
+          )}
+        </div>
+
+        {/* Derecha en escritorio (lg+): [Tres rayas] al lado de [Mi Vault] | Acceso | Región */}
+        <div
+          ref={desktopMenuRef}
+          className="hidden lg:flex lg:items-center lg:justify-end lg:gap-1.5 lg:shrink-0"
+        >
+          {renderHamburgerMenu('desktop')}
+
+          <button
+            type="button"
+            onClick={() => {
+              if (user) onOpenVault();
+              else onOpenAuth('register');
+            }}
+            className="flex h-9 items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold text-gray-200 transition-colors hover:bg-white/10 hover:text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+          >
+            <Bookmark
+              className={`h-3.5 w-3.5 ${user ? 'fill-violet-300 text-violet-300' : 'text-violet-300'}`}
+              aria-hidden="true"
+            />
+            <span>Mi Vault</span>
+            {user && (
+              <span className="font-mono-nums text-violet-300">({savedCount})</span>
+            )}
+          </button>
+
+          <span aria-hidden="true" className="h-4 w-px bg-white/15 shrink-0" />
+
+          {user ? (
+            <div className="flex items-center gap-2 shrink-0">
+              <span className="max-w-[100px] truncate text-xs font-medium text-gray-300">
+                {user.name}
+              </span>
+              <button
+                type="button"
+                onClick={onLogout}
+                title={`Cerrar sesión (${user.name})`}
+                aria-label="Cerrar sesión"
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-gray-300 transition-colors hover:bg-white/10 hover:text-white shrink-0"
+              >
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => onOpenAuth('login')}
+                className="h-9 rounded-lg px-2.5 text-xs font-semibold text-gray-200 transition-colors hover:bg-white/10 hover:text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+              >
+                <span className="2xl:hidden">Entrar</span>
+                <span className="hidden 2xl:inline">Iniciar sesión</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenAuth('register')}
+                className="h-9 rounded-lg bg-[#7C3AED] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#6D28D9] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              >
+                Registrarse
+              </button>
+            </div>
+          )}
+
+          {/* Selector de Región compacto */}
+          <div className="relative shrink-0" ref={regionDropdownRef}>
             <button
               type="button"
               onClick={() => setRegionOpen((prev) => !prev)}
               aria-expanded={regionOpen}
               aria-haspopup="listbox"
-              className="flex min-h-[38px] items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-3 py-1.5 text-xs font-medium text-white backdrop-blur-md transition-colors hover:border-violet-400/40 hover:bg-white/10 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+              aria-label={`Región actual: ${currentRegion.label}`}
+              className="flex h-9 items-center gap-1 rounded-lg px-2 text-xs font-semibold text-gray-200 transition-colors hover:bg-white/10 hover:text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
             >
               <span aria-hidden="true">{currentRegion.flag}</span>
-              <span>
-                {currentRegion.code === 'LATAM' ? 'USD' : currentRegion.currency}
-              </span>
+              <span>{currentRegion.code === 'LATAM' ? 'USD' : currentRegion.code}</span>
               <ChevronDown
                 className={`h-3.5 w-3.5 text-gray-400 transition-transform duration-200 ${
                   regionOpen ? 'rotate-180' : ''
                 }`}
+                aria-hidden="true"
               />
             </button>
 
@@ -123,7 +798,7 @@ export function Navbar({
               <div
                 role="listbox"
                 aria-label="Seleccionar país o moneda"
-                className="absolute right-0 mt-2 w-60 rounded-xl border border-white/10 bg-[#121222]/95 p-1.5 shadow-2xl backdrop-blur-xl z-50"
+                className="absolute right-0 mt-2 w-60 rounded-xl border border-white/10 bg-[#121222]/98 p-1.5 shadow-2xl backdrop-blur-xl z-50"
               >
                 {(['ES', 'MX', 'LATAM'] as RegionCode[]).map((code) => {
                   const item = REGIONS[code];
@@ -157,199 +832,8 @@ export function Navbar({
               </div>
             )}
           </div>
-
-          {user ? (
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={onOpenVault}
-                className="flex min-h-[38px] items-center gap-2 rounded-full border border-violet-400/35 bg-[#7C3AED]/20 px-3.5 py-1.5 text-xs font-semibold text-white transition-all hover:bg-[#7C3AED]/35 whitespace-nowrap shrink-0"
-              >
-                <Bookmark className="h-3.5 w-3.5 text-violet-300 fill-violet-300/40" />
-                <span>Mi Vault</span>
-                <span className="font-mono-nums rounded-full bg-[#7C3AED] px-1.5 py-0.5 text-[10px] font-bold text-white">
-                  {savedCount}
-                </span>
-              </button>
-
-              <button
-                type="button"
-                onClick={onLogout}
-                title={`Cerrar sesión (${user.name})`}
-                aria-label="Cerrar sesión"
-                className="flex h-9 w-9 items-center justify-center rounded-full border border-white/10 bg-white/5 text-gray-300 transition-colors hover:bg-white/10 hover:text-white"
-              >
-                <LogOut className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          ) : (
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => onOpenAuth('login')}
-                className="px-3 py-2 text-xs font-medium text-[#9CA3AF] transition-colors hover:text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] rounded-full"
-              >
-                Iniciar sesión
-              </button>
-              <button
-                type="button"
-                onClick={() => onOpenAuth('register')}
-                className="rounded-full bg-[#7C3AED] px-4 py-2 text-xs font-semibold text-white shadow-[0_0_20px_rgba(124,58,237,0.4)] transition-all duration-200 hover:bg-[#6D28D9] hover:shadow-[0_0_26px_rgba(124,58,237,0.65)] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-              >
-                Registrarse
-              </button>
-            </div>
-          )}
-
-          {/* Hamburguesa para tablet md-lg */}
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen((prev) => !prev)}
-            aria-label={mobileMenuOpen ? 'Cerrar navegación' : 'Abrir navegación'}
-            className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-white lg:hidden"
-          >
-            {mobileMenuOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
-          </button>
-        </div>
-
-        {/* Controles compactos en teléfonos (< md) */}
-        <div className="flex items-center gap-2 md:hidden">
-          {user && (
-            <button
-              type="button"
-              onClick={onOpenVault}
-              aria-label={`Abrir Mi Vault (${savedCount})`}
-              className="flex h-10 items-center gap-1 rounded-full border border-violet-400/35 bg-[#7C3AED]/25 px-2.5 text-xs font-semibold text-white"
-            >
-              <Bookmark className="h-3.5 w-3.5 text-violet-300 fill-violet-300/40" />
-              <span className="font-mono-nums">{savedCount}</span>
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => {
-              const order: RegionCode[] = ['ES', 'MX', 'LATAM'];
-              const next = order[(order.indexOf(region) + 1) % order.length];
-              onRegionChange(next);
-            }}
-            aria-label="Cambiar país o moneda"
-            className="flex h-10 items-center gap-1 rounded-full border border-white/10 bg-white/5 px-3 text-xs font-medium text-white whitespace-nowrap"
-          >
-            <span>{currentRegion.flag}</span>
-            <span>{currentRegion.currency}</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setMobileMenuOpen((prev) => !prev)}
-            aria-label={mobileMenuOpen ? 'Cerrar menú' : 'Abrir menú'}
-            className="flex h-11 w-11 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-white"
-          >
-            {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-          </button>
         </div>
       </div>
-
-      {/* Menú desplegable móvil y tablet */}
-      {mobileMenuOpen && (
-        <div className="border-t border-white/10 bg-[#0E0E1A]/98 px-4 py-4 backdrop-blur-xl lg:hidden">
-          <div className="grid grid-cols-1 gap-1 sm:grid-cols-2">
-            {NAV_ITEMS.map((item) => (
-              <button
-                key={item.key}
-                type="button"
-                onClick={() => {
-                  onNavSelect(item.key);
-                  setMobileMenuOpen(false);
-                }}
-                className={`flex min-h-[44px] items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium text-left transition-colors ${
-                  activeNav === item.key
-                    ? 'bg-[#7C3AED]/20 text-white'
-                    : 'text-gray-300 hover:bg-white/[0.05] hover:text-white'
-                }`}
-              >
-                <span>{item.label}</span>
-              </button>
-            ))}
-          </div>
-
-          <div className="mt-4 border-t border-white/10 pt-4 md:hidden">
-            <p className="mb-2 px-1 text-xs font-medium text-gray-400">Región y moneda</p>
-            <div className="grid grid-cols-3 gap-2">
-              {(['ES', 'MX', 'LATAM'] as RegionCode[]).map((code) => {
-                const item = REGIONS[code];
-                return (
-                  <button
-                    key={code}
-                    type="button"
-                    onClick={() => {
-                      onRegionChange(code);
-                      setMobileMenuOpen(false);
-                    }}
-                    className={`min-h-[44px] rounded-xl border px-2 py-2 text-xs font-medium text-center transition-colors ${
-                      region === code
-                        ? 'border-[#7C3AED] bg-[#7C3AED]/20 text-white'
-                        : 'border-white/10 bg-white/[0.03] text-gray-300'
-                    }`}
-                  >
-                    {item.flag} {item.currency}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="mt-4 flex items-center gap-2 border-t border-white/10 pt-4 md:hidden">
-            {user ? (
-              <div className="flex w-full items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onOpenVault();
-                    setMobileMenuOpen(false);
-                  }}
-                  className="min-h-[44px] flex-1 rounded-full bg-[#7C3AED] px-4 py-2.5 text-xs font-semibold text-white"
-                >
-                  Mi Vault ({savedCount} guardados)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onLogout();
-                    setMobileMenuOpen(false);
-                  }}
-                  aria-label="Cerrar sesión"
-                  className="flex h-11 w-11 items-center justify-center rounded-full border border-white/15 bg-white/5 text-gray-300"
-                >
-                  <LogOut className="h-4 w-4" />
-                </button>
-              </div>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onOpenAuth('login');
-                    setMobileMenuOpen(false);
-                  }}
-                  className="min-h-[44px] flex-1 rounded-full border border-white/15 bg-white/5 px-4 py-2.5 text-xs font-medium text-white"
-                >
-                  Iniciar sesión
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onOpenAuth('register');
-                    setMobileMenuOpen(false);
-                  }}
-                  className="min-h-[44px] flex-1 rounded-full bg-[#7C3AED] px-4 py-2.5 text-xs font-semibold text-white"
-                >
-                  Registrarse
-                </button>
-              </>
-            )}
-          </div>
-        </div>
-      )}
     </header>
   );
 }

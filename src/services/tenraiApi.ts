@@ -72,21 +72,29 @@ interface TenraiMangaResponse {
 }
 
 export async function fetchTenraiCoverById(malId: number): Promise<string | null> {
-  try {
-    const res = await fetch(`${TENRAI_BASE_URL}/manga/${malId}`);
-    if (!res.ok) return null;
-    const json = (await res.json()) as TenraiMangaResponse;
-    const imgs = json?.data?.images;
-    const url =
-      imgs?.webp?.large_image_url ||
-      imgs?.jpg?.large_image_url ||
-      imgs?.webp?.image_url ||
-      imgs?.jpg?.image_url ||
-      null;
-    return url;
-  } catch {
-    return null;
+  const endpoints = [
+    `${TENRAI_BASE_URL}/manga/${malId}`,
+    `https://api.jikan.moe/v4/manga/${malId}`,
+  ];
+
+  for (const endpoint of endpoints) {
+    try {
+      const res = await fetch(endpoint);
+      if (!res.ok) continue;
+      const json = (await res.json()) as TenraiMangaResponse;
+      const imgs = json?.data?.images;
+      const url =
+        imgs?.webp?.large_image_url ||
+        imgs?.jpg?.large_image_url ||
+        imgs?.webp?.image_url ||
+        imgs?.jpg?.image_url ||
+        null;
+      if (url) return url;
+    } catch {
+      // Continuar con el siguiente endpoint
+    }
   }
+  return null;
 }
 
 /**

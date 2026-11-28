@@ -290,3 +290,118 @@ export async function removeMangaFromVault({ userId, mangaId }) {
     // Ignore
   }
 }
+
+const STOCK_ALERTS_KEY = 'tenkai_stock_alerts_v1';
+
+function readLocalStockAlerts() {
+  try {
+    const raw = localStorage.getItem(STOCK_ALERTS_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalStockAlerts(list) {
+  try {
+    localStorage.setItem(STOCK_ALERTS_KEY, JSON.stringify(list));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+/**
+ * Obtiene las alertas de stock registradas localmente para un tomo y región.
+ * @param {{ mangaId: string, region: string }} params
+ */
+export function getStockAlertForItem({ mangaId, region }) {
+  const all = readLocalStockAlerts();
+  return (
+    all.find((entry) => entry.manga_id === mangaId && entry.region === region) || null
+  );
+}
+
+/**
+ * Registra una alerta de disponibilidad por correo electrónico (Supabase si existe tabla + respaldo local).
+ * @param {{ userId?: string | null, email: string, mangaId: string, mangaTitle: string, editionName: string, volumeLabel: string, region: string }} params
+ */
+export async function saveStockAlert({
+  userId = null,
+  email,
+  mangaId,
+  mangaTitle,
+  editionName,
+  volumeLabel,
+  region,
+}) {
+  const cleanEmail = email.trim().toLowerCase();
+  const entry = {
+    id: `alert-${Date.now()}`,
+    manga_id: mangaId,
+    manga_title: mangaTitle,
+    edition_name: editionName,
+    volume_label: volumeLabel,
+    region,
+    email: cleanEmail,
+    created_at: new Date().toISOString(),
+  };
+
+  if (supabase) {
+    try {
+      const { data, error } = await supabase
+        .from('stock_alerts')
+        .upsert(
+          {
+            user_id: userId,
+            email: cleanEmail,
+            manga_id: mangaId,
+            manga_title: mangaTitle,
+            edition_name: editionName,
+            volume_label: volumeLabel,
+            region,
+          },
+          { onConflict: 'email,manga_id,region' }
+        )
+        .select()
+        .single();
+
+      if (!error && data) {
+        entry.id = data.id || entry.id;
+        entry.created_at = data.created_at || entry.created_at;
+      }
+    } catch {
+      // Si la tabla opcional stock_alerts aún no está creada en Supabase, se conserva respaldo local sin fallar
+    }
+  }
+
+  const current = readLocalStockAlerts().filter(
+    (item) => !(item.manga_id === mangaId && item.region === region)
+  );
+  writeLocalStockAlerts([entry, ...current]);
+  return entry;
+}
+
+/**
+ * Cancela una alerta de stock registrada para un tomo y región.
+ * @param {{ mangaId: string, region: string, email?: string | null }} params
+ */
+export async function removeStockAlert({ mangaId, region, email }) {
+  const cleanEmail = (email || '').trim().toLowerCase();
+  if (supabase && cleanEmail) {
+    try {
+      await supabase
+        .from('stock_alerts')
+        .delete()
+        .eq('manga_id', mangaId)
+        .eq('region', region)
+        .eq('email', cleanEmail);
+    } catch {
+      // Ignore silent cloud errors
+    }
+  }
+
+  const updated = readLocalStockAlerts().filter(
+    (item) => !(item.manga_id === mangaId && item.region === region)
+  );
+  writeLocalStockAlerts(updated);
+}

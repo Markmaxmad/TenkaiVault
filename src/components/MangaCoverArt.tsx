@@ -48,7 +48,7 @@ export function MangaCoverArt({
     <div
       className={`relative aspect-[3/4] overflow-hidden rounded-xl bg-[#131324] select-none ${className}`}
     >
-      {!imgFailed ? (
+      {!imgFailed && activeSrc ? (
         <img
           src={activeSrc}
           alt={`Portada de ${manga.title} (${manga.volumeLabel})`}

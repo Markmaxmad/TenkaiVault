@@ -1,6 +1,22 @@
 export type RegionCode = 'ES' | 'MX' | 'LATAM';
-export type Genre = 'Deportes' | 'Shonen';
+export type Genre = 'Deportes' | 'Shonen' | 'Comedia romántica' | 'Seinen';
 export type Editorial = 'Panini' | 'Ivrea' | 'Norma' | 'Planeta';
+export type FormatFilter =
+  | 'Todos'
+  | 'Tomo individual'
+  | 'Pack inicio'
+  | 'Box Set'
+  | 'Edición coleccionista';
+export type BudgetFilter = 'all' | 'budget' | 'mid';
+
+export interface BannerSlide {
+  id: string;
+  imageUrl: string;
+  fallbackUrl: string;
+  caption: string;
+  sourceLabel: string;
+  badgeLabel: string;
+}
 
 export interface StoreOffer {
   store: string;
@@ -39,6 +55,14 @@ export interface MangaItem {
   offers: Record<RegionCode, StoreOffer[]>;
 }
 
+export interface SeriesMetadata {
+  releaseYear: number;
+  publicationStatus: 'En emisión' | 'Finalizado' | 'En pausa';
+  totalVolumesLabel: string;
+  communityScore: number;
+  starterGuide: string;
+}
+
 export interface BuyingGuide {
   id: string;
   number: string;
@@ -69,6 +93,17 @@ export interface SavedMangaRecord {
   manga_title: string;
   cover_url: string;
   region: RegionCode;
+  created_at: string;
+}
+
+export interface StockAlertRecord {
+  id: string;
+  manga_id: string;
+  manga_title: string;
+  edition_name: string;
+  volume_label: string;
+  region: RegionCode;
+  email: string;
   created_at: string;
 }
 
