@@ -11,6 +11,7 @@ interface VaultDrawerProps {
   liveCovers: Record<number, string>;
   region: RegionCode;
   onSelectManga: (manga: MangaItem) => void;
+  onSearchSavedTitle: (title: string) => void;
   onRemoveSaved: (mangaId: string) => void;
 }
 
@@ -22,6 +23,7 @@ export function VaultDrawer({
   liveCovers,
   region,
   onSelectManga,
+  onSearchSavedTitle,
   onRemoveSaved,
 }: VaultDrawerProps) {
   return (
@@ -80,8 +82,8 @@ export function VaultDrawer({
                   <Bookmark className="mb-3 h-8 w-8 text-violet-400" />
                   <h3 className="text-base font-bold text-white">Tu bóveda está vacía</h3>
                   <p className="mt-1.5 text-xs leading-relaxed text-[#9CA3AF]">
-                    Pulsa &ldquo;Guardar en mi Vault&rdquo; en cualquier manga del comparador para
-                    tenerlo siempre a mano con su mejor precio actualizado.
+                    Pulsa &ldquo;Guardar en mi Vault&rdquo; en cualquier manga del comparador o del
+                    buscador para tenerlo siempre a mano con su mejor precio actualizado.
                   </p>
                 </div>
               ) : (
@@ -108,19 +110,27 @@ export function VaultDrawer({
                         <button
                           type="button"
                           onClick={() => {
+                            onClose();
                             if (catalogMatch) {
-                              onClose();
                               onSelectManga(catalogMatch);
+                            } else {
+                              onSearchSavedTitle(record.manga_title);
                             }
                           }}
                           className="flex min-w-0 flex-1 items-center gap-3 text-left"
                         >
-                          <img
-                            src={coverSrc}
-                            alt={record.manga_title}
-                            referrerPolicy="no-referrer"
-                            className="h-16 w-12 shrink-0 rounded-lg border border-white/10 object-cover"
-                          />
+                          {coverSrc ? (
+                            <img
+                              src={coverSrc}
+                              alt={record.manga_title}
+                              referrerPolicy="no-referrer"
+                              className="h-16 w-12 shrink-0 rounded-lg border border-white/10 object-cover"
+                            />
+                          ) : (
+                            <div className="flex h-16 w-12 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#1B1333] text-[10px] font-bold text-violet-300">
+                              MANGA
+                            </div>
+                          )}
                           <div className="min-w-0">
                             <p className="truncate text-sm font-bold text-white">
                               {record.manga_title}
@@ -134,11 +144,10 @@ export function VaultDrawer({
                                 Guardado en {REGIONS[record.region as RegionCode]?.label || region}
                               </p>
                             )}
-                            {catalogMatch && (
-                              <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-violet-300">
-                                Ver comparativa <ExternalLink className="h-3 w-3" />
-                              </span>
-                            )}
+                            <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-violet-300">
+                              {catalogMatch ? 'Ver comparativa' : 'Buscar precios hoy'}{' '}
+                              <ExternalLink className="h-3 w-3" />
+                            </span>
                           </div>
                         </button>
 

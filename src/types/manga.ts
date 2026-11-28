@@ -63,3 +63,48 @@ export interface SavedMangaRecord {
   region: RegionCode;
   created_at: string;
 }
+
+export interface GroundedStoreOffer {
+  store: string;
+  priceText: string;
+  shipping: string;
+  inStock: boolean;
+  buyUrl: string;
+  isDirectGrounded: boolean;
+}
+
+export interface GroundedMangaResult {
+  id: string;
+  seriesTitle: string;
+  volumeNumber: number | null;
+  volumeLabel: string;
+  author: string;
+  genre: string;
+  editorialEs: string;
+  totalVolumes: string;
+  editionType: string;
+  synopsis: string;
+  updatedPriceSummary: string;
+  bestPriceText: string;
+  coverUrl: string | null;
+  fallbackCoverUrl: string | null;
+  stores: GroundedStoreOffer[];
+}
+
+export interface GroundedSource {
+  title: string;
+  url: string;
+}
+
+export interface MangaSearchResult {
+  query: string;
+  summary: string;
+  results: GroundedMangaResult[];
+  relatedQueries: string[];
+  sources: GroundedSource[];
+  region: RegionCode;
+  updatedAt: string;
+  isDemoMode: boolean;
+  demoReason?: string;
+}
+

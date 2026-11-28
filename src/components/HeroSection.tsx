@@ -1,17 +1,13 @@
-import { useState } from 'react';
-import { motion, AnimatePresence } from 'motion/react';
+import { motion } from 'motion/react';
 import {
-  ExternalLink,
-  Loader2,
   Lock,
   Search,
   SlidersHorizontal,
   Sparkles,
   X,
 } from 'lucide-react';
-import { REGIONS, formatPrice, getBestOffer } from '../data/mangas.js';
+import { formatPrice, getBestOffer } from '../data/mangas.js';
 import { MangaItem, RegionCode, UserProfile } from '../types/manga';
-import { MangaSearchResult, searchMangaWithGoogle } from '../services/geminiSearch';
 import { MangaCoverArt } from './MangaCoverArt';
 
 interface HeroSectionProps {
@@ -23,14 +19,14 @@ interface HeroSectionProps {
   onSearchChange: (q: string) => void;
   onSelectManga: (manga: MangaItem) => void;
   onQuickFilter: (action: 'deportes' | 'shonen' | 'ofertas' | 'filtro' | 'guias') => void;
-  onRequireAuthForSearch: () => void;
-  matchingCount: number;
+  onRequireAuthForSearch: (intendedQuery?: string) => void;
+  onOpenSearchPage: (queryText: string, autoExecute: boolean) => void;
 }
 
 const SAMPLE_PROMPTS = [
+  'Naruto vol. 5',
   'Mangas de fútbol parecidos a Blue Lock',
   'Precio tomo 1 Slam Dunk en México',
-  'Mejor edición para empezar One Piece',
 ];
 
 export function HeroSection({
@@ -43,11 +39,8 @@ export function HeroSection({
   onSelectManga,
   onQuickFilter,
   onRequireAuthForSearch,
-  matchingCount,
+  onOpenSearchPage,
 }: HeroSectionProps) {
-  const [isSearchingGoogle, setIsSearchingGoogle] = useState(false);
-  const [googleResult, setGoogleResult] = useState<MangaSearchResult | null>(null);
-
   const rowOneItems = [
     mangas[0],
     mangas[1],
@@ -70,38 +63,23 @@ export function HeroSection({
     mangas[5],
   ].filter(Boolean);
 
-  const runGoogleSearch = async (queryText: string) => {
-    if (!user) {
-      onRequireAuthForSearch();
-      return;
-    }
-    const clean = queryText.trim();
-    if (clean.length < 2) return;
-
-    setIsSearchingGoogle(true);
-    const result = await searchMangaWithGoogle(clean, region);
-    setGoogleResult(result);
-    setIsSearchingGoogle(false);
-  };
-
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) {
       onRequireAuthForSearch();
       return;
     }
-    if (searchQuery.trim().length >= 2) {
-      void runGoogleSearch(searchQuery);
-    }
+    onOpenSearchPage(searchQuery.trim(), searchQuery.trim().length >= 2);
   };
 
-  const handleInputFocusOrChange = (nextVal?: string) => {
+  const handleInputChange = (nextVal: string) => {
     if (!user) {
       onRequireAuthForSearch();
       return;
     }
-    if (typeof nextVal === 'string') {
-      onSearchChange(nextVal);
+    onSearchChange(nextVal);
+    if (nextVal.trim().length >= 1) {
+      onOpenSearchPage(nextVal, false);
     }
   };
 
@@ -226,7 +204,7 @@ export function HeroSection({
           mejores ofertas sin pagar de más.
         </p>
 
-        {/* Botones rápidos y Buscador conectado a Google */}
+        {/* Botones rápidos y Buscador conectado a la página dedicada */}
         <div className="mx-auto mt-6 flex max-w-4xl flex-col items-center gap-4 sm:mt-8">
           <div className="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3">
             <button
@@ -257,7 +235,7 @@ export function HeroSection({
             </button>
           </div>
 
-          {/* Buscador con candado visual para invitados / Google Search Grounding para registrados */}
+          {/* Buscador en Hero: al escribir lleva a la página interactiva de búsqueda */}
           <div className="w-full max-w-2xl">
             <form onSubmit={handleSearchSubmit} className="relative w-full">
               {user ? (
@@ -276,10 +254,10 @@ export function HeroSection({
                 onClick={() => {
                   if (!user) onRequireAuthForSearch();
                 }}
-                onChange={(e) => handleInputFocusOrChange(e.target.value)}
+                onChange={(e) => handleInputChange(e.target.value)}
                 placeholder={
                   user
-                    ? 'Pregunta a Google por cualquier manga o recomendación...'
+                    ? 'Busca cualquier manga o tomo (ej. Naruto vol. 5)...'
                     : 'Busca mangas o pide recomendaciones con Google...'
                 }
                 aria-label="Buscador inteligente de mangas con Google"
@@ -293,10 +271,7 @@ export function HeroSection({
               {user && searchQuery ? (
                 <button
                   type="button"
-                  onClick={() => {
-                    onSearchChange('');
-                    setGoogleResult(null);
-                  }}
+                  onClick={() => onSearchChange('')}
                   aria-label="Limpiar búsqueda"
                   className="absolute right-32 top-1/2 -translate-y-1/2 rounded-full p-1.5 text-gray-400 hover:text-white sm:right-40"
                 >
@@ -306,21 +281,13 @@ export function HeroSection({
 
               <button
                 type="submit"
-                disabled={isSearchingGoogle}
-                className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center gap-1.5 rounded-full bg-[#7C3AED] px-3.5 py-2 text-xs font-semibold text-white shadow-[0_0_16px_rgba(124,58,237,0.45)] transition-all hover:bg-[#6D28D9] disabled:opacity-70 whitespace-nowrap sm:px-4"
+                className="absolute right-1.5 top-1/2 flex -translate-y-1/2 items-center gap-1.5 rounded-full bg-[#7C3AED] px-3.5 py-2 text-xs font-semibold text-white shadow-[0_0_16px_rgba(124,58,237,0.45)] transition-all hover:bg-[#6D28D9] whitespace-nowrap sm:px-4"
               >
                 {user ? (
-                  isSearchingGoogle ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      <span>Buscando...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="h-3.5 w-3.5" />
-                      <span>Buscar con Google</span>
-                    </>
-                  )
+                  <>
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>Buscar con Google</span>
+                  </>
                 ) : (
                   <>
                     <Lock className="h-3 w-3" />
@@ -330,7 +297,7 @@ export function HeroSection({
               </button>
             </form>
 
-            {/* Sugerencias rápidas del recomendador con Google */}
+            {/* Sugerencias rápidas que abren directamente la página de búsqueda */}
             <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
               {SAMPLE_PROMPTS.map((sample) => (
                 <button
@@ -338,11 +305,11 @@ export function HeroSection({
                   type="button"
                   onClick={() => {
                     if (!user) {
-                      onRequireAuthForSearch();
+                      onRequireAuthForSearch(sample);
                       return;
                     }
                     onSearchChange(sample);
-                    void runGoogleSearch(sample);
+                    onOpenSearchPage(sample, true);
                   }}
                   className="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] text-[#9CA3AF] transition-colors hover:border-violet-400/40 hover:text-white"
                 >
@@ -350,83 +317,7 @@ export function HeroSection({
                 </button>
               ))}
             </div>
-
-            {user && searchQuery.trim().length > 0 && !googleResult && (
-              <p className="mt-2 text-xs text-[#9CA3AF]">
-                Catálogo local:{' '}
-                <span className="font-mono-nums font-semibold text-white">{matchingCount}</span>{' '}
-                coincidencia(s) · Pulsa <strong className="text-violet-300">Buscar con Google</strong>{' '}
-                para consultar precios y editoriales en vivo.
-              </p>
-            )}
           </div>
-
-          {/* Tarjeta de resultados en tiempo real de Google Search Grounding */}
-          <AnimatePresence>
-            {user && googleResult && (
-              <motion.div
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.25 }}
-                className="mt-2 w-full max-w-2xl rounded-2xl border border-violet-400/35 bg-[#121224]/95 p-5 text-left shadow-2xl backdrop-blur-xl"
-              >
-                <div className="flex items-start justify-between gap-3 border-b border-white/10 pb-3">
-                  <div>
-                    <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-violet-300">
-                      <Sparkles className="h-3.5 w-3.5" />
-                      {googleResult.isDemoMode
-                        ? 'Recomendador Tenkai (Modo Demo)'
-                        : 'Google Search Grounding · Tiempo real'}
-                    </p>
-                    <p className="mt-0.5 text-sm font-bold text-white">
-                      “{googleResult.query}” ·{' '}
-                      {(REGIONS as Record<RegionCode, { flag: string; label: string }>)[
-                        googleResult.region
-                      ].flag}{' '}
-                      {(REGIONS as Record<RegionCode, { flag: string; label: string }>)[
-                        googleResult.region
-                      ].label}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setGoogleResult(null)}
-                    aria-label="Cerrar resultado de Google"
-                    className="rounded-lg p-1.5 text-gray-400 hover:bg-white/10 hover:text-white"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-
-                <div className="mt-3 whitespace-pre-line text-xs leading-relaxed text-gray-200 sm:text-sm">
-                  {googleResult.answer}
-                </div>
-
-                {googleResult.sources.length > 0 && (
-                  <div className="mt-4 border-t border-white/10 pt-3">
-                    <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[#9CA3AF]">
-                      Tiendas y fuentes de referencia
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      {googleResult.sources.map((src) => (
-                        <a
-                          key={src.url}
-                          href={src.url}
-                          target="_blank"
-                          rel="sponsored noopener noreferrer"
-                          className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1.5 text-xs font-medium text-violet-200 transition-colors hover:border-violet-400/50 hover:bg-[#7C3AED]/20 hover:text-white"
-                        >
-                          <span className="max-w-[200px] truncate">{src.title}</span>
-                          <ExternalLink className="h-3 w-3 shrink-0" />
-                        </a>
-                      ))}
-                    </div>
-                  </div>
-                )}
-              </motion.div>
-            )}
-          </AnimatePresence>
         </div>
       </motion.div>
     </section>

@@ -1,0 +1,737 @@
+import { GoogleGenAI, Type } from '@google/genai';
+
+export type ServerRegionCode = 'ES' | 'MX' | 'LATAM';
+
+export interface ServerStoreOffer {
+  store: string;
+  priceText: string;
+  shipping: string;
+  inStock: boolean;
+  buyUrl: string;
+  isDirectGrounded: boolean;
+}
+
+export interface ServerMangaCard {
+  id: string;
+  seriesTitle: string;
+  volumeNumber: number | null;
+  volumeLabel: string;
+  author: string;
+  genre: string;
+  editorialEs: string;
+  totalVolumes: string;
+  editionType: string;
+  synopsis: string;
+  updatedPriceSummary: string;
+  bestPriceText: string;
+  coverUrl: string | null;
+  fallbackCoverUrl: string | null;
+  stores: ServerStoreOffer[];
+}
+
+export interface ServerSearchPayload {
+  query: string;
+  summary: string;
+  results: ServerMangaCard[];
+  relatedQueries: string[];
+  sources: { title: string; url: string }[];
+  region: ServerRegionCode;
+  updatedAt: string;
+  poweredBy: string;
+}
+
+const REGION_CONTEXT: Record<
+  ServerRegionCode,
+  { label: string; currency: string; stores: string }
+> = {
+  ES: {
+    label: 'España',
+    currency: 'EUR (€)',
+    stores: 'Amazon España, Casa del Libro, Norma Comics, Fnac España',
+  },
+  MX: {
+    label: 'México',
+    currency: 'MXN ($ pesos mexicanos)',
+    stores: 'Amazon México, Panini México, Mercado Libre MX, Buscalibre MX',
+  },
+  LATAM: {
+    label: 'Latinoamérica',
+    currency: 'USD ($ dólares estadounidenses)',
+    stores: 'Buscalibre, Amazon Global, Mercado Libre, Ivrea / Panini',
+  },
+};
+
+export function sanitizeUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  try {
+    const parsed = new URL(raw.trim());
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Extrae el título limpio de la serie y el número de tomo si el usuario escribió algo como
+ * "manga naruto vol. 5", "Blue Lock tomo 12" o "One Piece #104".
+ */
+export function parseSeriesAndVolume(rawQuery: string): {
+  seriesHint: string;
+  volumeNumber: number | null;
+} {
+  let working = rawQuery.trim();
+  let volumeNumber: number | null = null;
+
+  const volMatch = working.match(
+    /(?:\b(?:vol(?:umen)?|tomo|t\.?|n[úu]m(?:ero)?|edici[oó]n)\s*\.?\s*#?|#)\s*(\d{1,3})\b/i
+  );
+  if (volMatch) {
+    volumeNumber = Number(volMatch[1]);
+    working = working.replace(volMatch[0], ' ');
+  } else {
+    const trailingNum = working.match(/\b(\d{1,3})\s*$/);
+    if (trailingNum) {
+      volumeNumber = Number(trailingNum[1]);
+      working = working.replace(trailingNum[0], ' ');
+    }
+  }
+
+  working = working
+    .replace(/\b(manga|comic|c[oó]mic|precio|comprar|donde|d[oó]nde|en|espa[ñn]a|m[eé]xico|mexico|latam|barato|oferta|espa[ñn]ol)\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  return {
+    seriesHint: working || rawQuery.trim(),
+    volumeNumber,
+  };
+}
+
+async function fetchWithTimeout(url: string, init?: RequestInit, timeoutMs = 4200): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * Busca la portada exacta del volumen en MangaDex (si hay volumeNumber),
+ * y además obtiene la portada oficial de la serie en Tenrai API / Google Books como respaldo.
+ */
+async function resolveMangaCover(
+  seriesTitle: string,
+  volumeNumber: number | null
+): Promise<{ coverUrl: string | null; fallbackCoverUrl: string | null }> {
+  const cleanTitle = seriesTitle.trim();
+  if (!cleanTitle) return { coverUrl: null, fallbackCoverUrl: null };
+
+  const [mangadexUrl, tenraiUrl, anilistUrl] = await Promise.all([
+    resolveMangaDexCover(cleanTitle, volumeNumber),
+    resolveTenraiSeriesCover(cleanTitle),
+    resolveAniListCover(cleanTitle),
+  ]);
+
+  // Priorizar portada exacta de tomo (MangaDex) y dejar Tenrai / AniList como fallback seguro
+  const primary = mangadexUrl || tenraiUrl || anilistUrl;
+  const fallback = anilistUrl || tenraiUrl || mangadexUrl;
+
+  return {
+    coverUrl: sanitizeUrl(primary),
+    fallbackCoverUrl: fallback !== primary ? sanitizeUrl(fallback) : null,
+  };
+}
+
+async function resolveMangaDexCover(
+  title: string,
+  volumeNumber: number | null
+): Promise<string | null> {
+  try {
+    const searchUrl = `https://api.mangadex.org/manga?title=${encodeURIComponent(
+      title
+    )}&limit=5&order[relevance]=desc&includes[]=cover_art`;
+    const res = await fetchWithTimeout(searchUrl);
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      data?: Array<{
+        id: string;
+        attributes?: { title?: Record<string, string>; altTitles?: Array<Record<string, string>> };
+        relationships?: Array<{ type: string; attributes?: { fileName?: string } }>;
+      }>;
+    };
+    const items = json?.data;
+    if (!items || items.length === 0) return null;
+
+    const normalizedTarget = title.toLowerCase();
+    const bestMatch =
+      items.find((item) => {
+        const titles = [
+          ...Object.values(item.attributes?.title || {}),
+          ...(item.attributes?.altTitles || []).flatMap((alt) => Object.values(alt)),
+        ];
+        return titles.some((t) => t.toLowerCase() === normalizedTarget);
+      }) || items[0];
+
+    const mangaId = bestMatch.id;
+
+    // Si se pidió un tomo específico o queremos buscar portada del tomo
+    const targetVol = volumeNumber && volumeNumber > 0 ? String(volumeNumber) : '1';
+    const offset = volumeNumber && volumeNumber > 90 ? Math.floor((volumeNumber - 1) / 90) * 90 : 0;
+
+    const coversRes = await fetchWithTimeout(
+      `https://api.mangadex.org/cover?manga[]=${mangaId}&limit=100&offset=${offset}&order[volume]=asc`
+    );
+
+    if (coversRes.ok) {
+      const coversJson = (await coversRes.json()) as {
+        data?: Array<{
+          attributes?: { volume?: string | null; locale?: string | null; fileName?: string };
+        }>;
+      };
+      const coverList = coversJson?.data || [];
+
+      const exactMatches = coverList.filter(
+        (c) => (c.attributes?.volume || '').trim() === targetVol && c.attributes?.fileName
+      );
+
+      if (exactMatches.length > 0) {
+        const preferred =
+          exactMatches.find((c) => c.attributes?.locale === 'es') ||
+          exactMatches.find((c) => c.attributes?.locale === 'en') ||
+          exactMatches.find((c) => c.attributes?.locale === 'ja') ||
+          exactMatches[0];
+        const fileName = preferred.attributes?.fileName;
+        if (fileName) {
+          return `https://uploads.mangadex.org/covers/${mangaId}/${fileName}.512.jpg`;
+        }
+      }
+
+      if (!volumeNumber && coverList[0]?.attributes?.fileName) {
+        return `https://uploads.mangadex.org/covers/${mangaId}/${coverList[0].attributes.fileName}.512.jpg`;
+      }
+    }
+
+    const relCover = bestMatch.relationships?.find((r) => r.type === 'cover_art');
+    const relFile = relCover?.attributes?.fileName;
+    if (relFile) {
+      return `https://uploads.mangadex.org/covers/${mangaId}/${relFile}.512.jpg`;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function resolveTenraiSeriesCover(title: string): Promise<string | null> {
+  try {
+    const res = await fetchWithTimeout(
+      `https://api.tenrai.org/v1/manga?q=${encodeURIComponent(title)}&limit=3`
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      data?: Array<{
+        title?: string;
+        images?: {
+          webp?: { large_image_url?: string; image_url?: string };
+          jpg?: { large_image_url?: string; image_url?: string };
+        };
+      }>;
+    };
+    const first = json?.data?.[0];
+    const imgs = first?.images;
+    return (
+      imgs?.webp?.large_image_url ||
+      imgs?.jpg?.large_image_url ||
+      imgs?.webp?.image_url ||
+      imgs?.jpg?.image_url ||
+      null
+    );
+  } catch {
+    return null;
+  }
+}
+
+async function resolveAniListCover(title: string): Promise<string | null> {
+  try {
+    const res = await fetchWithTimeout('https://graphql.anilist.co', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        query:
+          'query($search:String){Media(search:$search,type:MANGA){coverImage{extraLarge large}}}',
+        variables: { search: title },
+      }),
+    });
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      data?: {
+        Media?: {
+          coverImage?: { extraLarge?: string; large?: string };
+        };
+      };
+    };
+    return (
+      json?.data?.Media?.coverImage?.extraLarge ||
+      json?.data?.Media?.coverImage?.large ||
+      null
+    );
+  } catch {
+    return null;
+  }
+}
+
+function buildStoreSearchUrl(
+  storeName: string,
+  seriesTitle: string,
+  volumeNumber: number | null,
+  region: ServerRegionCode
+): string {
+  const q = encodeURIComponent(
+    `${seriesTitle}${volumeNumber ? ` vol ${volumeNumber}` : ''} manga`
+  );
+  const lower = storeName.toLowerCase();
+
+  if (lower.includes('amazon')) {
+    if (region === 'ES') return `https://www.amazon.es/s?k=${q}&i=stripbooks`;
+    if (region === 'MX') return `https://www.amazon.com.mx/s?k=${q}&i=stripbooks`;
+    return `https://www.amazon.com/s?k=${q}`;
+  }
+  if (lower.includes('casa del libro')) {
+    return `https://www.casadellibro.com/busqueda-libros?busqueda=${q}`;
+  }
+  if (lower.includes('norma')) {
+    return `https://www.normacomics.com/catalogsearch/result/?q=${q}`;
+  }
+  if (lower.includes('fnac')) {
+    return `https://www.fnac.es/SearchResult/ResultList.aspx?Search=${q}`;
+  }
+  if (lower.includes('panini')) {
+    if (region === 'MX') {
+      return `https://tiendapanini.com.mx/catalogsearch/result/?q=${q}`;
+    }
+    return `https://www.panini.es/shp_esp_es/catalogsearch/result/?q=${q}`;
+  }
+  if (lower.includes('mercado libre')) {
+    if (region === 'MX') {
+      return `https://listado.mercadolibre.com.mx/${encodeURIComponent(
+        `${seriesTitle}${volumeNumber ? ` tomo ${volumeNumber}` : ''} manga`
+      )}`;
+    }
+    return `https://listado.mercadolibre.com.ar/${encodeURIComponent(
+      `${seriesTitle}${volumeNumber ? ` tomo ${volumeNumber}` : ''} manga`
+    )}`;
+  }
+  if (lower.includes('buscalibre')) {
+    if (region === 'MX') return `https://www.buscalibre.com.mx/libros/search?q=${q}`;
+    return `https://www.buscalibre.com/libros/search?q=${q}`;
+  }
+  if (lower.includes('ivrea')) {
+    return `https://www.lacomiqueria.com.ar/?s=${q}&post_type=product`;
+  }
+  if (lower.includes('planeta')) {
+    return `https://www.planetadelibros.com/buscador?tipo=all&texto=${q}`;
+  }
+
+  return region === 'ES'
+    ? `https://www.amazon.es/s?k=${q}`
+    : region === 'MX'
+      ? `https://www.amazon.com.mx/s?k=${q}`
+      : `https://www.buscalibre.com/libros/search?q=${q}`;
+}
+
+function matchGroundedStoreUrl(
+  storeName: string,
+  sources: { title: string; url: string }[]
+): string | null {
+  const lower = storeName.toLowerCase();
+  const domainHints: string[] = [];
+
+  if (lower.includes('amazon')) domainHints.push('amazon.');
+  if (lower.includes('casa del libro')) domainHints.push('casadellibro.');
+  if (lower.includes('norma')) domainHints.push('normacomics.');
+  if (lower.includes('fnac')) domainHints.push('fnac.');
+  if (lower.includes('panini')) domainHints.push('panini');
+  if (lower.includes('buscalibre')) domainHints.push('buscalibre.');
+  if (lower.includes('mercado libre')) domainHints.push('mercadolibre.');
+  if (lower.includes('planeta')) domainHints.push('planetadelibros.');
+  if (lower.includes('ivrea')) domainHints.push('ivrea', 'lacomiqueria.');
+
+  for (const src of sources) {
+    const urlLower = src.url.toLowerCase();
+    if (domainHints.some((hint) => urlLower.includes(hint))) {
+      return src.url;
+    }
+  }
+  return null;
+}
+
+const RESPONSE_SCHEMA = {
+  type: Type.OBJECT,
+  properties: {
+    summary: {
+      type: Type.STRING,
+      description: 'Resumen breve en español respondiendo directamente la consulta del usuario.',
+    },
+    results: {
+      type: Type.ARRAY,
+      description:
+        'Lista de 1 resultado exacto si preguntó por un manga/tomo específico, o 3 a 4 recomendaciones si pidió sugerencias.',
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          seriesTitle: {
+            type: Type.STRING,
+            description: 'Título oficial de la serie sin número de tomo (ej. Naruto, Blue Lock).',
+          },
+          volumeNumber: {
+            type: Type.INTEGER,
+            nullable: true,
+            description: 'Número de tomo específico si aplica (ej. 5), o null si es consulta general.',
+          },
+          volumeLabel: {
+            type: Type.STRING,
+            description: 'Etiqueta clara del tomo, ej. Vol. 5, Tomo #12, o Serie / Tomo 1.',
+          },
+          author: { type: Type.STRING },
+          genre: { type: Type.STRING },
+          editorialEs: {
+            type: Type.STRING,
+            description: 'Editorial(es) oficial(es) en español para esta región.',
+          },
+          totalVolumes: {
+            type: Type.STRING,
+            description: 'Cantidad aproximada de tomos publicados en español o total de la serie.',
+          },
+          editionType: {
+            type: Type.STRING,
+            description: 'Formato o edición, ej. Tankobon, Kanzenban, Maximum, 3 en 1.',
+          },
+          synopsis: {
+            type: Type.STRING,
+            description:
+              'Sinopsis breve de 2 a 3 líneas; si es un tomo específico, describe la trama de ese tomo.',
+          },
+          updatedPriceSummary: {
+            type: Type.STRING,
+            description: 'Rango de precio actualizado en la moneda regional.',
+          },
+          bestPriceText: {
+            type: Type.STRING,
+            description: 'Mejor precio estimado encontrado hoy con formato de moneda local.',
+          },
+          stores: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                store: { type: Type.STRING },
+                priceText: { type: Type.STRING },
+                shipping: { type: Type.STRING },
+                inStock: { type: Type.BOOLEAN },
+              },
+              required: ['store', 'priceText', 'shipping', 'inStock'],
+            },
+          },
+        },
+        required: [
+          'seriesTitle',
+          'volumeLabel',
+          'author',
+          'genre',
+          'editorialEs',
+          'totalVolumes',
+          'editionType',
+          'synopsis',
+          'updatedPriceSummary',
+          'bestPriceText',
+          'stores',
+        ],
+      },
+    },
+    relatedQueries: {
+      type: Type.ARRAY,
+      items: { type: Type.STRING },
+      description: '3 sugerencias de búsquedas relacionadas en español.',
+    },
+  },
+  required: ['summary', 'results', 'relatedQueries'],
+};
+
+interface RawGeminiResult {
+  summary?: string;
+  results?: Array<{
+    seriesTitle?: string;
+    volumeNumber?: number | null;
+    volumeLabel?: string;
+    author?: string;
+    genre?: string;
+    editorialEs?: string;
+    totalVolumes?: string;
+    editionType?: string;
+    synopsis?: string;
+    updatedPriceSummary?: string;
+    bestPriceText?: string;
+    stores?: Array<{
+      store?: string;
+      priceText?: string;
+      shipping?: string;
+      inStock?: boolean;
+    }>;
+  }>;
+  relatedQueries?: string[];
+}
+
+function parseJsonSafe(rawText: string): RawGeminiResult | null {
+  const cleaned = rawText
+    .replace(/^```json\s*/i, '')
+    .replace(/^```\s*/i, '')
+    .replace(/```\s*$/i, '')
+    .trim();
+  try {
+    return JSON.parse(cleaned) as RawGeminiResult;
+  } catch {
+    const start = cleaned.indexOf('{');
+    const end = cleaned.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      try {
+        return JSON.parse(cleaned.slice(start, end + 1)) as RawGeminiResult;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
+
+export async function executeMangaSearch(
+  rawQuery: string,
+  rawRegion: string
+): Promise<{ status: number; body: Record<string, unknown> }> {
+  const query = rawQuery.trim();
+  if (!query || query.length < 2 || query.length > 240) {
+    return {
+      status: 400,
+      body: { error: 'Escribe una búsqueda válida de entre 2 y 240 caracteres.' },
+    };
+  }
+
+  const region: ServerRegionCode =
+    rawRegion === 'MX' || rawRegion === 'LATAM' ? rawRegion : 'ES';
+  const regionInfo = REGION_CONTEXT[region];
+
+  const apiKey = process.env.GEMINI_API_KEY?.trim();
+  const parsedHint = parseSeriesAndVolume(query);
+
+  if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    const resolvedCover = await resolveMangaCover(parsedHint.seriesHint, parsedHint.volumeNumber);
+    return {
+      status: 503,
+      body: {
+        demoFallback: true,
+        resolvedCover,
+        error:
+          'Clave de Google Gemini no configurada en el servidor; mostrando portada y tiendas directas.',
+      },
+    };
+  }
+
+  try {
+    const ai = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    });
+
+    const systemInstruction = `Eres el motor de búsqueda especializado de Tenkai Vault para manga (Shonen, Deportes/Spokon, Seinen y cualquier manga oficial).
+Usa SIEMPRE Google Search para obtener precios ACTUALIZADOS, editoriales oficiales en español y disponibilidad en tiendas de ${regionInfo.label} (${regionInfo.currency}).
+REGLAS DE PRECISIÓN:
+- Si el usuario busca un tomo específico (por ejemplo "manga naruto vol. 5" o "Blue Lock tomo 12"), devuelve EXACTAMENTE 1 elemento en "results" enfocado en ese tomo específico (con volumeNumber correcto, sinopsis de ese tomo y precios reales del tomo en ${regionInfo.currency}).
+- Si pide recomendaciones (ej. "mangas parecidos a Blue Lock"), devuelve 3 o 4 mangas recomendados con precios actuales en ${regionInfo.currency}.
+- En "stores" incluye entre 3 y 4 librerías confiables para ${regionInfo.label} (prioriza: ${regionInfo.stores}) con precios realistas y actualizados en ${regionInfo.currency}.`;
+
+    const prompt = `Consulta del usuario: "${query}"
+Región: ${regionInfo.label} (${regionInfo.currency})
+Tiendas de referencia: ${regionInfo.stores}
+Pista detectada -> Serie: "${parsedHint.seriesHint}", Tomo: ${
+      parsedHint.volumeNumber ?? 'No especificado'
+    }.
+Busca en Google precios vigentes hoy, editorial en español y disponibilidad.`;
+
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: prompt,
+        config: {
+          systemInstruction,
+          tools: [{ googleSearch: {} }],
+          responseMimeType: 'application/json',
+          responseSchema: RESPONSE_SCHEMA,
+        },
+      });
+    } catch {
+      // Respaldo si alguna consulta híbrida requiere JSON vía prompt sin responseSchema
+      response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `${prompt}\n\nDevuelve ÚNICAMENTE un objeto JSON válido con las claves: summary, results (seriesTitle, volumeNumber, volumeLabel, author, genre, editorialEs, totalVolumes, editionType, synopsis, updatedPriceSummary, bestPriceText, stores[{store, priceText, shipping, inStock}]), relatedQueries.`,
+        config: {
+          systemInstruction,
+          tools: [{ googleSearch: {} }],
+        },
+      });
+    }
+
+    const rawChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+    const sources: { title: string; url: string }[] = [];
+    const seenUrls = new Set<string>();
+
+    for (const chunk of rawChunks) {
+      const uri = sanitizeUrl(chunk?.web?.uri);
+      if (!uri || seenUrls.has(uri)) continue;
+      seenUrls.add(uri);
+      sources.push({
+        title:
+          typeof chunk?.web?.title === 'string' && chunk.web.title.trim()
+            ? chunk.web.title.trim()
+            : new URL(uri).hostname,
+        url: uri,
+      });
+    }
+
+    const parsedJson = parseJsonSafe(response.text || '');
+    const rawResults =
+      parsedJson?.results && parsedJson.results.length > 0
+        ? parsedJson.results
+        : [
+            {
+              seriesTitle: parsedHint.seriesHint,
+              volumeNumber: parsedHint.volumeNumber,
+              volumeLabel: parsedHint.volumeNumber ? `Vol. ${parsedHint.volumeNumber}` : 'Serie / Tomo 1',
+              author: 'Ver fuentes verificadas',
+              genre: 'Manga',
+              editorialEs: region === 'ES' ? 'Planeta / Norma / Ivrea' : 'Panini / Ivrea',
+              totalVolumes: 'Consultar edición',
+              editionType: 'Tankobon oficial',
+              synopsis: (response.text || `Resultados actualizados para ${query}.`).slice(0, 320),
+              updatedPriceSummary: 'Consultar tiendas',
+              bestPriceText: 'Ver oferta',
+              stores: regionInfo.stores.split(',').map((s) => ({
+                store: s.trim(),
+                priceText: 'Ver precio actual',
+                shipping: 'Envío disponible',
+                inStock: true,
+              })),
+            },
+          ];
+
+    // Resolver portadas reales en paralelo para cada resultado devuelto
+    const enrichedResults: ServerMangaCard[] = await Promise.all(
+      rawResults.slice(0, 4).map(async (item, index) => {
+        const seriesTitle = (item.seriesTitle || parsedHint.seriesHint).trim();
+        const volumeNum =
+          typeof item.volumeNumber === 'number' && item.volumeNumber > 0
+            ? item.volumeNumber
+            : parsedHint.volumeNumber;
+
+        const { coverUrl, fallbackCoverUrl } = await resolveMangaCover(seriesTitle, volumeNum);
+
+        const defaultStores = regionInfo.stores.split(',').map((s) => s.trim());
+        const storeList =
+          item.stores && item.stores.length > 0
+            ? item.stores
+            : defaultStores.map((name) => ({
+                store: name,
+                priceText: item.bestPriceText || 'Consultar',
+                shipping: 'Consultar envío en tienda',
+                inStock: true,
+              }));
+
+        const stores: ServerStoreOffer[] = storeList.slice(0, 4).map((st) => {
+          const storeName = (st.store || 'Librería oficial').trim();
+          const directUrl = matchGroundedStoreUrl(storeName, sources);
+          return {
+            store: storeName,
+            priceText: (st.priceText || item.bestPriceText || 'Consultar').trim(),
+            shipping: (st.shipping || 'Disponible en tienda').trim(),
+            inStock: typeof st.inStock === 'boolean' ? st.inStock : true,
+            buyUrl: directUrl || buildStoreSearchUrl(storeName, seriesTitle, volumeNum, region),
+            isDirectGrounded: Boolean(directUrl),
+          };
+        });
+
+        const slug = `${seriesTitle}-${volumeNum ?? 'serie'}-${index}`
+          .toLowerCase()
+          .replace(/[^a-z0-9]+/g, '-');
+
+        return {
+          id: `search-${slug}`,
+          seriesTitle,
+          volumeNumber: volumeNum,
+          volumeLabel:
+            item.volumeLabel?.trim() || (volumeNum ? `Vol. ${volumeNum}` : 'Edición oficial'),
+          author: item.author?.trim() || 'Autor japonés',
+          genre: item.genre?.trim() || 'Manga',
+          editorialEs: item.editorialEs?.trim() || 'Edición en español',
+          totalVolumes: item.totalVolumes?.trim() || 'Consultar tomos',
+          editionType: item.editionType?.trim() || 'Tankobon',
+          synopsis: item.synopsis?.trim() || 'Sinopsis disponible en tiendas oficiales.',
+          updatedPriceSummary: item.updatedPriceSummary?.trim() || item.bestPriceText || 'Consultar',
+          bestPriceText: item.bestPriceText?.trim() || 'Ver tiendas',
+          coverUrl,
+          fallbackCoverUrl,
+          stores,
+        };
+      })
+    );
+
+    const payload: ServerSearchPayload = {
+      query,
+      summary:
+        parsedJson?.summary?.trim() ||
+        `Resultados actualizados para "${query}" en ${regionInfo.label}.`,
+      results: enrichedResults,
+      relatedQueries:
+        parsedJson?.relatedQueries && parsedJson.relatedQueries.length > 0
+          ? parsedJson.relatedQueries.slice(0, 4)
+          : [
+              `${parsedHint.seriesHint} vol. ${((parsedHint.volumeNumber || 1) + 1)}`,
+              `${parsedHint.seriesHint} edición española`,
+              `Mangas parecidos a ${parsedHint.seriesHint}`,
+            ],
+      sources: sources.slice(0, 6),
+      region,
+      updatedAt: new Date().toISOString(),
+      poweredBy: 'Google Search Grounding + Portadas en vivo',
+    };
+
+    return { status: 200, body: payload as unknown as Record<string, unknown> };
+  } catch (err) {
+    const rawMsg = err instanceof Error ? err.message : '';
+    let friendlyError = 'No se pudo consultar Google Search en este momento; mostrando tiendas directas.';
+    if (rawMsg.includes('429') || rawMsg.includes('RESOURCE_EXHAUSTED')) {
+      friendlyError =
+        'Límite de cuota de Google Gemini alcanzado temporalmente; mostrando portada exacta y enlaces directos a tiendas.';
+    } else if (rawMsg.includes('403') || rawMsg.includes('PERMISSION_DENIED') || rawMsg.includes('API_KEY_INVALID')) {
+      friendlyError =
+        'La clave de Google Gemini necesita revisión en Settings > Secrets; mostrando portada y tiendas directas.';
+    }
+
+    const resolvedCover = await resolveMangaCover(parsedHint.seriesHint, parsedHint.volumeNumber);
+    return {
+      status: 502,
+      body: {
+        demoFallback: true,
+        resolvedCover,
+        error: friendlyError,
+      },
+    };
+  }
+}

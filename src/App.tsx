@@ -17,6 +17,7 @@ import {
   BuyingGuide,
   Editorial,
   Genre,
+  GroundedMangaResult,
   MangaItem,
   RegionCode,
   SavedMangaRecord,
@@ -31,6 +32,7 @@ import { GuidesSection } from './components/GuidesSection';
 import { Footer, LegalTopic } from './components/Footer';
 import { VaultDrawer } from './components/VaultDrawer';
 import { AuthPage } from './components/AuthPage';
+import { SearchPage } from './components/SearchPage';
 import { GuideModal, LegalModal, MangaModal } from './components/Modals';
 
 const CATALOG = MANGAS as MangaItem[];
@@ -140,6 +142,12 @@ export default function App() {
     reasonMessage: string | null;
     pendingSaveManga?: MangaItem | null;
   }>({ open: false, mode: 'register', reasonMessage: null, pendingSaveManga: null });
+
+  const [searchPageState, setSearchPageState] = useState<{
+    open: boolean;
+    query: string;
+    autoExecute: boolean;
+  }>({ open: false, query: '', autoExecute: false });
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
@@ -297,7 +305,12 @@ export default function App() {
   };
 
   // BLOQUEO 2: Buscador conectado a Google exclusivo para usuarios registrados
-  const handleRequireAuthForSearch = () => {
+  const handleRequireAuthForSearch = (intendedQuery?: string) => {
+    try {
+      sessionStorage.setItem('tenkai_pending_search', intendedQuery || '__OPEN_SEARCH__');
+    } catch {
+      // Ignore
+    }
     setAuthModal({
       open: true,
       mode: 'register',
@@ -308,9 +321,68 @@ export default function App() {
     window.scrollTo({ top: 0 });
   };
 
-  // Completa el guardado pendiente si el usuario volvió de Google OAuth
+  const openDedicatedSearchPage = (queryText: string, autoExecute: boolean) => {
+    setSearchQuery(queryText);
+    setSearchPageState({
+      open: true,
+      query: queryText,
+      autoExecute,
+    });
+    window.scrollTo({ top: 0 });
+  };
+
+  const handleToggleSaveSearchItem = async (item: GroundedMangaResult) => {
+    if (!user) {
+      handleRequireAuthForSearch(item.seriesTitle);
+      return;
+    }
+
+    const exists = savedRecords.some((r) => r.manga_id === item.id);
+    const fullTitle = `${item.seriesTitle} — ${item.volumeLabel}`;
+
+    if (exists) {
+      try {
+        await removeMangaFromVault({ userId: user.id, mangaId: item.id });
+        setSavedRecords((prev) => prev.filter((r) => r.manga_id !== item.id));
+        showToast(`${fullTitle} eliminado de Mi Vault`);
+      } catch {
+        showToast('No se pudo eliminar de Mi Vault.');
+      }
+    } else {
+      try {
+        const created = await saveMangaToVault({
+          userId: user.id,
+          mangaId: item.id,
+          mangaTitle: fullTitle,
+          coverUrl: item.coverUrl || item.fallbackCoverUrl || '',
+          region,
+        });
+        setSavedRecords((prev) => [created, ...prev.filter((r) => r.manga_id !== item.id)]);
+        showToast(`${fullTitle} guardado en Mi Vault`);
+      } catch {
+        showToast('No se pudo guardar en Mi Vault.');
+      }
+    }
+  };
+
+  // Completa el guardado pendiente o búsqueda pendiente tras iniciar sesión (incluso tras redirección Google OAuth)
   useEffect(() => {
     if (!user) return;
+    try {
+      const pendingSearch = sessionStorage.getItem('tenkai_pending_search');
+      if (pendingSearch) {
+        sessionStorage.removeItem('tenkai_pending_search');
+        const queryText = pendingSearch === '__OPEN_SEARCH__' ? '' : pendingSearch;
+        setSearchPageState({
+          open: true,
+          query: queryText,
+          autoExecute: queryText.trim().length >= 2,
+        });
+      }
+    } catch {
+      // Ignore
+    }
+
     let pendingId: string | null = null;
     try {
       pendingId = sessionStorage.getItem('tenkai_pending_save_id');
@@ -388,6 +460,7 @@ export default function App() {
     setUser(null);
     setSavedRecords([]);
     setVaultOpen(false);
+    setSearchPageState({ open: false, query: '', autoExecute: false });
     setSearchQuery('');
     showToast('Sesión cerrada correctamente.');
   };
@@ -447,6 +520,7 @@ export default function App() {
         onBack={() => {
           try {
             sessionStorage.removeItem('tenkai_pending_save_id');
+            sessionStorage.removeItem('tenkai_pending_search');
           } catch {
             // Ignore
           }
@@ -454,6 +528,70 @@ export default function App() {
         }}
         onAuthSuccess={handleAuthSuccess}
       />
+    );
+  }
+
+  if (searchPageState.open) {
+    return (
+      <>
+        <SearchPage
+          initialQuery={searchPageState.query}
+          autoExecuteInitial={searchPageState.autoExecute}
+          region={region}
+          onRegionChange={handleRegionChange}
+          user={user}
+          catalog={CATALOG}
+          liveCovers={liveCovers}
+          savedIds={savedIds}
+          savedCount={savedRecords.length}
+          onBack={() => {
+            setSearchPageState({ open: false, query: '', autoExecute: false });
+            setSearchQuery('');
+            window.scrollTo({ top: 0 });
+          }}
+          onOpenVault={() => setVaultOpen(true)}
+          onSelectCatalogManga={setSelectedManga}
+          onToggleSaveSearchItem={handleToggleSaveSearchItem}
+          onTrackOfferClick={(title, store) =>
+            showToast(`Abriendo tienda ${store} para ${title}...`)
+          }
+        />
+
+        <VaultDrawer
+          open={vaultOpen}
+          onClose={() => setVaultOpen(false)}
+          user={user}
+          savedRecords={savedRecords}
+          liveCovers={liveCovers}
+          region={region}
+          onSelectManga={setSelectedManga}
+          onSearchSavedTitle={(title) => openDedicatedSearchPage(title, true)}
+          onRemoveSaved={handleRemoveFromDrawer}
+        />
+
+        <MangaModal
+          manga={selectedManga}
+          liveCoverUrl={selectedManga ? liveCovers[selectedManga.malId] : undefined}
+          region={region}
+          onRegionChange={handleRegionChange}
+          onClose={() => setSelectedManga(null)}
+          isSaved={selectedManga ? savedIds.includes(selectedManga.id) : false}
+          onToggleSave={handleToggleSave}
+          onTrackOfferClick={(title, store) =>
+            showToast(`Abriendo oferta de ${title} en ${store}...`)
+          }
+        />
+
+        {toastMessage && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="fixed bottom-4 left-4 right-4 z-50 rounded-xl border border-violet-400/35 bg-[#141229]/95 px-4 py-2.5 text-center text-xs font-medium text-white shadow-[0_12px_32px_rgba(0,0,0,0.6)] backdrop-blur-md sm:left-auto sm:right-5 sm:bottom-5 sm:text-left"
+          >
+            {toastMessage}
+          </div>
+        )}
+      </>
     );
   }
 
@@ -485,7 +623,7 @@ export default function App() {
           onSelectManga={setSelectedManga}
           onQuickFilter={handleQuickFilter}
           onRequireAuthForSearch={handleRequireAuthForSearch}
-          matchingCount={filteredMangas.length}
+          onOpenSearchPage={openDedicatedSearchPage}
         />
 
         <StatsBar />
@@ -532,6 +670,7 @@ export default function App() {
         liveCovers={liveCovers}
         region={region}
         onSelectManga={setSelectedManga}
+        onSearchSavedTitle={(title) => openDedicatedSearchPage(title, true)}
         onRemoveSaved={handleRemoveFromDrawer}
       />
 
