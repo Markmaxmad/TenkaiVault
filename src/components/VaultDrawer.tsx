@@ -2,6 +2,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { Bookmark, Trash2, X, ExternalLink } from 'lucide-react';
 import { MANGAS, REGIONS, formatPrice, getBestOffer } from '../data/mangas.js';
 import { MangaItem, RegionCode, SavedMangaRecord, UserProfile } from '../types/manga';
+import { useLockBodyScroll } from '../lib/useLockBodyScroll';
 
 interface VaultDrawerProps {
   open: boolean;
@@ -26,6 +27,7 @@ export function VaultDrawer({
   onSearchSavedTitle,
   onRemoveSaved,
 }: VaultDrawerProps) {
+  useLockBodyScroll(open);
   return (
     <AnimatePresence>
       {open && (
@@ -45,7 +47,7 @@ export function VaultDrawer({
             exit={{ x: '100%' }}
             transition={{ type: 'spring', damping: 28, stiffness: 280 }}
             aria-label="Mi Vault"
-            className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-white/10 bg-[#0E0E1B] shadow-2xl"
+            className="relative z-10 flex h-full w-full max-w-md flex-col overscroll-contain border-l border-white/10 bg-[#0E0E1B] shadow-2xl"
           >
             {/* Cabecera del cajón con logo 100% transparente */}
             <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">

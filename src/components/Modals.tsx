@@ -17,6 +17,7 @@ import {
 import { BuyingGuide, Genre, MangaItem, RegionCode } from '../types/manga';
 import { MangaCoverArt } from './MangaCoverArt';
 import { LegalTopic } from './Footer';
+import { useLockBodyScroll } from '../lib/useLockBodyScroll';
 
 /* ============================================================================
  * 1. MODAL DE COMPARATIVA RÁPIDA DE MANGA
@@ -42,6 +43,8 @@ export function MangaModal({
   onToggleSave,
   onTrackOfferClick,
 }: MangaModalProps) {
+  useLockBodyScroll(Boolean(manga));
+
   useEffect(() => {
     if (!manga) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -65,7 +68,7 @@ export function MangaModal({
       onClick={onClose}
     >
       <div
-        className="relative max-h-[92dvh] w-full max-w-3xl overflow-y-auto rounded-t-2xl border border-white/15 bg-[#10101D] p-5 shadow-2xl sm:rounded-2xl sm:p-7"
+        className="relative max-h-[92dvh] w-full max-w-3xl overflow-y-auto overscroll-contain rounded-t-2xl border border-white/15 bg-[#10101D] p-5 shadow-2xl sm:rounded-2xl sm:p-7"
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -248,6 +251,8 @@ interface GuideModalProps {
 }
 
 export function GuideModal({ guide, onClose, onExploreGenre }: GuideModalProps) {
+  useLockBodyScroll(Boolean(guide));
+
   useEffect(() => {
     if (!guide) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -268,7 +273,7 @@ export function GuideModal({ guide, onClose, onExploreGenre }: GuideModalProps) 
       onClick={onClose}
     >
       <div
-        className="relative max-h-[90dvh] w-full max-w-2xl overflow-y-auto rounded-t-2xl border border-white/15 bg-[#10101D] p-5 shadow-2xl sm:rounded-2xl sm:p-8"
+        className="relative max-h-[90dvh] w-full max-w-2xl overflow-y-auto overscroll-contain rounded-t-2xl border border-white/15 bg-[#10101D] p-5 shadow-2xl sm:rounded-2xl sm:p-8"
         onClick={(e) => e.stopPropagation()}
       >
         <button
@@ -377,6 +382,8 @@ const LEGAL_CONTENT: Record<LegalTopic, { title: string; body: string[] }> = {
 };
 
 export function LegalModal({ topic, onClose }: LegalModalProps) {
+  useLockBodyScroll(Boolean(topic));
+
   if (!topic) return null;
   const content = LEGAL_CONTENT[topic];
 
@@ -388,7 +395,7 @@ export function LegalModal({ topic, onClose }: LegalModalProps) {
       onClick={onClose}
     >
       <div
-        className="relative w-full max-w-lg rounded-t-2xl border border-white/15 bg-[#10101D] p-6 shadow-2xl sm:rounded-2xl"
+        className="relative max-h-[90dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-2xl border border-white/15 bg-[#10101D] p-6 shadow-2xl sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <button

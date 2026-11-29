@@ -9,6 +9,7 @@ import {
   signUpUser,
 } from '../lib/supabase.js';
 import { UserProfile } from '../types/manga';
+import { useLockBodyScroll } from '../lib/useLockBodyScroll';
 
 interface AuthPageProps {
   mode: 'login' | 'register';
@@ -80,6 +81,8 @@ export function AuthPage({
   onBack,
   onAuthSuccess,
 }: AuthPageProps) {
+  useLockBodyScroll(true);
+
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -181,7 +184,7 @@ export function AuthPage({
   };
 
   return (
-    <div className="relative flex min-h-screen flex-col justify-between overflow-hidden bg-[#09090F] px-4 py-6 text-white sm:px-8">
+    <div className="relative flex min-h-screen flex-col justify-between overflow-y-auto overflow-x-hidden overscroll-y-contain bg-[#09090F] px-4 py-6 text-white sm:px-8">
       {/* Cuadrículas geométricas de esquina */}
       <CornerGridPattern position="top-left" />
       <CornerGridPattern position="bottom-right" />

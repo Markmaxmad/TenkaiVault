@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
+import { motion } from 'motion/react';
 import {
-  ArrowDown,
   ArrowLeft,
   ArrowUpRight,
   Bell,
@@ -9,8 +8,6 @@ import {
   Bookmark,
   BookOpen,
   Check,
-  ChevronLeft,
-  ChevronRight,
   Clock,
   Compass,
   Globe,
@@ -39,11 +36,6 @@ import {
 import { SeriesGroup } from '../lib/mangaSearch';
 import { searchMangaWithGoogle } from '../services/geminiSearch';
 import {
-  buildInitialBannerSlides,
-  fetchSpoilerFreeBannerSlides,
-} from '../services/mangaImages';
-import {
-  BannerSlide,
   MangaItem,
   MangaSearchResult,
   RegionCode,
@@ -51,6 +43,7 @@ import {
   StockAlertRecord,
 } from '../types/manga';
 import { MangaCoverArt } from './MangaCoverArt';
+import { fetchVolumeCover } from '../services/coverService';
 
 interface MangaDetailViewProps {
   series: SeriesGroup;
@@ -134,108 +127,30 @@ export function MangaDetailView({
   const [alertError, setAlertError] = useState<string | null>(null);
   const [alertSaving, setAlertSaving] = useState(false);
 
-  // Estado del carrusel hero sin spoilers
-  const [bannerSlides, setBannerSlides] = useState<BannerSlide[]>(() =>
-    buildInitialBannerSlides({
-      seriesId: series.seriesId,
-      seriesTitle: series.seriesTitle,
-      author: series.author,
-      genre: series.genre,
-      fallbackCover: series.cover,
-      liveCover: liveCovers[series.malId],
-    })
-  );
-  const [slideIndex, setSlideIndex] = useState(0);
-  const [bannerPaused, setBannerPaused] = useState(false);
-  const [slideFallbackState, setSlideFallbackState] = useState<
-    Record<string, 'primary' | 'fallback' | 'broken'>
-  >({});
-
   const alertSectionRef = useRef<HTMLDivElement | null>(null);
   const alertEmailInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    let nextEd = series.editions[0]?.editionName || '';
-    if (
-      initialEditionName &&
-      series.editions.some((e) => e.editionName === initialEditionName)
-    ) {
-      nextEd = initialEditionName;
-    } else if (requestedVolume !== null) {
-      const edWithVol = series.editions.find((e) =>
-        e.items.some((i) => i.volumeNumber === requestedVolume)
-      );
-      if (edWithVol) nextEd = edWithVol.editionName;
-    }
-    setSelectedEditionName(nextEd);
+  const [volumeCoverUrl, setVolumeCoverUrl] = useState<string | null>(null);
 
-    const activeEdObj =
-      series.editions.find((e) => e.editionName === nextEd) || series.editions[0];
-    const targetVol = initialVolumeNumber ?? requestedVolume;
-    if (targetVol !== null && activeEdObj?.items.some((i) => i.volumeNumber === targetVol)) {
-      setSelectedVolumeNum(targetVol);
-    } else {
-      setSelectedVolumeNum(activeEdObj?.items[0]?.volumeNumber ?? null);
-    }
-    setMissingVolResult(null);
-    setMissingVolLoading(false);
-  }, [series, initialEditionName, initialVolumeNumber, requestedVolume]);
-
-  const activeEdition =
-    series.editions.find((ed) => ed.editionName === selectedEditionName) ||
-    series.editions[0];
-
-  const activeItem =
-    activeEdition?.items.find((item) => item.volumeNumber === selectedVolumeNum) ||
-    activeEdition?.items[0];
+  const activeEdition = series.editions.find((e) => e.editionName === selectedEditionName) || series.editions[0];
+  const activeItem = activeEdition?.items.find((i) => i.volumeNumber === selectedVolumeNum) || activeEdition?.items[0] || series.items[0];
 
   useEffect(() => {
-    const controller = new AbortController();
-    const initial = buildInitialBannerSlides({
-      seriesId: series.seriesId,
-      seriesTitle: series.seriesTitle,
-      author: series.author,
-      genre: series.genre,
-      fallbackCover: series.cover,
-      liveCover: liveCovers[series.malId],
-    });
-    setBannerSlides(initial);
-    setSlideIndex(0);
-    setSlideFallbackState({});
-
-    void fetchSpoilerFreeBannerSlides(
-      {
-        seriesId: series.seriesId,
-        seriesTitle: series.seriesTitle,
-        malId: series.malId,
-        author: series.author,
-        genre: series.genre,
-        fallbackCover: series.cover,
-        liveCover: liveCovers[series.malId],
-      },
-      controller.signal
-    ).then((resolved) => {
-      if (!controller.signal.aborted && resolved.length > 0) {
-        setBannerSlides(resolved);
+    let isCancelled = false;
+    async function loadCover() {
+      if (!activeItem) return;
+      const res = await fetchVolumeCover(series.seriesTitle, activeItem.volumeNumber);
+      if (!isCancelled && res.coverUrl) {
+        setVolumeCoverUrl(res.coverUrl);
+      } else if (!isCancelled) {
+        setVolumeCoverUrl(null);
       }
-    });
-
-    return () => controller.abort();
-  }, [series.seriesId, series.seriesTitle, series.malId, series.author, series.genre, series.cover, liveCovers]);
-
-  useEffect(() => {
-    if (bannerPaused || bannerSlides.length <= 1) return;
-    if (
-      typeof window !== 'undefined' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    ) {
-      return;
     }
-    const timer = window.setInterval(() => {
-      setSlideIndex((prev) => (prev + 1) % bannerSlides.length);
-    }, 4800);
-    return () => window.clearInterval(timer);
-  }, [bannerPaused, bannerSlides.length]);
+    loadCover();
+    return () => {
+      isCancelled = true;
+    };
+  }, [series.seriesTitle, activeItem?.volumeNumber]);
 
   const relatedRecommendations = useMemo(() => {
     const curated = RELATED_SERIES_GRAPH[series.seriesId] || [];
@@ -441,186 +356,6 @@ export function MangaDetailView({
 
       {/* Contenedor principal de la Ficha Dedicada del Manga */}
       <div className="space-y-8 rounded-2xl border border-white/12 bg-[#111120] p-5 shadow-[0_24px_60px_rgba(0,0,0,0.65)] sm:p-7">
-        {/* 0. BANNER SUPERIOR DESLIZANTE (CARRUSEL HERO SIN SPOILERS) */}
-        {bannerSlides.length > 0 && (
-          <div
-            onMouseEnter={() => setBannerPaused(true)}
-            onMouseLeave={() => setBannerPaused(false)}
-            className="relative h-[230px] overflow-hidden rounded-2xl border border-white/12 bg-[#0B0B14] sm:h-[280px] lg:h-[310px]"
-            aria-roledescription="carousel"
-            aria-label={`Galería inicial sin spoilers de ${series.seriesTitle}`}
-          >
-            {(() => {
-              const safeIndex = slideIndex % bannerSlides.length;
-              const currentSlide = bannerSlides[safeIndex];
-              const fbState = slideFallbackState[currentSlide.id] || 'primary';
-              const resolvedUrl =
-                fbState === 'broken'
-                  ? ''
-                  : fbState === 'fallback'
-                  ? currentSlide.fallbackUrl
-                  : currentSlide.imageUrl || currentSlide.fallbackUrl;
-
-              const handleSlideImgError = () => {
-                setSlideFallbackState((prev) => {
-                  const curr = prev[currentSlide.id] || 'primary';
-                  if (
-                    curr === 'primary' &&
-                    currentSlide.fallbackUrl &&
-                    currentSlide.fallbackUrl !== currentSlide.imageUrl
-                  ) {
-                    return { ...prev, [currentSlide.id]: 'fallback' };
-                  }
-                  return { ...prev, [currentSlide.id]: 'broken' };
-                });
-              };
-
-              return (
-                <>
-                  <AnimatePresence mode="wait">
-                    <motion.div
-                      key={currentSlide.id}
-                      initial={{ opacity: 0, scale: 1.02 }}
-                      animate={{ opacity: 1, scale: 1 }}
-                      exit={{ opacity: 0 }}
-                      transition={{ duration: 0.45, ease: [0.16, 1, 0.3, 1] }}
-                      className="absolute inset-0"
-                    >
-                      {resolvedUrl ? (
-                        <>
-                          {/* Fondo atmosférico desenfocado para adaptar portadas verticales a banner panorámico */}
-                          <img
-                            src={resolvedUrl}
-                            alt=""
-                            aria-hidden="true"
-                            referrerPolicy="no-referrer"
-                            onError={handleSlideImgError}
-                            className="h-full w-full scale-110 object-cover opacity-45 blur-xl"
-                          />
-                          {/* Composición editorial nítida a la derecha en tablet/escritorio */}
-                          <div className="pointer-events-none absolute inset-y-4 right-6 hidden items-center gap-3 sm:flex lg:right-14">
-                            <div className="relative h-full aspect-[2/3] overflow-hidden rounded-xl border border-white/20 bg-[#141226] shadow-[0_20px_50px_rgba(0,0,0,0.8)]">
-                              <img
-                                src={resolvedUrl}
-                                alt={currentSlide.caption}
-                                referrerPolicy="no-referrer"
-                                onError={handleSlideImgError}
-                                className="h-full w-full object-cover"
-                              />
-                            </div>
-                          </div>
-                        </>
-                      ) : (
-                        <div
-                          className="h-full w-full"
-                          style={{
-                            background: `radial-gradient(circle at 75% 35%, ${activeItem.accentColor}55, #0B0B14 75%)`,
-                          }}
-                        />
-                      )}
-                    </motion.div>
-                  </AnimatePresence>
-
-                  {/* Degradados oscuros para fundirse orgánicamente y garantizar lectura AA */}
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0B0B14]/95 via-[#0B0B14]/80 to-transparent"
-                  />
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#111120] via-[#0B0B14]/35 to-transparent"
-                  />
-
-                  {/* Contenido superpuesto del banner */}
-                  <div className="relative z-10 flex h-full flex-col justify-between p-5 sm:max-w-[66%] sm:p-7">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="rounded-md border border-violet-400/45 bg-[#7C3AED]/30 px-2.5 py-1 text-[11px] font-semibold text-violet-100 backdrop-blur-md">
-                        {series.genre}
-                      </span>
-                      <span className="rounded-md border border-white/15 bg-black/45 px-2.5 py-1 text-[11px] font-medium text-gray-200 backdrop-blur-md">
-                        {currentSlide.badgeLabel}
-                      </span>
-                    </div>
-
-                    <div>
-                      <p className="text-[11px] font-medium text-violet-300">
-                        {currentSlide.caption} · {currentSlide.sourceLabel}
-                      </p>
-                      <h2 className="font-display mt-1 text-2xl font-extrabold uppercase tracking-tight text-white sm:text-4xl">
-                        {series.seriesTitle}
-                      </h2>
-
-                      <div className="mt-3.5 flex flex-wrap items-center gap-3">
-                        <button
-                          type="button"
-                          onClick={() =>
-                            alertSectionRef.current?.scrollIntoView({
-                              behavior: 'smooth',
-                              block: 'start',
-                            })
-                          }
-                          className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#7C3AED] px-4 py-2 text-xs font-semibold text-white shadow-[0_0_20px_rgba(124,58,237,0.5)] transition-colors hover:bg-[#6D28D9] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-                        >
-                          <span>Ir a opciones de compra</span>
-                          <ArrowDown className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Flechas de navegación e indicadores inferiores */}
-                  {bannerSlides.length > 1 && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSlideIndex(
-                            (prev) => (prev - 1 + bannerSlides.length) % bannerSlides.length
-                          )
-                        }
-                        aria-label="Imagen anterior del banner"
-                        className="absolute left-2.5 top-1/2 z-20 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/55 text-white backdrop-blur-md transition-colors hover:border-violet-400/60 hover:bg-[#7C3AED]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:left-3"
-                      >
-                        <ChevronLeft className="h-4 w-4" aria-hidden="true" />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSlideIndex((prev) => (prev + 1) % bannerSlides.length)
-                        }
-                        aria-label="Siguiente imagen del banner"
-                        className="absolute right-2.5 top-1/2 z-20 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-full border border-white/15 bg-black/55 text-white backdrop-blur-md transition-colors hover:border-violet-400/60 hover:bg-[#7C3AED]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:right-3"
-                      >
-                        <ChevronRight className="h-4 w-4" aria-hidden="true" />
-                      </button>
-
-                      <div className="absolute bottom-3 right-4 z-20 flex items-center gap-1.5 sm:right-6">
-                        {bannerSlides.map((slide, idx) => {
-                          const isCurrent = idx === safeIndex;
-                          return (
-                            <button
-                              key={slide.id}
-                              type="button"
-                              onClick={() => setSlideIndex(idx)}
-                              aria-label={`Ver imagen ${idx + 1} de ${bannerSlides.length}`}
-                              aria-pressed={isCurrent}
-                              className={`h-2 rounded-full transition-all ${
-                                isCurrent
-                                  ? 'w-6 bg-[#7C3AED] shadow-[0_0_8px_rgba(124,58,237,0.8)]'
-                                  : 'w-2 bg-white/35 hover:bg-white/65'
-                              }`}
-                            />
-                          );
-                        })}
-                      </div>
-                    </>
-                  )}
-                </>
-              );
-            })()}
-          </div>
-        )}
 
         {/* 1. CABECERA (HERO DEL MANGA) */}
         <div className="grid grid-cols-1 gap-6 border-b border-white/10 pb-7 md:grid-cols-[210px_1fr]">
@@ -628,7 +363,7 @@ export function MangaDetailView({
           <div className="mx-auto w-48 md:mx-0 md:w-full">
             <MangaCoverArt
               manga={activeItem}
-              coverUrl={liveCovers[activeItem.malId]}
+              coverUrl={volumeCoverUrl || liveCovers[activeItem.malId] || activeItem.cover}
               sizes="lg"
               showBadge={false}
               className="border border-white/15 shadow-[0_18px_40px_rgba(0,0,0,0.7)]"
@@ -1196,7 +931,7 @@ export function MangaDetailView({
 
                     {offer.inStock ? (
                       <a
-                        href={offer.url}
+                        href={getVolumeSpecificOfferUrl(offer.url, activeItem.volumeNumber)}
                         target="_blank"
                         rel="sponsored noopener noreferrer"
                         aria-label={`Comprar ahora ${series.seriesTitle} (${activeItem.volumeLabel}) en ${offer.store}`}
@@ -1228,7 +963,7 @@ export function MangaDetailView({
                           </button>
                         )}
                         <a
-                          href={offer.url}
+                          href={getVolumeSpecificOfferUrl(offer.url, activeItem.volumeNumber)}
                           target="_blank"
                           rel="sponsored noopener noreferrer"
                           aria-label={`Consultar disponibilidad de ${series.seriesTitle} en ${offer.store}`}
@@ -1391,3 +1126,27 @@ export function MangaDetailView({
     </motion.section>
   );
 }
+
+function getVolumeSpecificOfferUrl(url: string, volumeNumber: number): string {
+  try {
+    const parsed = new URL(url);
+    for (const param of ['k', 'busqueda', 'q']) {
+      const val = parsed.searchParams.get(param);
+      if (val) {
+        let updated = val;
+        if (/\b(vol|tomo|volume|#)\s*\d+/i.test(updated)) {
+          updated = updated.replace(/\b(vol|tomo|volume|#)\s*\d+/i, `$1 ${volumeNumber}`);
+        } else if (/\b\d+\b/.test(updated)) {
+          updated = updated.replace(/\b\d+\b/, String(volumeNumber));
+        } else {
+          updated = `${updated} ${volumeNumber}`;
+        }
+        parsed.searchParams.set(param, updated);
+      }
+    }
+    return parsed.toString();
+  } catch {
+    return url;
+  }
+}
+

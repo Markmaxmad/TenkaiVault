@@ -589,18 +589,35 @@ Busca en Google precios vigentes hoy, editorial en español y disponibilidad.`;
         },
       });
     } catch {
-      // Respaldo si alguna consulta híbrida requiere JSON vía prompt sin responseSchema
-      response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: `${prompt}\n\nDevuelve ÚNICAMENTE un objeto JSON válido con las claves: summary, results (seriesTitle, volumeNumber, volumeLabel, author, genre, editorialEs, totalVolumes, editionType, synopsis, updatedPriceSummary, bestPriceText, stores[{store, priceText, shipping, inStock}]), relatedQueries.`,
-        config: {
-          systemInstruction,
-          tools: [{ googleSearch: {} }],
-        },
-      });
+      // Respaldo compatible con Google Search sin responseSchema o con gemini-2.5-flash
+      try {
+        response = await ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: `${prompt}\n\nDevuelve ÚNICAMENTE un objeto JSON válido con las claves: summary, results (seriesTitle, volumeNumber, volumeLabel, author, genre, editorialEs, totalVolumes, editionType, synopsis, updatedPriceSummary, bestPriceText, stores[{store, priceText, priceVerified, shipping, inStock}]), relatedQueries.`,
+          config: {
+            systemInstruction,
+            tools: [{ googleSearch: {} }],
+          },
+        });
+      } catch {
+        response = await ai.models.generateContent({
+          model: 'gemini-2.5-flash',
+          contents: `${prompt}\n\nDevuelve ÚNICAMENTE un objeto JSON válido con las claves: summary, results (seriesTitle, volumeNumber, volumeLabel, author, genre, editorialEs, totalVolumes, editionType, synopsis, updatedPriceSummary, bestPriceText, stores[{store, priceText, priceVerified, shipping, inStock}]), relatedQueries.`,
+          config: {
+            systemInstruction,
+            tools: [{ googleSearch: {} }],
+          },
+        });
+      }
     }
 
-    const rawChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks ?? [];
+    const groundingMetadata = response.candidates?.[0]?.groundingMetadata;
+    const rawChunks = groundingMetadata?.groundingChunks ?? [];
+    const groundedQueries = Array.isArray(groundingMetadata?.webSearchQueries)
+      ? groundingMetadata.webSearchQueries.filter(
+          (q): q is string => typeof q === 'string' && q.trim().length > 0
+        )
+      : [];
     const sources: { title: string; url: string }[] = [];
     const seenUrls = new Set<string>();
 
@@ -720,11 +737,13 @@ Busca en Google precios vigentes hoy, editorial en español y disponibilidad.`;
       relatedQueries:
         parsedJson?.relatedQueries && parsedJson.relatedQueries.length > 0
           ? parsedJson.relatedQueries.slice(0, 4)
-          : [
-              `${parsedHint.seriesHint} vol. ${((parsedHint.volumeNumber || 1) + 1)}`,
-              `${parsedHint.seriesHint} edición española`,
-              `Mangas parecidos a ${parsedHint.seriesHint}`,
-            ],
+          : groundedQueries.length > 0
+            ? groundedQueries.slice(0, 4)
+            : [
+                `${parsedHint.seriesHint} vol. ${((parsedHint.volumeNumber || 1) + 1)}`,
+                `${parsedHint.seriesHint} edición española`,
+                `Mangas parecidos a ${parsedHint.seriesHint}`,
+              ],
       sources: sources.slice(0, 6),
       region,
       updatedAt: new Date().toISOString(),

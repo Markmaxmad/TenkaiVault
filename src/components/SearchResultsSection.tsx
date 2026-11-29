@@ -679,6 +679,11 @@ export function SearchResultsSection({
                                   <span className="text-xs font-semibold text-white">
                                     {offer.store}
                                   </span>
+                                  {offer.isDirectGrounded && (
+                                    <span className="text-[11px] font-medium text-emerald-300">
+                                      · Enlace verificado en Google
+                                    </span>
+                                  )}
                                   {!offer.priceVerified && (
                                     <span className="text-[11px] font-medium text-amber-200">
                                       · Precio no verificado
@@ -718,6 +723,29 @@ export function SearchResultsSection({
                     </article>
                   );
                 })}
+
+                {externalResult.sources.length > 0 && (
+                  <div className="rounded-xl border border-white/10 bg-[#0B0B14]/75 p-4">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-violet-300">
+                      Fuentes verificadas por Google Search
+                    </p>
+                    <ul className="mt-2 flex flex-wrap gap-2">
+                      {externalResult.sources.map((src) => (
+                        <li key={src.url}>
+                          <a
+                            href={src.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1.5 text-xs font-medium text-gray-200 transition-colors hover:border-violet-400/50 hover:text-white"
+                          >
+                            <span className="max-w-[220px] truncate">{src.title}</span>
+                            <ArrowUpRight className="h-3 w-3 shrink-0 text-violet-300" aria-hidden="true" />
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
               </div>
             )}
           </div>

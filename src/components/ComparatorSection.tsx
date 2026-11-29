@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUpRight,
@@ -43,6 +44,8 @@ interface ComparatorSectionProps {
   savedIds: string[];
   onToggleSave: (manga: MangaItem) => void;
   onTrackOfferClick: (mangaTitle: string, store: string) => void;
+  userId?: string | null;
+  onOpenAuth?: (mode: 'login' | 'register') => void;
 }
 
 const GENRES: ('Todos' | Genre)[] = [
@@ -83,7 +86,18 @@ export function ComparatorSection({
   savedIds,
   onToggleSave,
   onTrackOfferClick,
+  userId = null,
+  onOpenAuth,
 }: ComparatorSectionProps) {
+  const [showAllMangas, setShowAllMangas] = useState(false);
+
+  useEffect(() => {
+    setShowAllMangas(false);
+  }, [genreFilter, editorialFilter, formatFilter, budgetFilter, onlyDeals, sortBy, searchQuery]);
+
+  const displayedMangas = showAllMangas ? mangas : mangas.slice(0, 3);
+  const hasMore = mangas.length > 3;
+
   const regionConfig = REGIONS[region];
   const budgetPresets = getBudgetPresetLabels(region);
   const hasActiveFilters =
@@ -300,220 +314,246 @@ export function ComparatorSection({
           </button>
         </motion.div>
       ) : (
-        <motion.div layout className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2 xl:grid-cols-3">
-          <AnimatePresence mode="popLayout">
-            {mangas.map((manga) => {
-              const { bestOffer, maxDiscountPct, sortedOffers } = getBestOffer(manga, region);
-              const bestBreakdown = getOfferBreakdown(bestOffer);
-              const isSaved = savedIds.includes(manga.id);
+        <>
+          <motion.div layout className="grid grid-cols-1 gap-4 sm:gap-6 md:grid-cols-2 xl:grid-cols-3">
+            <AnimatePresence mode="popLayout">
+              {displayedMangas.map((manga) => {
+                const { bestOffer, maxDiscountPct, sortedOffers } = getBestOffer(manga, region);
+                const bestBreakdown = getOfferBreakdown(bestOffer);
+                const isSaved = savedIds.includes(manga.id);
 
-              return (
-                <motion.article
-                  layout
-                  key={manga.id}
-                  initial={{ opacity: 0, scale: 0.96 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.95 }}
-                  transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
-                  className="group flex flex-col justify-between rounded-2xl border border-white/10 bg-white/5 p-4 backdrop-blur-md transition-colors duration-200 hover:border-violet-400/35 hover:bg-white/[0.07] hover:shadow-[0_18px_40px_rgba(11,11,20,0.75)] sm:p-5"
-                >
-                  <div>
-                    <div className="flex gap-3.5 sm:gap-4">
+                return (
+                  <motion.article
+                    layout
+                    key={manga.id}
+                    initial={{ opacity: 0, scale: 0.96 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    exit={{ opacity: 0, scale: 0.95 }}
+                    transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                    className="group flex flex-col justify-between rounded-2xl border border-white/10 bg-white/5 p-4 backdrop-blur-md transition-colors duration-200 hover:border-violet-400/35 hover:bg-white/[0.07] hover:shadow-[0_18px_40px_rgba(11,11,20,0.75)] sm:p-5"
+                  >
+                    <div>
+                      <div className="flex gap-3.5 sm:gap-4">
+                        <button
+                          type="button"
+                          onClick={() => onSelectManga(manga)}
+                          className="w-20 shrink-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] rounded-xl sm:w-28"
+                        >
+                          <MangaCoverArt
+                            manga={manga}
+                            coverUrl={liveCovers[manga.malId]}
+                            showBadge={false}
+                            showTitleOverlay={false}
+                            className="border border-white/10 shadow-md"
+                          />
+                        </button>
+
+                        <div className="flex min-w-0 flex-1 flex-col justify-between">
+                          <div>
+                            <div className="flex items-start justify-between gap-2">
+                              <button
+                                type="button"
+                                onClick={() => onSelectManga(manga)}
+                                className="min-w-0 text-left focus-visible:outline-none focus-visible:underline"
+                              >
+                                <h3 className="font-display truncate text-lg font-extrabold uppercase leading-tight tracking-wide text-white transition-colors group-hover:text-violet-200 sm:text-xl">
+                                  {manga.title}
+                                </h3>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => onToggleSave(manga)}
+                                title="Guardar en mi Vault"
+                                aria-label={
+                                  isSaved
+                                    ? `Quitar ${manga.title} de Mi Vault`
+                                    : `Guardar ${manga.title} en Mi Vault`
+                                }
+                                aria-pressed={isSaved}
+                                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+                                  isSaved
+                                    ? 'border-violet-400/50 bg-[#7C3AED]/25 text-violet-300'
+                                    : 'border-white/10 bg-white/5 text-gray-400 hover:border-violet-400/40 hover:text-white'
+                                }`}
+                              >
+                                <Bookmark
+                                  className={`h-4 w-4 ${isSaved ? 'fill-violet-300' : ''}`}
+                                />
+                              </button>
+                            </div>
+
+                            <p className="mt-1 truncate text-xs text-[#9CA3AF]">
+                              <span>{manga.genre}</span>
+                              <span aria-hidden="true" className="mx-1.5 text-white/30">
+                                ·
+                              </span>
+                              <span>{manga.editorial}</span>
+                              <span aria-hidden="true" className="mx-1.5 text-white/30">
+                                ·
+                              </span>
+                              <span>{manga.volumeLabel}</span>
+                            </p>
+                            <p className="mt-0.5 truncate text-[11px] text-violet-200/80">
+                              {manga.editionName}
+                            </p>
+                            <p className="mt-0.5 truncate text-xs text-gray-400">{manga.author}</p>
+                          </div>
+
+                          <div className="mt-3 flex items-baseline justify-between gap-2 border-t border-white/10 pt-2.5">
+                            <div>
+                              <span className="block text-[11px] text-[#9CA3AF]">
+                                {bestBreakdown.hasKnownTotal
+                                  ? 'Mejor total conocido'
+                                  : 'Desde (producto)'}
+                              </span>
+                              <span className="font-mono-nums text-base font-bold text-white sm:text-lg">
+                                {formatPrice(
+                                  bestBreakdown.hasKnownTotal && bestBreakdown.totalPrice !== null
+                                    ? bestBreakdown.totalPrice
+                                    : bestOffer.price,
+                                  region
+                                )}
+                              </span>
+                            </div>
+                            {maxDiscountPct > 0 && (
+                              <span className="font-mono-nums rounded-md border border-emerald-400/25 bg-emerald-500/15 px-2 py-1 text-[11px] font-bold text-emerald-300 whitespace-nowrap sm:text-xs">
+                                Ahorra {maxDiscountPct}%
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Mini-tabla comparativa de tiendas oficiales */}
+                      <div className="mt-4 overflow-hidden rounded-xl border border-white/10 bg-[#0B0B14]/75">
+                        <div className="divide-y divide-white/[0.07]">
+                          {sortedOffers.map((offer, index) => {
+                            const isBest = index === 0;
+                            const breakdown = getOfferBreakdown(offer);
+                            return (
+                              <div
+                                key={offer.store}
+                                className={`flex items-center justify-between gap-2 px-3 py-2.5 ${
+                                  isBest ? 'bg-[#7C3AED]/12' : ''
+                                }`}
+                              >
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5">
+                                    {isBest && (
+                                      <Check
+                                        aria-hidden="true"
+                                        className="h-3.5 w-3.5 shrink-0 text-emerald-400"
+                                      />
+                                    )}
+                                    <span
+                                      className={`truncate text-xs font-semibold ${
+                                        isBest ? 'text-white' : 'text-gray-300'
+                                      }`}
+                                    >
+                                      {offer.store}
+                                    </span>
+                                  </div>
+                                  <p className="truncate text-[11px] text-[#9CA3AF]">
+                                    {offer.shipping} · Verif. {formatVerifiedDate(offer.verifiedAt)}
+                                  </p>
+                                </div>
+
+                                <div className="flex items-center gap-2 shrink-0 sm:gap-2.5">
+                                  <div className="text-right">
+                                    {offer.originalPrice && offer.originalPrice > offer.price && (
+                                      <span className="font-mono-nums block text-[10px] text-gray-500 line-through">
+                                        {formatPrice(offer.originalPrice, region)}
+                                      </span>
+                                    )}
+                                    <span
+                                      className={`font-mono-nums block text-xs font-bold ${
+                                        isBest ? 'text-emerald-300' : 'text-gray-200'
+                                      }`}
+                                    >
+                                      {formatPrice(breakdown.productPrice, region)}
+                                    </span>
+                                    <span className="font-mono-nums block text-[10px] text-[#9CA3AF]">
+                                      {breakdown.hasKnownTotal && breakdown.totalPrice !== null
+                                        ? `Total: ${formatPrice(breakdown.totalPrice, region)}`
+                                        : 'Envío aparte'}
+                                    </span>
+                                  </div>
+
+                                  <a
+                                    href={offer.url}
+                                    target="_blank"
+                                    rel="sponsored noopener noreferrer"
+                                    aria-label={`Comprar ${manga.title} (${manga.editionName}, ${manga.volumeLabel}) en ${offer.store}`}
+                                    onClick={() => onTrackOfferClick(manga.title, offer.store)}
+                                    className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+                                      isBest
+                                        ? 'bg-[#7C3AED] text-white shadow-[0_0_14px_rgba(124,58,237,0.4)] hover:bg-[#6D28D9]'
+                                        : 'border border-white/10 bg-white/5 text-gray-200 hover:border-violet-400/40 hover:text-white'
+                                    }`}
+                                  >
+                                    <span>Ver oferta</span>
+                                    <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                                  </a>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Acciones inferiores de tarjeta */}
+                    <div className="mt-3 flex items-center justify-between gap-2">
                       <button
                         type="button"
                         onClick={() => onSelectManga(manga)}
-                        className="w-20 shrink-0 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] rounded-xl sm:w-28"
+                        className="min-h-[36px] flex-1 rounded-lg py-1.5 text-center text-xs font-medium text-[#9CA3AF] transition-colors hover:bg-white/5 hover:text-white"
                       >
-                        <MangaCoverArt
-                          manga={manga}
-                          coverUrl={liveCovers[manga.malId]}
-                          showBadge={false}
-                          showTitleOverlay={false}
-                          className="border border-white/10 shadow-md"
-                        />
+                        Ver ficha completa
                       </button>
-
-                      <div className="flex min-w-0 flex-1 flex-col justify-between">
-                        <div>
-                          <div className="flex items-start justify-between gap-2">
-                            <button
-                              type="button"
-                              onClick={() => onSelectManga(manga)}
-                              className="min-w-0 text-left focus-visible:outline-none focus-visible:underline"
-                            >
-                              <h3 className="font-display truncate text-lg font-extrabold uppercase leading-tight tracking-wide text-white transition-colors group-hover:text-violet-200 sm:text-xl">
-                                {manga.title}
-                              </h3>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => onToggleSave(manga)}
-                              title="Guardar en mi Vault"
-                              aria-label={
-                                isSaved
-                                  ? `Quitar ${manga.title} de Mi Vault`
-                                  : `Guardar ${manga.title} en Mi Vault`
-                              }
-                              aria-pressed={isSaved}
-                              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition-colors ${
-                                isSaved
-                                  ? 'border-violet-400/50 bg-[#7C3AED]/25 text-violet-300'
-                                  : 'border-white/10 bg-white/5 text-gray-400 hover:border-violet-400/40 hover:text-white'
-                              }`}
-                            >
-                              <Bookmark
-                                className={`h-4 w-4 ${isSaved ? 'fill-violet-300' : ''}`}
-                              />
-                            </button>
-                          </div>
-
-                          <p className="mt-1 truncate text-xs text-[#9CA3AF]">
-                            <span>{manga.genre}</span>
-                            <span aria-hidden="true" className="mx-1.5 text-white/30">
-                              ·
-                            </span>
-                            <span>{manga.editorial}</span>
-                            <span aria-hidden="true" className="mx-1.5 text-white/30">
-                              ·
-                            </span>
-                            <span>{manga.volumeLabel}</span>
-                          </p>
-                          <p className="mt-0.5 truncate text-[11px] text-violet-200/80">
-                            {manga.editionName}
-                          </p>
-                          <p className="mt-0.5 truncate text-xs text-gray-400">{manga.author}</p>
-                        </div>
-
-                        <div className="mt-3 flex items-baseline justify-between gap-2 border-t border-white/10 pt-2.5">
-                          <div>
-                            <span className="block text-[11px] text-[#9CA3AF]">
-                              {bestBreakdown.hasKnownTotal
-                                ? 'Mejor total conocido'
-                                : 'Desde (producto)'}
-                            </span>
-                            <span className="font-mono-nums text-base font-bold text-white sm:text-lg">
-                              {formatPrice(
-                                bestBreakdown.hasKnownTotal && bestBreakdown.totalPrice !== null
-                                  ? bestBreakdown.totalPrice
-                                  : bestOffer.price,
-                                region
-                              )}
-                            </span>
-                          </div>
-                          {maxDiscountPct > 0 && (
-                            <span className="font-mono-nums rounded-md border border-emerald-400/25 bg-emerald-500/15 px-2 py-1 text-[11px] font-bold text-emerald-300 whitespace-nowrap sm:text-xs">
-                              Ahorra {maxDiscountPct}%
-                            </span>
-                          )}
-                        </div>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onToggleSave(manga)}
+                        className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                          isSaved
+                            ? 'bg-[#7C3AED]/20 text-violet-200'
+                            : 'text-violet-300 hover:bg-white/5 hover:text-white'
+                        }`}
+                      >
+                        {isSaved ? 'En mi Vault' : 'Guardar en mi Vault'}
+                      </button>
                     </div>
+                  </motion.article>
+                );
+              })}
+            </AnimatePresence>
+          </motion.div>
 
-                    {/* Mini-tabla comparativa de tiendas oficiales */}
-                    <div className="mt-4 overflow-hidden rounded-xl border border-white/10 bg-[#0B0B14]/75">
-                      <div className="divide-y divide-white/[0.07]">
-                        {sortedOffers.map((offer, index) => {
-                          const isBest = index === 0;
-                          const breakdown = getOfferBreakdown(offer);
-                          return (
-                            <div
-                              key={offer.store}
-                              className={`flex items-center justify-between gap-2 px-3 py-2.5 ${
-                                isBest ? 'bg-[#7C3AED]/12' : ''
-                              }`}
-                            >
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5">
-                                  {isBest && (
-                                    <Check
-                                      aria-hidden="true"
-                                      className="h-3.5 w-3.5 shrink-0 text-emerald-400"
-                                    />
-                                  )}
-                                  <span
-                                    className={`truncate text-xs font-semibold ${
-                                      isBest ? 'text-white' : 'text-gray-300'
-                                    }`}
-                                  >
-                                    {offer.store}
-                                  </span>
-                                </div>
-                                <p className="truncate text-[11px] text-[#9CA3AF]">
-                                  {offer.shipping} · Verif. {formatVerifiedDate(offer.verifiedAt)}
-                                </p>
-                              </div>
-
-                              <div className="flex items-center gap-2 shrink-0 sm:gap-2.5">
-                                <div className="text-right">
-                                  {offer.originalPrice && offer.originalPrice > offer.price && (
-                                    <span className="font-mono-nums block text-[10px] text-gray-500 line-through">
-                                      {formatPrice(offer.originalPrice, region)}
-                                    </span>
-                                  )}
-                                  <span
-                                    className={`font-mono-nums block text-xs font-bold ${
-                                      isBest ? 'text-emerald-300' : 'text-gray-200'
-                                    }`}
-                                  >
-                                    {formatPrice(breakdown.productPrice, region)}
-                                  </span>
-                                  <span className="font-mono-nums block text-[10px] text-[#9CA3AF]">
-                                    {breakdown.hasKnownTotal && breakdown.totalPrice !== null
-                                      ? `Total: ${formatPrice(breakdown.totalPrice, region)}`
-                                      : 'Envío aparte'}
-                                  </span>
-                                </div>
-
-                                <a
-                                  href={offer.url}
-                                  target="_blank"
-                                  rel="sponsored noopener noreferrer"
-                                  aria-label={`Comprar ${manga.title} (${manga.editionName}, ${manga.volumeLabel}) en ${offer.store}`}
-                                  onClick={() => onTrackOfferClick(manga.title, offer.store)}
-                                  className={`inline-flex min-h-[34px] items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
-                                    isBest
-                                      ? 'bg-[#7C3AED] text-white shadow-[0_0_14px_rgba(124,58,237,0.4)] hover:bg-[#6D28D9]'
-                                      : 'border border-white/10 bg-white/5 text-gray-200 hover:border-violet-400/40 hover:text-white'
-                                  }`}
-                                >
-                                  <span>Ver oferta</span>
-                                  <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-                                </a>
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Acciones inferiores de tarjeta */}
-                  <div className="mt-3 flex items-center justify-between gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onSelectManga(manga)}
-                      className="min-h-[36px] flex-1 rounded-lg py-1.5 text-center text-xs font-medium text-[#9CA3AF] transition-colors hover:bg-white/5 hover:text-white"
-                    >
-                      Ver ficha completa
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onToggleSave(manga)}
-                      className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
-                        isSaved
-                          ? 'bg-[#7C3AED]/20 text-violet-200'
-                          : 'text-violet-300 hover:bg-white/5 hover:text-white'
-                      }`}
-                    >
-                      {isSaved ? 'En mi Vault' : 'Guardar en mi Vault'}
-                    </button>
-                  </div>
-                </motion.article>
-              );
-            })}
-          </AnimatePresence>
-        </motion.div>
+          {hasMore && !showAllMangas && (
+            <div className="mt-8 text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!userId) {
+                    if (onOpenAuth) onOpenAuth('login');
+                  } else {
+                    setShowAllMangas(true);
+                  }
+                }}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-6 py-3 text-sm font-bold text-white shadow-[0_0_20px_rgba(124,58,237,0.4)] transition-all hover:from-violet-500 hover:to-indigo-500 hover:shadow-[0_0_25px_rgba(124,58,237,0.6)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
+              >
+                <span>Ver más mangas ({mangas.length - 3} más disponibles)</span>
+                <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+              {!userId && (
+                <p className="mt-2 text-xs text-gray-400">
+                  Inicia sesión para ver todos los resultados del catálogo completo.
+                </p>
+              )}
+            </div>
+          )}
+        </>
       )}
     </section>
   );

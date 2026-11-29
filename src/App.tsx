@@ -769,6 +769,11 @@ export default function App() {
               onTrackOfferClick={(title, store) =>
                 showToast(`Abriendo oferta de ${title} en ${store}...`)
               }
+              userId={user?.id || null}
+              onOpenAuth={(mode) => {
+                setAuthModal({ open: true, mode, reasonMessage: null, pendingSaveManga: null });
+                window.scrollTo({ top: 0 });
+              }}
             />
 
             <GuidesSection onSelectGuide={setSelectedGuide} />
@@ -776,7 +781,17 @@ export default function App() {
         )}
       </main>
 
-      <Footer onNavSelect={handleNavSelect} onOpenLegal={setLegalTopic} />
+      <Footer
+        onNavSelect={handleNavSelect}
+        onOpenLegal={setLegalTopic}
+        user={user}
+        onOpenAuth={(mode) => {
+          setAuthModal({ open: true, mode, reasonMessage: null, pendingSaveManga: null });
+          window.scrollTo({ top: 0 });
+        }}
+        onAuthSuccess={handleAuthSuccess}
+        onNotifyToast={showToast}
+      />
 
       {/* Cajón lateral "Mi Vault" */}
       <VaultDrawer
