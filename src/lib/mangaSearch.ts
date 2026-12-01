@@ -373,14 +373,13 @@ function scoreSeriesMatch(
 }
 
 /**
- * Ejecuta una búsqueda normalizada y jerárquica sobre el catálogo local.
+ * Ejecuta una búsqueda normalizada y jerárquica sobre una lista ya agrupada de series.
  */
-export function searchMangaCatalog(
+export function searchSeriesGroups(
   rawQuery: string,
-  catalog: MangaItem[]
+  groups: SeriesGroup[]
 ): CatalogSearchOutcome {
   const parsed = parseSearchQuery(rawQuery);
-  const groups = groupCatalogBySeries(catalog);
 
   if (!parsed.normalizedFull) {
     return {
@@ -445,4 +444,14 @@ export function searchMangaCatalog(
     matches: scored,
     suggestions,
   };
+}
+
+/**
+ * Ejecuta una búsqueda normalizada y jerárquica sobre el catálogo local.
+ */
+export function searchMangaCatalog(
+  rawQuery: string,
+  catalog: MangaItem[]
+): CatalogSearchOutcome {
+  return searchSeriesGroups(rawQuery, groupCatalogBySeries(catalog));
 }

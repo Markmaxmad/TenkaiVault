@@ -16,6 +16,7 @@ interface HeroSectionProps {
   liveCovers: Record<number, string>;
   region: RegionCode;
   onSelectManga: (manga: MangaItem) => void;
+  onSelectCatalogItem?: (item: CatalogMangaItem) => void;
   onQuickFilter: (
     action: 'deportes' | 'shonen' | 'comedia-romantica' | 'seinen' | 'ofertas' | 'filtro' | 'guias'
   ) => void;
@@ -155,6 +156,7 @@ interface HeroMarqueeCardProps {
   region: RegionCode;
   tiltDirection: 'left' | 'right';
   onSelectManga: (manga: MangaItem) => void;
+  onSelectCatalogItem?: (item: CatalogMangaItem) => void;
   onQuickSearch: (queryText: string) => void;
 }
 
@@ -164,6 +166,7 @@ function HeroMarqueeCard({
   region,
   tiltDirection,
   onSelectManga,
+  onSelectCatalogItem,
   onQuickSearch,
 }: HeroMarqueeCardProps) {
   const fallbackSvg = generateStaticFallbackCover(entry.title, 1);
@@ -231,14 +234,20 @@ function HeroMarqueeCard({
   const handleClick = () => {
     if (entry.kind === 'local') {
       onSelectManga(entry.manga);
+    } else if (onSelectCatalogItem) {
+      onSelectCatalogItem(entry.catalogItem);
     } else {
       onQuickSearch(entry.catalogItem.title);
     }
   };
 
+  const localBestPrice =
+    entry.kind === 'local' ? getBestOffer(entry.manga, region).bestOffer.price : 0;
   const priceHint =
     entry.kind === 'local'
-      ? formatPrice(getBestOffer(entry.manga, region).bestOffer.price, region)
+      ? localBestPrice > 0
+        ? formatPrice(localBestPrice, region)
+        : entry.catalogMatch?.salesBadge || 'Ver tomos'
       : entry.catalogItem.salesBadge;
 
   const focusTiltClass =
@@ -313,6 +322,7 @@ export function HeroSection({
   liveCovers,
   region,
   onSelectManga,
+  onSelectCatalogItem,
   onQuickFilter,
   onQuickSearch,
   onFocusSearch,
@@ -357,6 +367,7 @@ export function HeroSection({
                   region={region}
                   tiltDirection="left"
                   onSelectManga={onSelectManga}
+                  onSelectCatalogItem={onSelectCatalogItem}
                   onQuickSearch={onQuickSearch}
                 />
               ))}
@@ -373,6 +384,7 @@ export function HeroSection({
                   region={region}
                   tiltDirection="right"
                   onSelectManga={onSelectManga}
+                  onSelectCatalogItem={onSelectCatalogItem}
                   onQuickSearch={onQuickSearch}
                 />
               ))}

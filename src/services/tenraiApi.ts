@@ -1,14 +1,11 @@
 /**
- * Servicio de conexión a Tenrai API (esquema compatible con Jikan v4)
- * Documentación base: https://api.tenrai.org/v1
- *
- * Obtiene portadas reales oficiales desde MyAnimeList vía Tenrai API,
- * almacena en caché local (24h) para evitar límites de peticiones y mantiene
- * respaldo automático a las portadas locales si falla la red.
+ * Servicio de sincronización de portadas reales oficiales para el catálogo verificado.
+ * Utiliza una consulta en lote vía AniList GraphQL (sin límite agresivo de rate-limit)
+ * y respaldo escalonado a Jikan v4 / Tenrai API, con caché local de 24 horas.
  */
 
 const TENRAI_BASE_URL = 'https://api.tenrai.org/v1';
-const CACHE_KEY = 'tenkai_tenrai_covers_v1';
+const CACHE_KEY = 'tenkai_tenrai_covers_v2';
 const CACHE_TTL_MS = 1000 * 60 * 60 * 24; // 24 horas
 
 interface CachedCoverEntry {
@@ -55,6 +52,77 @@ export function getCachedTenraiCovers(malIds: number[]): Record<number, string> 
   return result;
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  signal?: AbortSignal,
+  timeoutMs = 4500
+): Promise<Response> {
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  const onAbort = () => controller.abort();
+  signal?.addEventListener('abort', onAbort, { once: true });
+
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    globalThis.clearTimeout(timer);
+    signal?.removeEventListener('abort', onAbort);
+  }
+}
+
+async function fetchAniListBatchCovers(
+  malIds: number[],
+  signal?: AbortSignal
+): Promise<Record<number, string>> {
+  const resolved: Record<number, string> = {};
+  if (malIds.length === 0) return resolved;
+
+  try {
+    const res = await fetchWithTimeout(
+      'https://graphql.anilist.co',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query:
+            'query($ids:[Int]){Page(perPage:50){media(idMal_in:$ids,type:MANGA){idMal coverImage{extraLarge large}}}}',
+          variables: { ids: malIds.slice(0, 50) },
+        }),
+      },
+      signal,
+      5500
+    );
+    if (!res.ok) return resolved;
+
+    const json = (await res.json()) as {
+      data?: {
+        Page?: {
+          media?: Array<{
+            idMal?: number;
+            coverImage?: { extraLarge?: string; large?: string };
+          }>;
+        };
+      };
+    };
+
+    const items = json?.data?.Page?.media || [];
+    for (const item of items) {
+      const url = item?.coverImage?.extraLarge || item?.coverImage?.large;
+      if (typeof item?.idMal === 'number' && url) {
+        resolved[item.idMal] = url;
+      }
+    }
+  } catch {
+    // Continuar con respaldo individual de Jikan/Tenrai
+  }
+
+  return resolved;
+}
+
 interface TenraiMangaResponse {
   data?: {
     mal_id?: number;
@@ -71,15 +139,18 @@ interface TenraiMangaResponse {
   };
 }
 
-export async function fetchTenraiCoverById(malId: number): Promise<string | null> {
+export async function fetchTenraiCoverById(
+  malId: number,
+  signal?: AbortSignal
+): Promise<string | null> {
   const endpoints = [
-    `${TENRAI_BASE_URL}/manga/${malId}`,
     `https://api.jikan.moe/v4/manga/${malId}`,
+    `${TENRAI_BASE_URL}/manga/${malId}`,
   ];
 
   for (const endpoint of endpoints) {
     try {
-      const res = await fetch(endpoint);
+      const res = await fetchWithTimeout(endpoint, {}, signal, 3800);
       if (!res.ok) continue;
       const json = (await res.json()) as TenraiMangaResponse;
       const imgs = json?.data?.images;
@@ -91,6 +162,7 @@ export async function fetchTenraiCoverById(malId: number): Promise<string | null
         null;
       if (url) return url;
     } catch {
+      if (signal?.aborted) return null;
       // Continuar con el siguiente endpoint
     }
   }
@@ -98,8 +170,8 @@ export async function fetchTenraiCoverById(malId: number): Promise<string | null
 }
 
 /**
- * Carga las portadas reales de forma escalonada para respetar el rate-limit
- * público de Tenrai API, notificando progresivamente conforme llegan.
+ * Carga las portadas reales deduplicadas: primero en un solo lote AniList y después
+ * escalonado vía Jikan v4 para cualquier faltante.
  */
 export async function syncTenraiCovers(
   malIds: number[],
@@ -107,19 +179,42 @@ export async function syncTenraiCovers(
   signal?: AbortSignal
 ): Promise<void> {
   const cache = readCache();
-  const missingIds = malIds.filter((id) => !cache[id]?.coverUrl);
+  const uniqueMissing = Array.from(
+    new Set(malIds.filter((id) => typeof id === 'number' && id > 0 && !cache[id]?.coverUrl))
+  );
 
-  for (let i = 0; i < missingIds.length; i++) {
+  if (uniqueMissing.length === 0) return;
+
+  // 1) Consulta en lote (1 sola petición para todos los mangas verificados)
+  const batchHits = await fetchAniListBatchCovers(uniqueMissing, signal);
+  if (signal?.aborted) return;
+
+  const stillMissing: number[] = [];
+  for (const malId of uniqueMissing) {
+    const url = batchHits[malId];
+    if (url) {
+      cache[malId] = { coverUrl: url, updatedAt: Date.now() };
+      onCoverLoaded(malId, url);
+    } else {
+      stillMissing.push(malId);
+    }
+  }
+
+  if (Object.keys(batchHits).length > 0) {
+    writeCache(cache);
+  }
+
+  // 2) Respaldo individual escalonado solo para los IDs no resueltos por AniList
+  for (let i = 0; i < stillMissing.length; i++) {
     if (signal?.aborted) return;
-    const malId = missingIds[i];
+    const malId = stillMissing[i];
 
-    // Pausa breve entre peticiones para evitar throttling
     if (i > 0) {
-      await new Promise((resolve) => setTimeout(resolve, 180));
+      await new Promise((resolve) => setTimeout(resolve, 420));
     }
     if (signal?.aborted) return;
 
-    const url = await fetchTenraiCoverById(malId);
+    const url = await fetchTenraiCoverById(malId, signal);
     if (url && !signal?.aborted) {
       cache[malId] = { coverUrl: url, updatedAt: Date.now() };
       writeCache(cache);

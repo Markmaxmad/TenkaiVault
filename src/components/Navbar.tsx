@@ -16,7 +16,11 @@ import {
 import { REGIONS, SERIES_METADATA } from '../data/mangas.js';
 import { searchMangaCatalog } from '../lib/mangaSearch';
 import { TRENDING_SEARCHES } from '../lib/recentSearches';
-import { fetchVolumeCover, VolumeCoverResult } from '../services/coverService';
+import {
+  fetchVolumeCover,
+  getCachedCatalogBookCover,
+  VolumeCoverResult,
+} from '../services/coverService';
 import {
   Genre,
   MangaItem,
@@ -687,10 +691,15 @@ export function Navbar({
                   reqVol !== null &&
                   previewCover &&
                   previewCover.source !== 'fallback';
+                const catalogNumericId = item.seriesId.startsWith('catalog-')
+                  ? Number(item.seriesId.replace('catalog-', ''))
+                  : null;
                 const coverSrc =
                   (useVolumePreview ? previewCover.coverUrl : null) ||
                   liveCovers[item.malId] ||
-                  item.cover;
+                  item.cover ||
+                  (catalogNumericId ? getCachedCatalogBookCover(catalogNumericId) : null) ||
+                  '';
                 const thumbBroken = brokenThumbs[item.seriesId];
                 return (
                   <li
@@ -758,8 +767,9 @@ export function Navbar({
                     </div>
 
                     <span className="shrink-0 text-right text-xs font-medium text-violet-200 whitespace-nowrap">
-                      {item.editionCount} {item.editionCount === 1 ? 'ed.' : 'eds.'} ·{' '}
-                      {item.volumeCount} {item.volumeCount === 1 ? 'tomo' : 'tomos'}
+                      {item.seriesId.startsWith('catalog-')
+                        ? 'Elegir tomo y tiendas'
+                        : `${item.editionCount} ${item.editionCount === 1 ? 'ed.' : 'eds.'} · ${item.volumeCount} ${item.volumeCount === 1 ? 'tomo' : 'tomos'}`}
                     </span>
                   </li>
                 );

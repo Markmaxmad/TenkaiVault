@@ -378,7 +378,12 @@ async function queryGoogleBooksExactVolume(
   };
 
   try {
-    const queryExpr = `intitle:"${seriesTitle}" ${targetVol}`;
+    const sanitizedSeries = seriesTitle
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/×/g, 'x')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const queryExpr = `intitle:"${sanitizedSeries || seriesTitle}" ${targetVol}`;
     const params = new URLSearchParams({
       q: queryExpr,
       maxResults: '10',
@@ -1411,7 +1416,12 @@ export async function fetchCatalogBookCover(
       if (res.ok) {
         const json = (await res.json()) as { items?: Array<any> };
         const items = json?.items || [];
-        const cleanTitleWords = normalizeText(item.title.replace(/\([^)]*\)/g, ''))
+        const primaryPart = item.title.replace(/\([^)]*\)/g, '').replace(/×/g, 'x');
+        const altPart = item.title.match(/\(([^)]+)\)/)?.[1] || '';
+        const primaryWords = normalizeText(primaryPart)
+          .split(' ')
+          .filter((w) => w.length >= 3);
+        const altWords = normalizeText(altPart)
           .split(' ')
           .filter((w) => w.length >= 3);
 
@@ -1420,9 +1430,10 @@ export async function fetchCatalogBookCover(
             const info = entry?.volumeInfo;
             if (!info?.imageLinks) return false;
             const text = normalizeText(`${info.title || ''} ${info.subtitle || ''}`);
-            const hasWordMatch =
-              cleanTitleWords.length === 0 ||
-              cleanTitleWords.some((w) => text.includes(w));
+            const hasPrimary =
+              primaryWords.length > 0 && primaryWords.some((w) => text.includes(w));
+            const hasAlt = altWords.length > 0 && altWords.some((w) => text.includes(w));
+            const hasWordMatch = (primaryWords.length === 0 && altWords.length === 0) || hasPrimary || hasAlt;
             return hasWordMatch && !EXCLUDED_BUNDLE_REGEX.test(text);
           }) || items.find((entry) => Boolean(entry?.volumeInfo?.imageLinks));
 

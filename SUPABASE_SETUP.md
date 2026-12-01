@@ -97,3 +97,43 @@ create policy "Usuarios autenticados gestionan sus alertas"
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);
 ```
+
+## 5. Rastreador automático de precios (`manga_prices` + Edge Function + Cron)
+
+1. **Crear la tabla `manga_prices` y políticas RLS:**
+   Ejecuta en el **SQL Editor** el archivo `supabase/migrations/20261201000000_create_manga_prices.sql`. Esto permite lectura pública (`SELECT`) para cualquier visitante en GitHub Pages y restringe `INSERT` / `UPDATE` / `DELETE` a usuarios autenticados o al `service_role` de la Edge Function.
+
+2. **Configurar secretos de la Edge Function (en Supabase Dashboard → Edge Functions → Secrets o CLI):**
+   ```bash
+   supabase secrets set PRICE_API_KEY="tu_api_key_rainforest_o_keepa"
+   supabase secrets set CRON_SECRET="un_token_aleatorio_largo"
+   # Opcional si usas cuota dedicada de Google Books:
+   supabase secrets set GOOGLE_BOOKS_API_KEY="tu_clave_google_books"
+   ```
+   > **Importante:** Nunca expongas `PRICE_API_KEY` ni `SUPABASE_SERVICE_ROLE_KEY` en variables `VITE_*` del frontend.
+
+3. **Desplegar la Edge Function `update-manga-prices`:**
+   ```bash
+   supabase functions deploy update-manga-prices --no-verify-jwt
+   ```
+   *(La función valida internamente el header `Authorization: Bearer <CRON_SECRET o SUPABASE_SERVICE_ROLE_KEY>`).*
+
+4. **Programar el Cron Job automático (cada 6 horas) con `pg_cron` + `pg_net`:**
+   En **Database → Extensions**, activa `pg_cron` y `pg_net`, y ejecuta en el **SQL Editor** (sustituyendo `<TU_PROYECTO>` y `<TU_CRON_SECRET>`):
+   ```sql
+   select cron.schedule(
+     'tenkai-update-manga-prices',
+     '0 */6 * * *',
+     $$
+     select net.http_post(
+       url := 'https://<TU_PROYECTO>.supabase.co/functions/v1/update-manga-prices',
+       headers := jsonb_build_object(
+         'Content-Type', 'application/json',
+         'Authorization', 'Bearer <TU_CRON_SECRET>'
+       ),
+       body := '{}'::jsonb
+     ) as request_id;
+     $$
+   );
+   ```
+

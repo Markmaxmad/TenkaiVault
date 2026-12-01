@@ -1,7 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { Bookmark, Trash2, X, ExternalLink } from 'lucide-react';
 import { MANGAS, REGIONS, formatPrice, getBestOffer } from '../data/mangas.js';
-import { MANGA_CATALOG } from '../data/mangaCatalog';
+import { CatalogMangaItem, MANGA_CATALOG } from '../data/mangaCatalog';
 import { getCachedCatalogBookCover } from '../services/coverService';
 import { MangaItem, RegionCode, SavedMangaRecord, UserProfile } from '../types/manga';
 import { useLockBodyScroll } from '../lib/useLockBodyScroll';
@@ -14,6 +14,7 @@ interface VaultDrawerProps {
   liveCovers: Record<number, string>;
   region: RegionCode;
   onSelectManga: (manga: MangaItem) => void;
+  onSelectCatalogManga?: (item: CatalogMangaItem) => void;
   onSearchSavedTitle: (title: string) => void;
   onRemoveSaved: (mangaId: string) => void;
 }
@@ -26,6 +27,7 @@ export function VaultDrawer({
   liveCovers,
   region,
   onSelectManga,
+  onSelectCatalogManga,
   onSearchSavedTitle,
   onRemoveSaved,
 }: VaultDrawerProps) {
@@ -117,38 +119,74 @@ export function VaultDrawer({
                         className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/5 p-3 backdrop-blur-md"
                       >
                         {catalog50Match ? (
-                          <a
-                            href={catalog50Match.buyUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={onClose}
-                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                          >
-                            {coverSrc ? (
-                              <img
-                                src={coverSrc}
-                                alt={record.manga_title}
-                                referrerPolicy="no-referrer"
-                                className="h-16 w-12 shrink-0 rounded-lg border border-white/10 object-cover"
-                              />
-                            ) : (
-                              <div className="flex h-16 w-12 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#1B1333] text-[10px] font-bold text-violet-300">
-                                MANGA
+                          onSelectCatalogManga ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                onClose();
+                                onSelectCatalogManga(catalog50Match);
+                              }}
+                              className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                            >
+                              {coverSrc ? (
+                                <img
+                                  src={coverSrc}
+                                  alt={record.manga_title}
+                                  referrerPolicy="no-referrer"
+                                  className="h-16 w-12 shrink-0 rounded-lg border border-white/10 object-cover"
+                                />
+                              ) : (
+                                <div className="flex h-16 w-12 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#1B1333] text-[10px] font-bold text-violet-300">
+                                  MANGA
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-bold text-white">
+                                  {record.manga_title}
+                                </p>
+                                <p className="mt-0.5 truncate text-xs text-[#9CA3AF]">
+                                  {catalog50Match.category} · {catalog50Match.creator}
+                                </p>
+                                <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-violet-300">
+                                  Elegir tomo y tiendas{' '}
+                                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                                </span>
                               </div>
-                            )}
-                            <div className="min-w-0">
-                              <p className="truncate text-sm font-bold text-white">
-                                {record.manga_title}
-                              </p>
-                              <p className="mt-0.5 truncate text-xs text-[#9CA3AF]">
-                                {catalog50Match.category} · {catalog50Match.creator}
-                              </p>
-                              <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-violet-300">
-                                Comprar manga en Amazon{' '}
-                                <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                              </span>
-                            </div>
-                          </a>
+                            </button>
+                          ) : (
+                            <a
+                              href={catalog50Match.buyUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              onClick={onClose}
+                              className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                            >
+                              {coverSrc ? (
+                                <img
+                                  src={coverSrc}
+                                  alt={record.manga_title}
+                                  referrerPolicy="no-referrer"
+                                  className="h-16 w-12 shrink-0 rounded-lg border border-white/10 object-cover"
+                                />
+                              ) : (
+                                <div className="flex h-16 w-12 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#1B1333] text-[10px] font-bold text-violet-300">
+                                  MANGA
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-bold text-white">
+                                  {record.manga_title}
+                                </p>
+                                <p className="mt-0.5 truncate text-xs text-[#9CA3AF]">
+                                  {catalog50Match.category} · {catalog50Match.creator}
+                                </p>
+                                <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-violet-300">
+                                  Comprar manga en Amazon{' '}
+                                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                                </span>
+                              </div>
+                            </a>
+                          )
                         ) : (
                           <button
                             type="button"

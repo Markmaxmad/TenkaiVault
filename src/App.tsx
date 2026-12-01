@@ -9,7 +9,16 @@ import {
   saveMangaToVault,
   removeMangaFromVault,
 } from './lib/supabase.js';
-import { groupCatalogBySeries, searchMangaCatalog } from './lib/mangaSearch';
+import {
+  groupCatalogBySeries,
+  searchSeriesGroups,
+  SeriesGroup,
+} from './lib/mangaSearch';
+import {
+  buildSeriesGroupFromCatalogItem,
+  findMatchingSeriesGroup,
+  mergeCatalogWithSeriesGroups,
+} from './lib/catalogAdapter';
 import {
   addRecentSearch,
   clearRecentSearches,
@@ -44,6 +53,8 @@ import { GuideModal, LegalModal } from './components/Modals';
 
 const CATALOG = MANGAS as MangaItem[];
 const SERIES_GROUPS = groupCatalogBySeries(CATALOG);
+const ALL_SERIES_GROUPS = mergeCatalogWithSeriesGroups(SERIES_GROUPS, MANGA_CATALOG);
+const UNIFIED_MANGA_ITEMS = ALL_SERIES_GROUPS.flatMap((g) => g.items);
 
 type AppViewMode = 'catalog' | 'results' | 'detail';
 
@@ -151,6 +162,7 @@ export default function App() {
     volumeNumber: number | null;
     requestedVolume: number | null;
     cameFromResults: boolean;
+    externalSeries?: SeriesGroup | null;
   } | null>(null);
   const headerSearchInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -401,7 +413,7 @@ export default function App() {
     setActiveSearchQuery(clean);
     setRecentSearches(addRecentSearch(clean));
 
-    const outcome = searchMangaCatalog(clean, CATALOG);
+    const outcome = searchSeriesGroups(clean, ALL_SERIES_GROUPS);
     if (outcome.status === 'exact_series' && outcome.matches[0]) {
       setDetailTarget({
         seriesId: outcome.matches[0].series.seriesId,
@@ -409,6 +421,7 @@ export default function App() {
         volumeNumber: outcome.parsed.requestedVolume,
         requestedVolume: outcome.parsed.requestedVolume,
         cameFromResults: false,
+        externalSeries: null,
       });
       setViewMode('detail');
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -429,6 +442,22 @@ export default function App() {
       volumeNumber: manga.volumeNumber,
       requestedVolume: null,
       cameFromResults: false,
+      externalSeries: null,
+    });
+    setViewMode('detail');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openMangaDetailFromCatalogItem = (catalogItem: CatalogMangaItem) => {
+    const matched = findMatchingSeriesGroup(catalogItem, ALL_SERIES_GROUPS);
+    const targetSeries = matched || buildSeriesGroupFromCatalogItem(catalogItem);
+    setDetailTarget({
+      seriesId: targetSeries.seriesId,
+      editionName: null,
+      volumeNumber: 1,
+      requestedVolume: null,
+      cameFromResults: false,
+      externalSeries: matched ? null : targetSeries,
     });
     setViewMode('detail');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -685,7 +714,7 @@ export default function App() {
         onLogout={handleLogout}
         savedCount={savedRecords.length}
         onOpenVault={() => setVaultOpen(true)}
-        mangas={CATALOG}
+        mangas={UNIFIED_MANGA_ITEMS}
         liveCovers={liveCovers}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
@@ -695,7 +724,7 @@ export default function App() {
           setCatalogCategory(mapGenreToCatalogCategory(scope));
         }}
         onSubmitSearch={(q) => runIntegratedSearch(q, true)}
-        onSelectSuggestion={(seriesTitle) => runIntegratedSearch(seriesTitle, false)}
+        onSelectSuggestion={(seriesTitle) => runIntegratedSearch(seriesTitle, true)}
         onClearSearch={handleClearSearch}
         recentSearches={recentSearches}
         onClearRecentSearches={() => {
@@ -709,14 +738,15 @@ export default function App() {
       <main className="flex-1">
         {viewMode === 'detail' && detailTarget ? (
           (() => {
-            const matchedSeries = SERIES_GROUPS.find(
-              (s) => s.seriesId === detailTarget.seriesId
-            );
+            const matchedSeries =
+              detailTarget.externalSeries ||
+              ALL_SERIES_GROUPS.find((s) => s.seriesId === detailTarget.seriesId);
             if (!matchedSeries) return null;
             return (
               <MangaDetailView
+                key={`${detailTarget.seriesId}-${detailTarget.requestedVolume ?? 'none'}`}
                 series={matchedSeries}
-                allSeries={SERIES_GROUPS}
+                allSeries={ALL_SERIES_GROUPS}
                 initialEditionName={detailTarget.editionName}
                 initialVolumeNumber={detailTarget.volumeNumber}
                 requestedVolume={detailTarget.requestedVolume}
@@ -727,7 +757,18 @@ export default function App() {
                 savedIds={savedIds}
                 userId={user?.id || null}
                 userEmail={user?.email || null}
-                onToggleSave={handleToggleSave}
+                onToggleSave={(manga) => {
+                  if (manga.seriesId.startsWith('catalog-')) {
+                    const catItem = MANGA_CATALOG.find(
+                      (c) => `catalog-${c.id}` === manga.seriesId
+                    );
+                    if (catItem) {
+                      void handleToggleSaveCatalog(catItem, manga.cover || '');
+                      return;
+                    }
+                  }
+                  void handleToggleSave(manga);
+                }}
                 onSelectRelatedSeries={(nextSeries) => {
                   setDetailTarget({
                     seriesId: nextSeries.seriesId,
@@ -735,6 +776,7 @@ export default function App() {
                     volumeNumber: null,
                     requestedVolume: null,
                     cameFromResults: detailTarget.cameFromResults,
+                    externalSeries: null,
                   });
                   setViewMode('detail');
                   window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -756,7 +798,8 @@ export default function App() {
             query={activeSearchQuery}
             externalSearchNonce={externalSearchNonce}
             region={region}
-            catalog={CATALOG}
+            catalog={UNIFIED_MANGA_ITEMS}
+            seriesGroups={ALL_SERIES_GROUPS}
             liveCovers={liveCovers}
             savedIds={savedIds}
             onOpenSeriesDetail={(series, requestedVol) => {
@@ -766,6 +809,19 @@ export default function App() {
                 volumeNumber: requestedVol,
                 requestedVolume: requestedVol,
                 cameFromResults: true,
+                externalSeries: null,
+              });
+              setViewMode('detail');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onOpenExternalDetail={(externalSeries, requestedVol) => {
+              setDetailTarget({
+                seriesId: externalSeries.seriesId,
+                editionName: null,
+                volumeNumber: requestedVol,
+                requestedVolume: requestedVol,
+                cameFromResults: true,
+                externalSeries,
               });
               setViewMode('detail');
               window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -784,8 +840,9 @@ export default function App() {
               liveCovers={liveCovers}
               region={region}
               onSelectManga={openMangaDetailFromItem}
+              onSelectCatalogItem={openMangaDetailFromCatalogItem}
               onQuickFilter={handleQuickFilter}
-              onQuickSearch={(q) => runIntegratedSearch(q, false)}
+              onQuickSearch={(q) => runIntegratedSearch(q, true)}
               onFocusSearch={handleCorrectSearch}
             />
 
@@ -808,6 +865,7 @@ export default function App() {
               onExternalSearch={(q) => runIntegratedSearch(q, true)}
               savedIds={savedIds}
               onToggleSaveCatalog={handleToggleSaveCatalog}
+              onSelectCatalogManga={openMangaDetailFromCatalogItem}
               onTrackOfferClick={(title, store) =>
                 showToast(`Abriendo compra de ${title} en ${store}...`)
               }
@@ -853,6 +911,10 @@ export default function App() {
         onSelectManga={(manga) => {
           setVaultOpen(false);
           openMangaDetailFromItem(manga);
+        }}
+        onSelectCatalogManga={(catItem) => {
+          setVaultOpen(false);
+          openMangaDetailFromCatalogItem(catItem);
         }}
         onSearchSavedTitle={(title) => {
           setVaultOpen(false);

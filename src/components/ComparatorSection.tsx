@@ -3,10 +3,13 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUpRight,
   Bookmark,
+  Clock,
+  Layers,
   RotateCcw,
   Search,
   ShoppingBag,
   Sparkles,
+  TrendingDown,
   TrendingUp,
   X,
 } from 'lucide-react';
@@ -20,6 +23,13 @@ import {
   generateStaticFallbackCover,
   getCachedCatalogBookCover,
 } from '../services/coverService';
+import {
+  calculatePriceDrop,
+  fetchLiveMangaPrices,
+  formatCurrencyPrice,
+  formatRelativeHours,
+  LivePricesResult,
+} from '../services/priceService';
 import { useSubtle3DTilt } from '../lib/useSubtle3DTilt';
 
 export type SortOption = 'discount' | 'popularity' | 'price';
@@ -34,6 +44,7 @@ interface ComparatorSectionProps {
   onExternalSearch?: (query: string) => void;
   savedIds: string[];
   onToggleSaveCatalog: (item: CatalogMangaItem, coverUrl: string) => void;
+  onSelectCatalogManga?: (item: CatalogMangaItem) => void;
   onTrackOfferClick: (mangaTitle: string, store: string) => void;
   userId?: string | null;
   onOpenAuth?: (mode: 'login' | 'register') => void;
@@ -73,6 +84,7 @@ interface CatalogMangaCardProps {
   item: CatalogMangaItem;
   isSaved: boolean;
   onToggleSave: (item: CatalogMangaItem, coverUrl: string) => void;
+  onSelectCatalogManga?: (item: CatalogMangaItem) => void;
   onTrackBuyClick: (mangaTitle: string) => void;
 }
 
@@ -80,6 +92,7 @@ function CatalogMangaCard({
   item,
   isSaved,
   onToggleSave,
+  onSelectCatalogManga,
   onTrackBuyClick,
 }: CatalogMangaCardProps) {
   const cardRef = useRef<HTMLElement | null>(null);
@@ -104,6 +117,11 @@ function CatalogMangaCard({
     () => !getCachedCatalogBookCover(item.id)
   );
   const [isVisible, setIsVisible] = useState<boolean>(false);
+  const [livePrices, setLivePrices] = useState<LivePricesResult>({
+    prices: [],
+    source: 'none',
+  });
+  const [loadingPrices, setLoadingPrices] = useState<boolean>(false);
 
   useEffect(() => {
     const el = cardRef.current;
@@ -156,6 +174,33 @@ function CatalogMangaCard({
     return () => controller.abort();
   }, [isVisible, hasRequestedCover, item, fallbackCover]);
 
+  useEffect(() => {
+    if (!isVisible) return;
+    const controller = new AbortController();
+    setLoadingPrices(true);
+
+    fetchLiveMangaPrices({
+      keys: [`catalog-${item.id}`, String(item.id)],
+      fallbackQuery: item.googleBooksQuery,
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setLivePrices(res);
+        }
+      })
+      .catch(() => {
+        // Fallback silencioso a Amazon CTA si falla la consulta
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoadingPrices(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [isVisible, item.id, item.googleBooksQuery]);
+
   const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     const { naturalWidth, naturalHeight } = e.currentTarget;
     if (coverUrl !== fallbackCover && (naturalWidth < 100 || naturalHeight < 100)) {
@@ -187,7 +232,19 @@ function CatalogMangaCard({
           ref={surfaceRef}
           {...tiltHandlers}
           style={{ willChange: 'transform' }}
-          className="relative aspect-[2/3] w-full overflow-hidden rounded-xl border border-white/10 bg-[#0B0B14] shadow-inner transition-shadow duration-300 group-hover:border-violet-400/45 group-hover:shadow-[0_18px_36px_rgba(124,58,237,0.3)]"
+          onClick={() => onSelectCatalogManga?.(item)}
+          role={onSelectCatalogManga ? 'button' : undefined}
+          tabIndex={onSelectCatalogManga ? 0 : undefined}
+          onKeyDown={(e) => {
+            if (onSelectCatalogManga && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault();
+              onSelectCatalogManga(item);
+            }
+          }}
+          aria-label={onSelectCatalogManga ? `Ver todos los tomos de ${item.title}` : undefined}
+          className={`relative aspect-[2/3] w-full overflow-hidden rounded-xl border border-white/10 bg-[#0B0B14] shadow-inner transition-shadow duration-300 group-hover:border-violet-400/45 group-hover:shadow-[0_18px_36px_rgba(124,58,237,0.3)] ${
+            onSelectCatalogManga ? 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]' : ''
+          }`}
         >
           {isLoadingCover && (
             <div
@@ -222,9 +279,32 @@ function CatalogMangaCard({
             Vol. 1
           </span>
 
+          {livePrices.prices[0] &&
+            calculatePriceDrop(
+              livePrices.prices[0].current_price,
+              livePrices.prices[0].previous_price
+            ).hasDrop && (
+              <span className="absolute bottom-2.5 left-2.5 inline-flex items-center gap-1 rounded-md border border-emerald-400/70 bg-gradient-to-r from-[#7C3AED]/95 to-emerald-500/90 px-2 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-white shadow-[0_0_16px_rgba(16,185,129,0.45)] backdrop-blur-md">
+                <TrendingDown className="h-3 w-3 shrink-0 text-emerald-200" aria-hidden="true" />
+                <span>
+                  ¡Bajó de precio! -
+                  {
+                    calculatePriceDrop(
+                      livePrices.prices[0].current_price,
+                      livePrices.prices[0].previous_price
+                    ).discountPct
+                  }
+                  %
+                </span>
+              </span>
+            )}
+
           <button
             type="button"
-            onClick={() => onToggleSave(item, coverUrl)}
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleSave(item, coverUrl);
+            }}
             title={isSaved ? 'Quitar de Mi Vault' : 'Guardar en Mi Vault'}
             aria-label={
               isSaved
@@ -259,26 +339,131 @@ function CatalogMangaCard({
 
         {/* Título y creador */}
         <div className="mt-2.5">
-          <h3 className="font-display line-clamp-2 text-base font-extrabold uppercase leading-snug tracking-wide text-white transition-colors group-hover:text-violet-200 sm:text-lg">
-            {item.title}
-          </h3>
+          {onSelectCatalogManga ? (
+            <button
+              type="button"
+              onClick={() => onSelectCatalogManga(item)}
+              className="text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] rounded"
+            >
+              <h3 className="font-display line-clamp-2 text-base font-extrabold uppercase leading-snug tracking-wide text-white transition-colors group-hover:text-violet-200 sm:text-lg">
+                {item.title}
+              </h3>
+            </button>
+          ) : (
+            <h3 className="font-display line-clamp-2 text-base font-extrabold uppercase leading-snug tracking-wide text-white transition-colors group-hover:text-violet-200 sm:text-lg">
+              {item.title}
+            </h3>
+          )}
           <p className="mt-1 line-clamp-1 text-xs text-[#9CA3AF]">{item.creator}</p>
         </div>
       </div>
 
-      {/* Acciones de compra y guardado (100% manga) */}
+      {/* Precios en vivo (Supabase + fallback Google Books) y acciones de compra */}
       <div className="mt-4 flex flex-col gap-2 border-t border-white/10 pt-3">
-        <a
-          href={item.buyUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          onClick={() => onTrackBuyClick(item.title)}
-          className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#7C3AED] px-3.5 py-2 text-xs font-bold text-white shadow-[0_0_18px_rgba(124,58,237,0.4)] transition-all hover:bg-[#6D28D9] hover:shadow-[0_0_24px_rgba(124,58,237,0.6)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
-        >
-          <ShoppingBag className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>Comprar manga · Ver precio en Amazon</span>
-          <ArrowUpRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-        </a>
+        {loadingPrices && livePrices.prices.length === 0 ? (
+          <div className="h-14 animate-pulse rounded-xl border border-white/10 bg-[#0B0B14]/70" />
+        ) : livePrices.prices.length > 0 ? (
+          <div className="space-y-1.5">
+            {livePrices.prices.slice(0, 3).map((priceRow, idx) => {
+              const drop = calculatePriceDrop(priceRow.current_price, priceRow.previous_price);
+              return (
+                <div
+                  key={priceRow.id}
+                  className={`rounded-xl border px-2.5 py-2 ${
+                    idx === 0
+                      ? 'border-[#7C3AED]/45 bg-[#7C3AED]/12'
+                      : 'border-white/10 bg-[#0B0B14]/70'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="truncate text-xs font-bold text-white">
+                          {priceRow.store_name}
+                        </span>
+                        {drop.hasDrop && (
+                          <span className="rounded border border-emerald-400/50 bg-gradient-to-r from-[#7C3AED]/80 to-emerald-500/80 px-1.5 py-0.5 text-[9px] font-extrabold text-white">
+                            ¡Bajó de precio! -{drop.discountPct}%
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 flex items-center gap-1 text-[10px] text-[#9CA3AF]">
+                        <Clock className="h-2.5 w-2.5 shrink-0 text-violet-300" aria-hidden="true" />
+                        <span className="truncate">
+                          {formatRelativeHours(priceRow.last_updated)}
+                        </span>
+                      </p>
+                    </div>
+
+                    <div className="text-right shrink-0">
+                      {drop.hasDrop && priceRow.previous_price !== null && (
+                        <span className="font-mono-nums block text-[10px] text-gray-500 line-through">
+                          {formatCurrencyPrice(priceRow.previous_price, priceRow.currency)}
+                        </span>
+                      )}
+                      <span className="font-mono-nums text-sm font-extrabold text-emerald-300">
+                        {formatCurrencyPrice(priceRow.current_price, priceRow.currency)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <a
+                    href={priceRow.product_url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => onTrackBuyClick(item.title)}
+                    className={`mt-2 inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-bold transition-all ${
+                      idx === 0
+                        ? 'bg-[#7C3AED] text-white shadow-[0_0_14px_rgba(124,58,237,0.4)] hover:bg-[#6D28D9]'
+                        : 'border border-white/15 bg-white/5 text-gray-200 hover:border-violet-400/50 hover:text-white'
+                    }`}
+                  >
+                    <ShoppingBag className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    <span>Comprar en {priceRow.store_name}</span>
+                    <ArrowUpRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  </a>
+                </div>
+              );
+            })}
+
+            {!livePrices.prices.some((p) => p.store_name.toLowerCase().includes('amazon')) && (
+              <a
+                href={item.buyUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => onTrackBuyClick(item.title)}
+                className="inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-3 py-1.5 text-[11px] font-semibold text-gray-200 transition-colors hover:border-violet-400/45 hover:text-white"
+              >
+                <ShoppingBag className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span>Comprar en Amazon</span>
+                <ArrowUpRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+              </a>
+            )}
+          </div>
+        ) : (
+          <a
+            href={item.buyUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            onClick={() => onTrackBuyClick(item.title)}
+            className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-xl bg-[#7C3AED] px-3.5 py-2 text-xs font-bold text-white shadow-[0_0_18px_rgba(124,58,237,0.4)] transition-all hover:bg-[#6D28D9] hover:shadow-[0_0_24px_rgba(124,58,237,0.6)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+          >
+            <ShoppingBag className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Comprar en Amazon</span>
+            <ArrowUpRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+          </a>
+        )}
+
+        {onSelectCatalogManga && (
+          <button
+            type="button"
+            onClick={() => onSelectCatalogManga(item)}
+            className="inline-flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-xl border border-violet-400/40 bg-[#7C3AED]/15 px-3 py-1.5 text-xs font-bold text-violet-100 transition-colors hover:border-violet-400 hover:bg-[#7C3AED]/30 hover:text-white"
+          >
+            <Layers className="h-3.5 w-3.5 shrink-0 text-violet-300" aria-hidden="true" />
+            <span>Elegir tomo y tiendas</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -306,6 +491,7 @@ export function ComparatorSection({
   onExternalSearch,
   savedIds,
   onToggleSaveCatalog,
+  onSelectCatalogManga,
   onTrackOfferClick,
   userId = null,
   onOpenAuth,
@@ -479,6 +665,7 @@ export function ComparatorSection({
                   item={item}
                   isSaved={savedIds.includes(`catalog-${item.id}`)}
                   onToggleSave={onToggleSaveCatalog}
+                  onSelectCatalogManga={onSelectCatalogManga}
                   onTrackBuyClick={(title) => onTrackOfferClick(title, 'Amazon')}
                 />
               ))}
