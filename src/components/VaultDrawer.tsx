@@ -1,6 +1,8 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { Bookmark, Trash2, X, ExternalLink } from 'lucide-react';
 import { MANGAS, REGIONS, formatPrice, getBestOffer } from '../data/mangas.js';
+import { MANGA_CATALOG } from '../data/mangaCatalog';
+import { getCachedCatalogBookCover } from '../services/coverService';
 import { MangaItem, RegionCode, SavedMangaRecord, UserProfile } from '../types/manga';
 import { useLockBodyScroll } from '../lib/useLockBodyScroll';
 
@@ -84,8 +86,8 @@ export function VaultDrawer({
                   <Bookmark className="mb-3 h-8 w-8 text-violet-400" />
                   <h3 className="text-base font-bold text-white">Tu bóveda está vacía</h3>
                   <p className="mt-1.5 text-xs leading-relaxed text-[#9CA3AF]">
-                    Pulsa &ldquo;Guardar en mi Vault&rdquo; en cualquier manga del comparador o del
-                    buscador para tenerlo siempre a mano con su mejor precio actualizado.
+                    Pulsa &ldquo;Guardar en Mi Vault&rdquo; en cualquier manga del catálogo o del
+                    buscador para tenerlo siempre a mano y comprar cuando quieras.
                   </p>
                 </div>
               ) : (
@@ -94,8 +96,13 @@ export function VaultDrawer({
                     const catalogMatch = MANGAS.find((m) => m.id === record.manga_id) as
                       | MangaItem
                       | undefined;
+                    const catalog50Match = record.manga_id.startsWith('catalog-')
+                      ? MANGA_CATALOG.find((c) => `catalog-${c.id}` === record.manga_id)
+                      : undefined;
+
                     const coverSrc =
                       (catalogMatch && liveCovers[catalogMatch.malId]) ||
+                      (catalog50Match && getCachedCatalogBookCover(catalog50Match.id)) ||
                       record.cover_url ||
                       catalogMatch?.cover;
                     const best = catalogMatch ? getBestOffer(catalogMatch, region).bestOffer : null;
@@ -109,49 +116,84 @@ export function VaultDrawer({
                         exit={{ opacity: 0, x: 40 }}
                         className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/5 p-3 backdrop-blur-md"
                       >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onClose();
-                            if (catalogMatch) {
-                              onSelectManga(catalogMatch);
-                            } else {
-                              onSearchSavedTitle(record.manga_title);
-                            }
-                          }}
-                          className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                        >
-                          {coverSrc ? (
-                            <img
-                              src={coverSrc}
-                              alt={record.manga_title}
-                              referrerPolicy="no-referrer"
-                              className="h-16 w-12 shrink-0 rounded-lg border border-white/10 object-cover"
-                            />
-                          ) : (
-                            <div className="flex h-16 w-12 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#1B1333] text-[10px] font-bold text-violet-300">
-                              MANGA
-                            </div>
-                          )}
-                          <div className="min-w-0">
-                            <p className="truncate text-sm font-bold text-white">
-                              {record.manga_title}
-                            </p>
-                            {best ? (
-                              <p className="font-mono-nums mt-0.5 text-xs text-emerald-300">
-                                {formatPrice(best.price, region)} · {best.store}
-                              </p>
+                        {catalog50Match ? (
+                          <a
+                            href={catalog50Match.buyUrl}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={onClose}
+                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                          >
+                            {coverSrc ? (
+                              <img
+                                src={coverSrc}
+                                alt={record.manga_title}
+                                referrerPolicy="no-referrer"
+                                className="h-16 w-12 shrink-0 rounded-lg border border-white/10 object-cover"
+                              />
                             ) : (
-                              <p className="mt-0.5 text-xs text-[#9CA3AF]">
-                                Guardado en {REGIONS[record.region as RegionCode]?.label || region}
-                              </p>
+                              <div className="flex h-16 w-12 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#1B1333] text-[10px] font-bold text-violet-300">
+                                MANGA
+                              </div>
                             )}
-                            <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-violet-300">
-                              {catalogMatch ? 'Ver comparativa' : 'Buscar ediciones y tiendas'}{' '}
-                              <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                            </span>
-                          </div>
-                        </button>
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-bold text-white">
+                                {record.manga_title}
+                              </p>
+                              <p className="mt-0.5 truncate text-xs text-[#9CA3AF]">
+                                {catalog50Match.category} · {catalog50Match.creator}
+                              </p>
+                              <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-violet-300">
+                                Comprar manga en Amazon{' '}
+                                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                              </span>
+                            </div>
+                          </a>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onClose();
+                              if (catalogMatch) {
+                                onSelectManga(catalogMatch);
+                              } else {
+                                onSearchSavedTitle(record.manga_title);
+                              }
+                            }}
+                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                          >
+                            {coverSrc ? (
+                              <img
+                                src={coverSrc}
+                                alt={record.manga_title}
+                                referrerPolicy="no-referrer"
+                                className="h-16 w-12 shrink-0 rounded-lg border border-white/10 object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-16 w-12 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#1B1333] text-[10px] font-bold text-violet-300">
+                                MANGA
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <p className="truncate text-sm font-bold text-white">
+                                {record.manga_title}
+                              </p>
+                              {best ? (
+                                <p className="font-mono-nums mt-0.5 text-xs text-emerald-300">
+                                  {formatPrice(best.price, region)} · {best.store}
+                                </p>
+                              ) : (
+                                <p className="mt-0.5 text-xs text-[#9CA3AF]">
+                                  Guardado en {REGIONS[record.region as RegionCode]?.label || region}
+                                </p>
+                              )}
+                              <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-violet-300">
+                                {catalogMatch ? 'Ver comparativa' : 'Buscar ediciones y tiendas'}{' '}
+                                <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                              </span>
+                            </div>
+                          </button>
+                        )}
 
                         <button
                           type="button"
