@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Clock,
   Flame,
+  Loader2,
   LogOut,
   Menu,
   Search,
@@ -15,6 +16,7 @@ import {
 import { REGIONS, SERIES_METADATA } from '../data/mangas.js';
 import { searchMangaCatalog } from '../lib/mangaSearch';
 import { TRENDING_SEARCHES } from '../lib/recentSearches';
+import { fetchVolumeCover, VolumeCoverResult } from '../services/coverService';
 import {
   Genre,
   MangaItem,
@@ -95,6 +97,8 @@ export function Navbar({
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [brokenThumbs, setBrokenThumbs] = useState<Record<string, boolean>>({});
+  const [previewCover, setPreviewCover] = useState<VolumeCoverResult | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
 
   const regionDropdownRef = useRef<HTMLDivElement>(null);
   const mobileMenuRef = useRef<HTMLDivElement>(null);
@@ -185,6 +189,49 @@ export function Navbar({
     setActiveIndex(-1);
   }, [searchQuery, searchScope]);
 
+  // Debounce de 400 ms + AbortController para precargar la portada exacta del tomo al escribir
+  useEffect(() => {
+    const clean = searchQuery.trim();
+    const reqVol = catalogSearch.parsed.requestedVolume;
+    const shouldPreview =
+      clean.length >= 2 && (reqVol !== null || catalogSearch.suggestions.length === 0);
+
+    if (!shouldPreview) {
+      setPreviewCover(null);
+      setPreviewLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setPreviewLoading(true);
+
+    const timer = window.setTimeout(async () => {
+      try {
+        const targetTitle = catalogSearch.suggestions[0]?.seriesTitle || clean;
+        const res = await fetchVolumeCover(targetTitle, reqVol, {
+          signal: controller.signal,
+        });
+        if (!controller.signal.aborted) {
+          setPreviewCover(res);
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (!controller.signal.aborted) {
+          setPreviewCover(null);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setPreviewLoading(false);
+        }
+      }
+    }, 400);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [searchQuery, catalogSearch.parsed.requestedVolume, catalogSearch.suggestions]);
+
   // Al pulsar "Buscar un manga" en portada, enfoca y abre el buscador del encabezado
   useEffect(() => {
     if (forceOpenNonce <= 0) return;
@@ -239,8 +286,11 @@ export function Navbar({
 
     if (activeIndex >= 0 && activeIndex < suggestions.length) {
       const picked = suggestions[activeIndex];
+      const reqVol = catalogSearch.parsed.requestedVolume;
       setDropdownOpen(false);
-      onSelectSuggestion(picked.seriesTitle);
+      onSelectSuggestion(
+        reqVol !== null ? `${picked.seriesTitle} tomo ${reqVol}` : picked.seriesTitle
+      );
       return;
     }
 
@@ -631,7 +681,16 @@ export function Navbar({
 
               {suggestions.map((item, idx) => {
                 const isActive = idx === activeIndex;
-                const coverSrc = liveCovers[item.malId] || item.cover;
+                const reqVol = catalogSearch.parsed.requestedVolume;
+                const useVolumePreview =
+                  idx === 0 &&
+                  reqVol !== null &&
+                  previewCover &&
+                  previewCover.source !== 'fallback';
+                const coverSrc =
+                  (useVolumePreview ? previewCover.coverUrl : null) ||
+                  liveCovers[item.malId] ||
+                  item.cover;
                 const thumbBroken = brokenThumbs[item.seriesId];
                 return (
                   <li
@@ -643,18 +702,26 @@ export function Navbar({
                     onMouseDown={(e) => {
                       e.preventDefault();
                       setDropdownOpen(false);
-                      onSelectSuggestion(item.seriesTitle);
+                      onSelectSuggestion(
+                        reqVol !== null ? `${item.seriesTitle} tomo ${reqVol}` : item.seriesTitle
+                      );
                     }}
                     className={`flex cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 transition-colors ${
                       isActive ? 'bg-[#7C3AED]/30 text-white' : 'hover:bg-white/[0.07]'
                     }`}
                   >
                     <div className="flex min-w-0 items-center gap-3">
-                      {coverSrc && !thumbBroken ? (
+                      {idx === 0 && reqVol !== null && previewLoading ? (
+                        <div className="flex h-12 w-9 shrink-0 items-center justify-center rounded border border-violet-400/30 bg-[#1B1333] text-violet-300">
+                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                        </div>
+                      ) : coverSrc && !thumbBroken ? (
                         <img
                           src={coverSrc}
                           alt=""
                           referrerPolicy="no-referrer"
+                          loading="lazy"
+                          decoding="async"
                           onError={() =>
                             setBrokenThumbs((prev) => ({ ...prev, [item.seriesId]: true }))
                           }
@@ -713,10 +780,31 @@ export function Navbar({
                     activeIndex === 0 ? 'bg-[#7C3AED]/30 text-white' : 'hover:bg-white/[0.07]'
                   }`}
                 >
-                  <span className="flex items-center gap-2 font-medium text-violet-200">
-                    <Sparkles className="h-4 w-4 text-violet-400" aria-hidden="true" />
-                    <span>
-                      Buscar sinopsis, ediciones y tiendas para el manga{' '}
+                  <span className="flex min-w-0 items-center gap-2.5 font-medium text-violet-200">
+                    {previewLoading ? (
+                      <Loader2 className="h-4 w-4 shrink-0 animate-spin text-violet-400" aria-hidden="true" />
+                    ) : previewCover?.coverUrl && !brokenThumbs['__external__'] ? (
+                      <img
+                        src={previewCover.coverUrl}
+                        alt=""
+                        referrerPolicy="no-referrer"
+                        loading="lazy"
+                        decoding="async"
+                        onError={(e) => {
+                          const fb = previewCover.fallbackUrls?.[0];
+                          if (fb && e.currentTarget.src !== fb) {
+                            e.currentTarget.src = fb;
+                          } else {
+                            setBrokenThumbs((prev) => ({ ...prev, __external__: true }));
+                          }
+                        }}
+                        className="h-10 w-7 shrink-0 rounded border border-white/15 object-cover"
+                      />
+                    ) : (
+                      <Sparkles className="h-4 w-4 shrink-0 text-violet-400" aria-hidden="true" />
+                    )}
+                    <span className="truncate">
+                      Buscar portada, ediciones y tiendas para{' '}
                       <strong className="text-white">“{searchQuery.trim()}”</strong>
                     </span>
                   </span>

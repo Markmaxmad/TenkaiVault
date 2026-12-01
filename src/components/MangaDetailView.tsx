@@ -43,7 +43,7 @@ import {
   StockAlertRecord,
 } from '../types/manga';
 import { MangaCoverArt } from './MangaCoverArt';
-import { fetchVolumeCover } from '../services/coverService';
+import { fetchVolumeCover, VolumeCoverResult } from '../services/coverService';
 
 interface MangaDetailViewProps {
   series: SeriesGroup;
@@ -118,6 +118,7 @@ export function MangaDetailView({
     return series.editions[0]?.items[0]?.volumeNumber ?? null;
   });
 
+  const [userPickedCatalogVol, setUserPickedCatalogVol] = useState(false);
   const [missingVolResult, setMissingVolResult] = useState<MangaSearchResult | null>(null);
   const [missingVolLoading, setMissingVolLoading] = useState(false);
 
@@ -130,27 +131,52 @@ export function MangaDetailView({
   const alertSectionRef = useRef<HTMLDivElement | null>(null);
   const alertEmailInputRef = useRef<HTMLInputElement | null>(null);
 
-  const [volumeCoverUrl, setVolumeCoverUrl] = useState<string | null>(null);
+  const [volumeCoverResult, setVolumeCoverResult] = useState<VolumeCoverResult | null>(null);
+  const [coverLoading, setCoverLoading] = useState(false);
+
+  useEffect(() => {
+    setUserPickedCatalogVol(false);
+    setMissingVolResult(null);
+  }, [series.seriesId, requestedVolume]);
 
   const activeEdition = series.editions.find((e) => e.editionName === selectedEditionName) || series.editions[0];
   const activeItem = activeEdition?.items.find((i) => i.volumeNumber === selectedVolumeNum) || activeEdition?.items[0] || series.items[0];
+  const targetCoverVolume =
+    !userPickedCatalogVol && requestedVolume !== null
+      ? requestedVolume
+      : activeItem?.volumeNumber ?? null;
 
   useEffect(() => {
-    let isCancelled = false;
+    if (!activeItem) return;
+    const controller = new AbortController();
+    setVolumeCoverResult(null);
+    setCoverLoading(true);
+
     async function loadCover() {
-      if (!activeItem) return;
-      const res = await fetchVolumeCover(series.seriesTitle, activeItem.volumeNumber);
-      if (!isCancelled && res.source !== 'fallback' && res.coverUrl) {
-        setVolumeCoverUrl(res.coverUrl);
-      } else if (!isCancelled) {
-        setVolumeCoverUrl(null);
+      try {
+        const res = await fetchVolumeCover(series.seriesTitle, targetCoverVolume, {
+          signal: controller.signal,
+          alternateTitles: [series.japaneseTitle, ...series.aliases],
+        });
+        if (!controller.signal.aborted) {
+          setVolumeCoverResult(res.source !== 'fallback' ? res : null);
+        }
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (!controller.signal.aborted) {
+          setVolumeCoverResult(null);
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setCoverLoading(false);
+        }
       }
     }
     void loadCover();
     return () => {
-      isCancelled = true;
+      controller.abort();
     };
-  }, [series.seriesTitle, activeItem?.volumeNumber]);
+  }, [series.seriesId, series.seriesTitle, series.japaneseTitle, series.aliases, targetCoverVolume, activeItem?.id]);
 
   const relatedRecommendations = useMemo(() => {
     const curated = RELATED_SERIES_GRAPH[series.seriesId] || [];
@@ -363,7 +389,16 @@ export function MangaDetailView({
           <div className="mx-auto w-48 md:mx-0 md:w-full">
             <MangaCoverArt
               manga={activeItem}
-              coverUrl={volumeCoverUrl || liveCovers[activeItem.malId] || activeItem.cover}
+              coverUrl={
+                volumeCoverResult?.coverUrl ||
+                (targetCoverVolume === null || targetCoverVolume === activeItem.volumeNumber
+                  ? liveCovers[activeItem.malId] || activeItem.cover
+                  : undefined)
+              }
+              fallbackUrls={volumeCoverResult?.fallbackUrls || []}
+              isLoading={coverLoading}
+              isSeriesFallback={Boolean(volumeCoverResult?.isSeriesFallback)}
+              displayVolumeNumber={targetCoverVolume}
               sizes="lg"
               showBadge={false}
               className="border border-white/15 shadow-[0_18px_40px_rgba(0,0,0,0.7)]"
@@ -430,7 +465,7 @@ export function MangaDetailView({
                 >
                   {series.seriesTitle}
                   <span className="ml-2.5 text-xl font-bold text-violet-300 sm:text-2xl">
-                    · {activeItem.volumeLabel}
+                    · {targetCoverVolume !== null ? `Tomo #${targetCoverVolume}` : activeItem.volumeLabel}
                   </span>
                 </h1>
 
@@ -607,7 +642,10 @@ export function MangaDetailView({
                     key={item.id}
                     type="button"
                     aria-pressed={selected}
-                    onClick={() => setSelectedVolumeNum(item.volumeNumber)}
+                    onClick={() => {
+                      setUserPickedCatalogVol(true);
+                      setSelectedVolumeNum(item.volumeNumber);
+                    }}
                     className={`flex min-h-[36px] items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
                       selected
                         ? 'border-emerald-400/60 bg-emerald-500/15 text-emerald-200'

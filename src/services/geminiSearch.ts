@@ -192,7 +192,8 @@ async function buildExternalFallback(
   query: string,
   region: RegionCode,
   reason: string,
-  serverCover?: { coverUrl?: string | null; fallbackCoverUrl?: string | null }
+  serverCover?: { coverUrl?: string | null; fallbackCoverUrl?: string | null },
+  signal?: AbortSignal
 ): Promise<MangaSearchResult> {
   const regionCfg = REGION_MAP[region];
   const { seriesQuery, requestedVolume } = parseSearchQuery(query);
@@ -201,23 +202,63 @@ async function buildExternalFallback(
     .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
     .join(' ');
 
-  const volCoverRes = await fetchVolumeCover(seriesQuery, requestedVolume);
+  const volCoverRes = await fetchVolumeCover(seriesQuery, requestedVolume, { signal });
   const needsExtraMeta = !volCoverRes.synopsis || volCoverRes.source === 'fallback';
   const meta = needsExtraMeta
     ? await fetchExternalSeriesMeta(volCoverRes.canonicalTitle || seriesQuery)
     : { coverUrl: null, synopsis: null };
 
   const realVolumeCover = volCoverRes.source !== 'fallback' ? volCoverRes.coverUrl : null;
-  const candidatePool = [
-    serverCover?.coverUrl,
-    realVolumeCover,
-    serverCover?.fallbackCoverUrl,
-    volCoverRes.fallbackCoverUrl,
-    meta.coverUrl,
-  ].filter((u): u is string => Boolean(u && !u.startsWith('data:')));
+  const serverIsExactOrMangaDex = Boolean(
+    serverCover?.coverUrl && serverCover.coverUrl.includes('uploads.mangadex.org')
+  );
+
+  const orderedCandidates = volCoverRes.isExactVolume
+    ? [
+        realVolumeCover,
+        serverCover?.coverUrl,
+        ...(volCoverRes.fallbackUrls || []),
+        serverCover?.fallbackCoverUrl,
+        meta.coverUrl,
+      ]
+    : serverIsExactOrMangaDex
+      ? [
+          serverCover?.coverUrl,
+          realVolumeCover,
+          ...(volCoverRes.fallbackUrls || []),
+          serverCover?.fallbackCoverUrl,
+          meta.coverUrl,
+        ]
+      : [
+          realVolumeCover,
+          serverCover?.coverUrl,
+          ...(volCoverRes.fallbackUrls || []),
+          serverCover?.fallbackCoverUrl,
+          meta.coverUrl,
+        ];
+
+  const candidatePool = Array.from(
+    new Set(
+      orderedCandidates.filter((u): u is string => Boolean(u && !u.startsWith('data:')))
+    )
+  );
 
   const coverUrl = candidatePool[0] || volCoverRes.coverUrl;
-  const fallbackCoverUrl = candidatePool.find((u) => u !== coverUrl) || null;
+  const fallbackCoverUrls = [
+    ...candidatePool.slice(1),
+    ...(volCoverRes.fallbackUrls || []).filter((u) => u.startsWith('data:')),
+  ];
+  const fallbackCoverUrl = fallbackCoverUrls[0] || null;
+  const isSeriesCoverFallback =
+    requestedVolume !== null &&
+    !volCoverRes.isExactVolume &&
+    !serverIsExactOrMangaDex &&
+    Boolean(coverUrl && !coverUrl.startsWith('data:')) &&
+    (volCoverRes.isSeriesFallback ||
+      coverUrl.includes('anilist') ||
+      coverUrl.includes('myanimelist') ||
+      coverUrl.includes('jikan'));
+
   const displayTitle = volCoverRes.canonicalTitle || formattedTitle;
   const stores = buildStoreSearchLinks(formattedTitle, requestedVolume, region);
 
@@ -241,6 +282,8 @@ async function buildExternalFallback(
     bestPriceText: 'Consultar en tienda',
     coverUrl,
     fallbackCoverUrl,
+    fallbackCoverUrls,
+    isSeriesCoverFallback,
     stores,
   };
 
@@ -266,7 +309,8 @@ async function buildExternalFallback(
  */
 export async function searchMangaWithGoogle(
   query: string,
-  region: RegionCode
+  region: RegionCode,
+  signal?: AbortSignal
 ): Promise<MangaSearchResult> {
   try {
     const res = await fetch('/api/manga-search', {
@@ -275,6 +319,7 @@ export async function searchMangaWithGoogle(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ query, region }),
+      signal,
     });
 
     const data = await res.json().catch(() => null);
@@ -285,7 +330,8 @@ export async function searchMangaWithGoogle(
         region,
         data?.error ||
           'El complemento de Google Search no está disponible ahora; se muestran enlaces directos a tiendas sin precios simulados.',
-        data?.resolvedCover
+        data?.resolvedCover,
+        signal
       );
     }
 
@@ -299,11 +345,16 @@ export async function searchMangaWithGoogle(
       updatedAt: data.updatedAt || new Date().toISOString(),
       isDemoMode: false,
     };
-  } catch {
+  } catch (err) {
+    if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+      throw err;
+    }
     return await buildExternalFallback(
       query,
       region,
-      'No se pudo contactar con el servidor de búsqueda externa; los enlaces abren la búsqueda directa en cada librería (precios no verificados).'
+      'No se pudo contactar con el servidor de búsqueda externa; los enlaces abren la búsqueda directa en cada librería (precios no verificados).',
+      undefined,
+      signal
     );
   }
 }

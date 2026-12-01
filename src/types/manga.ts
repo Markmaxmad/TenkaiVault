@@ -132,6 +132,8 @@ export interface GroundedMangaResult {
   bestPriceText: string;
   coverUrl: string | null;
   fallbackCoverUrl: string | null;
+  fallbackCoverUrls?: string[];
+  isSeriesCoverFallback?: boolean;
   stores: GroundedStoreOffer[];
 }
 

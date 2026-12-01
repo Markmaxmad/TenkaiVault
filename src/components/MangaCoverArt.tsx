@@ -1,11 +1,16 @@
-import { useState, useEffect } from 'react';
-import { BookOpen } from 'lucide-react';
+import { useState, useEffect, useMemo } from 'react';
+import { BookOpen, Loader2 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { MangaItem } from '../types/manga';
+import { generateStaticFallbackCover } from '../services/coverService';
 
 interface MangaCoverArtProps {
   manga: MangaItem;
   coverUrl?: string;
+  fallbackUrls?: string[];
+  isLoading?: boolean;
+  isSeriesFallback?: boolean;
+  displayVolumeNumber?: number | null;
   className?: string;
   showBadge?: boolean;
   showTitleOverlay?: boolean;
@@ -15,27 +20,55 @@ interface MangaCoverArtProps {
 export function MangaCoverArt({
   manga,
   coverUrl,
+  fallbackUrls = [],
+  isLoading = false,
+  isSeriesFallback = false,
+  displayVolumeNumber = null,
   className = '',
   showBadge = true,
   showTitleOverlay = false,
   sizes = 'md',
 }: MangaCoverArtProps) {
-  const preferredSrc = coverUrl || manga.cover;
-  const [activeSrc, setActiveSrc] = useState(preferredSrc);
+  const candidateChain = useMemo(() => {
+    const placeholder = generateStaticFallbackCover(
+      manga.seriesTitle || manga.title,
+      displayVolumeNumber ?? manga.volumeNumber
+    );
+    const raw = [coverUrl, ...fallbackUrls, manga.cover, placeholder];
+    return Array.from(new Set(raw.filter((u): u is string => Boolean(u && u.trim()))));
+  }, [coverUrl, fallbackUrls, manga.cover, manga.seriesTitle, manga.title, manga.volumeNumber, displayVolumeNumber]);
+
+  const [attemptIdx, setAttemptIdx] = useState(0);
   const [imgFailed, setImgFailed] = useState(false);
 
   useEffect(() => {
-    setActiveSrc(coverUrl || manga.cover);
+    setAttemptIdx(0);
     setImgFailed(false);
-  }, [coverUrl, manga.cover]);
+  }, [candidateChain]);
+
+  const activeSrc = candidateChain[attemptIdx] || '';
 
   const handleImageError = () => {
-    if (activeSrc !== manga.cover) {
-      setActiveSrc(manga.cover);
+    if (attemptIdx + 1 < candidateChain.length) {
+      setAttemptIdx((prev) => prev + 1);
     } else {
       setImgFailed(true);
     }
   };
+
+  const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
+    const { naturalWidth, naturalHeight } = e.currentTarget;
+    // descarta imágenes vacías/placeholder de las APIs
+    if (!activeSrc.startsWith('data:') && (naturalWidth < 100 || naturalHeight < 100)) {
+      handleImageError();
+    }
+  };
+
+  // aviso real de "portada de la serie": si la fuente activa es manga.cover
+  const showingSeriesCover =
+    activeSrc === manga.cover &&
+    ((Boolean(coverUrl) && activeSrc !== coverUrl) ||
+      (displayVolumeNumber !== null && displayVolumeNumber !== manga.volumeNumber));
 
   const badgeTone =
     manga.badge === 'Mejor Precio'
@@ -51,10 +84,13 @@ export function MangaCoverArt({
       {!imgFailed && activeSrc ? (
         <img
           src={activeSrc}
-          alt={`Portada de ${manga.title} (${manga.volumeLabel})`}
+          alt={`Portada de ${manga.seriesTitle || manga.title} (${
+            displayVolumeNumber !== null ? `Tomo #${displayVolumeNumber}` : manga.volumeLabel
+          })`}
           referrerPolicy="no-referrer"
           loading="lazy"
           decoding="async"
+          onLoad={handleImageLoad}
           onError={handleImageError}
           className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
         />
@@ -71,6 +107,27 @@ export function MangaCoverArt({
           </span>
           <span className="mt-1 text-xs text-gray-400">{manga.editorial}</span>
         </div>
+      )}
+
+      {/* Skeleton / spinner mientras carga la portada exacta del tomo */}
+      {isLoading && (
+        <div
+          role="status"
+          aria-label="Buscando portada del tomo"
+          className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-[#0B0B14]/75 backdrop-blur-sm"
+        >
+          <Loader2 className="h-6 w-6 animate-spin text-violet-400" aria-hidden="true" />
+          <span className="text-[10px] font-semibold tracking-wide text-violet-200">
+            Cargando tomo...
+          </span>
+        </div>
+      )}
+
+      {/* Aviso visual cuando se usa portada general de la serie en lugar del tomo pedido */}
+      {!isLoading && (isSeriesFallback || showingSeriesCover) && (
+        <span className="absolute inset-x-2 bottom-2 z-10 rounded-md border border-amber-400/45 bg-black/80 px-2 py-1 text-center text-[10px] font-semibold text-amber-200 backdrop-blur-md">
+          Portada de la serie, no del tomo
+        </span>
       )}
 
       {/* Reflejo sutil de lomo tipo Tankōbon */}

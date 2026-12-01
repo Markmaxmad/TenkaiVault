@@ -1,68 +1,190 @@
 export interface ParsedMangaQuery {
+  serie: string;
+  tomo: number | null;
+  seriesTitle: string;
+  volumeNumber: number | null;
+  normalizedSeries: string;
+  /** Alias de compatibilidad */
   tituloBase: string;
+  /** Alias de compatibilidad */
   numeroTomo: number | null;
 }
 
+export type CoverSourceType =
+  | 'google-books-es'
+  | 'open-library-isbn'
+  | 'google-books-global'
+  | 'mangadex'
+  | 'anilist'
+  | 'jikan'
+  | 'fallback';
+
 export interface VolumeCoverResult {
   coverUrl: string;
+  fallbackUrls: string[];
   fallbackCoverUrl: string | null;
-  source: 'mangadex' | 'google-books' | 'open-library' | 'anilist' | 'jikan' | 'fallback';
+  source: CoverSourceType;
+  isExactVolume: boolean;
+  isSeriesFallback: boolean;
   isbn: string | null;
   bookTitle: string | null;
   canonicalTitle: string | null;
   synopsis: string | null;
+  seriesTitle: string;
+  volumeNumber: number | null;
 }
 
-const CACHE_PREFIX = 'tenkai_cover_cache_v3_';
-const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 días
-const FETCH_TIMEOUT_MS = 4000;
+export interface FetchCoverOptions {
+  signal?: AbortSignal;
+  alternateTitles?: string[];
+}
 
-async function fetchWithTimeout(
+const CACHE_KEY_PREFIX = 'tenkai_cover_v4:';
+const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 días
+const FETCH_TIMEOUT_MS = 5000; // 5 segundos por fuente
+
+function normalizeText(raw: string): string {
+  return (raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[!¡?¿.,:;'"()\-_/\\[\]]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Combina una señal externa opcional (cancelación al escribir) con un timeout de 5 segundos.
+ */
+async function fetchWithTimeoutAndSignal(
   url: string,
-  init?: RequestInit,
+  init: RequestInit = {},
+  externalSignal?: AbortSignal,
   timeoutMs = FETCH_TIMEOUT_MS
 ): Promise<Response> {
+  if (externalSignal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+
   const controller = new AbortController();
   const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
+
   try {
     return await fetch(url, { ...init, signal: controller.signal });
   } finally {
     globalThis.clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
   }
+}
+
+function isExternalAbort(err: unknown, externalSignal?: AbortSignal): boolean {
+  return Boolean(
+    externalSignal?.aborted ||
+      (err instanceof DOMException && err.name === 'AbortError' && externalSignal?.aborted)
+  );
+}
+
+const PROTECTED_NUMBERED_TITLES = [
+  'Kaiju No. 8',
+  'Mob Psycho 100',
+  '20th Century Boys',
+  '07-Ghost',
+];
+
+function escapeRegex(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function protectNumberedTitles(input: string): {
+  masked: string;
+  restore: (str: string) => string;
+} {
+  let masked = input;
+  const replacements: Array<{ token: string; original: string }> = [];
+
+  PROTECTED_NUMBERED_TITLES.forEach((title, idx) => {
+    const patternBody = escapeRegex(title)
+      .replace(/No\\\./gi, 'No\\.?')
+      .replace(/\\ /g, '\\s+')
+      .replace(/-/g, '[-\\s]?');
+    const regex = new RegExp(`\\b${patternBody}\\b`, 'i');
+    const match = masked.match(regex);
+    if (match) {
+      const token = `__PROTECTED_SERIES_${idx}__`;
+      replacements.push({ token, original: match[0] });
+      masked = masked.replace(match[0], token);
+    }
+  });
+
+  return {
+    masked,
+    restore: (str: string) =>
+      replacements.reduce((acc, r) => acc.replace(r.token, r.original), str),
+  };
 }
 
 /**
- * Parsea una consulta de búsqueda para extraer el título base y el número de tomo/volumen opcional.
+ * PASO 2 — Interpreta una búsqueda para separar el título de la serie y el número de tomo.
+ * Prioriza "tomo|vol|volumen|#" sobre "n.º/no.", protege títulos con números propios
+ * ("Kaiju No. 8", "Mob Psycho 100", "20th Century Boys", "07-Ghost") y permite tomo 0.
  */
-export function parseMangaQuery(rawQuery: string): ParsedMangaQuery {
-  const trimmed = (rawQuery || '').trim();
-  let working = trimmed;
-  let numeroTomo: number | null = null;
+export function parseQuery(texto: string): ParsedMangaQuery {
+  const trimmed = (texto || '').replace(/\s+/g, ' ').trim();
+  const { masked, restore } = protectNumberedTitles(trimmed);
+  let working = masked;
+  let volumeNumber: number | null = null;
 
-  const explicitVol = working.match(
-    /(?:\b(?:vol(?:umen)?|tomo|t\.?|n[úu]m(?:ero)?)\s*\.?\s*#?|#)\s*(\d{1,3})\b/i
+  // 1) Prioridad alta: tomo, vol, vol., volumen, t., #
+  const primaryVol = working.match(
+    /(?:\b(?:vol(?:umen)?|tomo|t)\s*\.?\s*#?|#)\s*0*(\d{1,3})\b/i
   );
-  if (explicitVol) {
-    numeroTomo = Number(explicitVol[1]);
-    working = working.replace(explicitVol[0], ' ');
+
+  if (primaryVol) {
+    volumeNumber = parseInt(primaryVol[1], 10);
+    working = working.replace(primaryVol[0], ' ');
   } else {
-    const trailingNum = working.match(/\b(\d{1,3})\s*$/);
-    if (trailingNum && working.replace(trailingNum[0], '').trim().length >= 2) {
-      numeroTomo = Number(trailingNum[1]);
-      working = working.replace(trailingNum[0], ' ');
+    // 2) Prioridad media: n.º, nº, no., num, numero
+    const secondaryVol = working.match(
+      /\b(?:n(?:\s*\.?\s*[ºo°]|um(?:ero)?)|no)\s*\.?\s*0*(\d{1,3})\b/i
+    );
+    if (secondaryVol) {
+      volumeNumber = parseInt(secondaryVol[1], 10);
+      working = working.replace(secondaryVol[0], ' ');
+    } else {
+      // 3) Número suelto al final: "Blue Lock 2", "Blue Lock 02", "Jujutsu Kaisen 0"
+      const trailingNum = working.match(/(?:^|\s)0*(\d{1,3})\s*$/);
+      if (trailingNum && working.replace(trailingNum[0], '').trim().length >= 2) {
+        volumeNumber = parseInt(trailingNum[1], 10);
+        working = working.replace(trailingNum[0], ' ');
+      }
     }
   }
 
-  const tituloBase = working
-    .replace(/\b(manga|comic|c[oó]mic|precio|comprar|edicion|edici[oó]n)\b/gi, ' ')
+  const restored = restore(working);
+  const seriesTitle = restored
+    .replace(/\b(manga|c[oó]mic|comics|precio|comprar|edici[oó]n|edicion)\b/gi, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 
+  const finalSeries = seriesTitle || trimmed;
+  const normalizedSeries = normalizeText(finalSeries);
+
   return {
-    tituloBase: tituloBase || trimmed,
-    numeroTomo,
+    serie: normalizedSeries,
+    tomo: volumeNumber,
+    seriesTitle: finalSeries,
+    volumeNumber,
+    normalizedSeries,
+    tituloBase: finalSeries,
+    numeroTomo: volumeNumber,
   };
 }
+
+/** Alias de compatibilidad para integraciones existentes */
+export const parseMangaQuery = parseQuery;
 
 function escapeXml(value: string): string {
   return value
@@ -100,9 +222,12 @@ function wrapCoverTitle(title: string, maxCharsPerLine = 18): string[] {
 }
 
 /**
- * Genera una URL de SVG data URI estática de respaldo con la estética oscura y acentos morados de Tenkai Vault.
+ * PASO 3.5 — Placeholder SVG elegante con título y número de tomo si todo falla.
  */
-export function generateStaticFallbackCover(tituloBase: string, numeroTomo: number | null): string {
+export function generateStaticFallbackCover(
+  tituloBase: string,
+  numeroTomo: number | null
+): string {
   const volLabel = numeroTomo !== null ? `TOMO #${numeroTomo}` : 'EDICIÓN OFICIAL';
   const titleLines = wrapCoverTitle(tituloBase);
   const titleSize = titleLines.some((l) => l.length > 14) ? 20 : 24;
@@ -145,644 +270,58 @@ export function generateStaticFallbackCover(tituloBase: string, numeroTomo: numb
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgString)}`;
 }
 
-interface AniListMeta {
-  canonicalTitle: string | null;
-  candidateTitles: string[];
-  coverUrl: string | null;
-  synopsis: string | null;
-}
+const EXCLUDED_BUNDLE_REGEX =
+  /\b(?:box|pack|coffret|integral|omnibus|2\s*in\s*1|3\s*in\s*1)\b/i;
 
-async function resolveAniListMeta(query: string): Promise<AniListMeta> {
-  const empty: AniListMeta = {
-    canonicalTitle: null,
-    candidateTitles: [],
-    coverUrl: null,
-    synopsis: null,
-  };
-  try {
-    const res = await fetchWithTimeout('https://graphql.anilist.co', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        query:
-          'query($search:String){Media(search:$search,type:MANGA){title{romaji english native} synonyms description(asHtml:false) coverImage{extraLarge large}}}',
-        variables: { search: query },
-      }),
-    });
-    if (!res.ok) return empty;
+/**
+ * Valida que el título del libro contenga la serie y el número de tomo EXACTO
+ * usando regex con límites de palabra (evita que "2" coincida con "12", "20" o años "2022")
+ * y descarta packs/cofres/omnibus/integrales.
+ */
+function matchesSeriesAndExactVolume(
+  rawTitle: string,
+  rawSubtitle: string | undefined,
+  seriesCandidates: string[],
+  targetVol: number
+): boolean {
+  const combined = `${rawTitle || ''} ${rawSubtitle || ''}`.trim();
+  const normCombined = normalizeText(combined);
+  if (!normCombined) return false;
 
-    const json = (await res.json()) as {
-      data?: {
-        Media?: {
-          title?: { romaji?: string; english?: string; native?: string };
-          synonyms?: string[];
-          description?: string;
-          coverImage?: { extraLarge?: string; large?: string };
-        };
-      };
-    };
-    const media = json?.data?.Media;
-    if (!media) return empty;
-
-    const candidateTitles = [
-      media.title?.romaji,
-      media.title?.english,
-      ...(media.synonyms || []).slice(0, 3),
-    ].filter((t): t is string => typeof t === 'string' && t.trim().length > 1);
-
-    const coverUrl = media.coverImage?.extraLarge || media.coverImage?.large || null;
-    const synopsis = media.description
-      ? media.description.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()
-      : null;
-
-    return {
-      canonicalTitle: media.title?.romaji || media.title?.english || null,
-      candidateTitles: Array.from(new Set(candidateTitles)),
-      coverUrl,
-      synopsis,
-    };
-  } catch {
-    return empty;
+  let matchedSeries = '';
+  for (const cand of seriesCandidates) {
+    const normCand = normalizeText(cand);
+    if (!normCand) continue;
+    const words = normCand.split(' ').filter((w) => w.length >= 2);
+    if (words.length > 0 && words.every((w) => normCombined.includes(w))) {
+      matchedSeries = normCand;
+      break;
+    }
   }
-}
+  if (!matchedSeries) return false;
 
-function normalizeMatchText(raw: string): string {
-  return raw
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]+/g, ' ')
+  // Eliminamos años tipo 19xx / 20xx y el nombre de la serie para validar el resto del título
+  const withoutYears = combined.replace(/\b(?:19|20)\d{2}\b/g, ' ');
+  const escapedSeriesWords = matchedSeries
+    .split(' ')
+    .filter((w) => w.length >= 2)
+    .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  const remainder = escapedSeriesWords
+    .reduce(
+      (acc, w) => acc.replace(new RegExp(`\\b${w}\\b`, 'gi'), ' '),
+      normalizeText(withoutYears)
+    )
     .replace(/\s+/g, ' ')
     .trim();
-}
 
-function scoreMangaDexItem(
-  item: {
-    attributes?: {
-      title?: Record<string, string>;
-      altTitles?: Array<Record<string, string>>;
-      originalLanguage?: string;
-      publicationDemographic?: string | null;
-    };
-  },
-  targets: string[]
-): number {
-  const allTitles = [
-    ...Object.values(item.attributes?.title || {}),
-    ...(item.attributes?.altTitles || []).flatMap((alt) => Object.values(alt)),
-  ].map(normalizeMatchText);
-
-  const mainTitles = Object.values(item.attributes?.title || {}).map(normalizeMatchText);
-  const normTargets = targets.map(normalizeMatchText).filter(Boolean);
-
-  let score = 0;
-
-  for (const target of normTargets) {
-    if (mainTitles.some((t) => t === target)) {
-      score += 120;
-    } else if (allTitles.some((t) => t === target)) {
-      score += 90;
-    } else {
-      const targetWords = target.split(' ').filter((w) => w.length >= 3);
-      if (
-        targetWords.length > 0 &&
-        allTitles.some((t) => targetWords.every((w) => t.includes(w)))
-      ) {
-        score += 45;
-      }
-    }
+  // Descartar packs, box sets, coffrets, integrales, omnibus, 2 in 1 y 3 in 1
+  if (EXCLUDED_BUNDLE_REGEX.test(remainder)) {
+    return false;
   }
 
-  const joinedMain = mainTitles.join(' ');
-  const askedForSpecial = normTargets.some(
-    (t) =>
-      t.includes('doujin') ||
-      t.includes('anthology') ||
-      t.includes('colored') ||
-      t.includes('parody')
-  );
-  if (!askedForSpecial) {
-    if (
-      joinedMain.includes('doujin') ||
-      joinedMain.includes('anthology') ||
-      joinedMain.includes('fan colored') ||
-      joinedMain.includes('colored') ||
-      joinedMain.includes('oneshot')
-    ) {
-      score -= 80;
-    }
-  }
-
-  if (item.attributes?.originalLanguage === 'ja') score += 20;
-  if (item.attributes?.publicationDemographic) score += 10;
-
-  return score;
-}
-
-function matchesVolumeNumber(rawVol: string | null | undefined, targetVol: number): boolean {
-  if (!rawVol) return false;
-  const trimmed = rawVol.trim();
-  if (trimmed === String(targetVol)) return true;
-  const parsed = Number(trimmed);
-  return Number.isFinite(parsed) && parsed === targetVol;
-}
-
-async function resolveMangaDexCover(
-  candidateTitles: string[],
-  volumeNum: number | null
-): Promise<{ url: string | null; isExactVolume: boolean }> {
-  const uniqueTitles = Array.from(new Set(candidateTitles.map((t) => t.trim()).filter(Boolean))).slice(
-    0,
-    3
-  );
-
-  for (const searchTitle of uniqueTitles) {
-    try {
-      const searchUrl =
-        `https://api.mangadex.org/manga?title=${encodeURIComponent(searchTitle)}` +
-        `&limit=8&order[relevance]=desc` +
-        `&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica` +
-        `&includes[]=cover_art`;
-
-      const res = await fetchWithTimeout(searchUrl);
-      if (!res.ok) continue;
-
-      const json = (await res.json()) as {
-        data?: Array<{
-          id: string;
-          attributes?: {
-            title?: Record<string, string>;
-            altTitles?: Array<Record<string, string>>;
-            originalLanguage?: string;
-            publicationDemographic?: string | null;
-          };
-          relationships?: Array<{ type: string; attributes?: { fileName?: string } }>;
-        }>;
-      };
-
-      const items = json?.data || [];
-      if (items.length === 0) continue;
-
-      const sorted = [...items].sort(
-        (a, b) =>
-          scoreMangaDexItem(b, uniqueTitles) - scoreMangaDexItem(a, uniqueTitles)
-      );
-      const bestMatch = sorted[0];
-      const mangaId = bestMatch.id;
-
-      const targetVol = volumeNum !== null && volumeNum > 0 ? volumeNum : 1;
-      const offset = targetVol > 90 ? Math.floor((targetVol - 1) / 90) * 90 : 0;
-
-      const coversRes = await fetchWithTimeout(
-        `https://api.mangadex.org/cover?manga[]=${mangaId}&limit=100&offset=${offset}&order[volume]=asc`
-      );
-
-      if (coversRes.ok) {
-        const coversJson = (await coversRes.json()) as {
-          data?: Array<{
-            attributes?: { volume?: string | null; locale?: string | null; fileName?: string };
-          }>;
-        };
-        const coverList = coversJson?.data || [];
-        const exactMatches = coverList.filter(
-          (c) => matchesVolumeNumber(c.attributes?.volume, targetVol) && c.attributes?.fileName
-        );
-
-        if (exactMatches.length > 0) {
-          const preferred =
-            exactMatches.find((c) => c.attributes?.locale === 'es') ||
-            exactMatches.find((c) => c.attributes?.locale === 'en') ||
-            exactMatches.find((c) => c.attributes?.locale === 'ja') ||
-            exactMatches[0];
-          const fileName = preferred.attributes?.fileName;
-          if (fileName) {
-            return {
-              url: `https://uploads.mangadex.org/covers/${mangaId}/${fileName}.512.jpg`,
-              isExactVolume: true,
-            };
-          }
-        }
-
-        if (volumeNum === null && coverList[0]?.attributes?.fileName) {
-          return {
-            url: `https://uploads.mangadex.org/covers/${mangaId}/${coverList[0].attributes.fileName}.512.jpg`,
-            isExactVolume: false,
-          };
-        }
-      }
-
-      const relCover = bestMatch.relationships?.find((r) => r.type === 'cover_art');
-      const relFile = relCover?.attributes?.fileName;
-      if (relFile) {
-        return {
-          url: `https://uploads.mangadex.org/covers/${mangaId}/${relFile}.512.jpg`,
-          isExactVolume: false,
-        };
-      }
-    } catch {
-      // Continuar con el siguiente título candidato
-    }
-  }
-
-  return { url: null, isExactVolume: false };
-}
-
-interface GoogleBooksMatch {
-  url: string | null;
-  fallbackZoom1Url: string | null;
-  isExactVolume: boolean;
-  isbn: string | null;
-  bookTitle: string | null;
-  rateLimited: boolean;
-}
-
-async function queryGoogleBooksCover(
-  candidateTitles: string[],
-  vol: number | null
-): Promise<GoogleBooksMatch> {
-  const empty: GoogleBooksMatch = {
-    url: null,
-    fallbackZoom1Url: null,
-    isExactVolume: false,
-    isbn: null,
-    bookTitle: null,
-    rateLimited: false,
-  };
-
-  const volLabel = vol !== null ? `Vol ${vol}` : 'Vol 1';
-  const tomoLabel = vol !== null ? `Tomo ${vol}` : 'Tomo 1';
-  const queries: string[] = [];
-
-  for (const title of candidateTitles.slice(0, 2)) {
-    queries.push(`${title} ${volLabel} manga`);
-    queries.push(`${title} ${tomoLabel} manga`);
-  }
-
-  let bestPartial: GoogleBooksMatch | null = null;
-
-  for (const q of Array.from(new Set(queries)).slice(0, 3)) {
-    try {
-      const res = await fetchWithTimeout(
-        `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(q)}&maxResults=5`
-      );
-      if (res.status === 429 || res.status === 403) {
-        return bestPartial || { ...empty, rateLimited: true };
-      }
-      if (!res.ok) continue;
-
-      const data = (await res.json()) as { items?: Array<any> };
-      const items = data.items || [];
-      if (items.length === 0) continue;
-
-      const exact = findExactVolumeBook(items, candidateTitles, vol);
-      if (exact) {
-        const urls = extractCleanGoogleCover(exact);
-        if (urls.primary) {
-          return {
-            url: urls.primary,
-            fallbackZoom1Url: urls.zoom1Fallback,
-            isExactVolume: true,
-            isbn: extractIsbn(exact),
-            bookTitle: exact.volumeInfo?.title || null,
-            rateLimited: false,
-          };
-        }
-      }
-
-      if (!bestPartial) {
-        const anyWithImg = findBestBookMatch(items, candidateTitles, vol);
-        if (anyWithImg) {
-          const urls = extractCleanGoogleCover(anyWithImg);
-          if (urls.primary) {
-            bestPartial = {
-              url: urls.primary,
-              fallbackZoom1Url: urls.zoom1Fallback,
-              isExactVolume: false,
-              isbn: extractIsbn(anyWithImg),
-              bookTitle: anyWithImg.volumeInfo?.title || null,
-              rateLimited: false,
-            };
-          }
-        }
-      }
-    } catch {
-      // Continuar
-    }
-  }
-
-  return bestPartial || empty;
-}
-
-async function queryOpenLibraryCover(
-  candidateTitles: string[],
-  isbnHint: string | null
-): Promise<string | null> {
-  if (isbnHint) {
-    return `https://covers.openlibrary.org/b/isbn/${isbnHint}-L.jpg?default=false`;
-  }
-
-  for (const title of candidateTitles.slice(0, 2)) {
-    try {
-      const olRes = await fetchWithTimeout(
-        `https://openlibrary.org/search.json?title=${encodeURIComponent(title)}&limit=3`
-      );
-      if (!olRes.ok) continue;
-      const olData = (await olRes.json()) as { docs?: Array<any> };
-      const docs = olData.docs || [];
-      for (const doc of docs) {
-        if (doc.cover_i) {
-          return `https://covers.openlibrary.org/b/id/${doc.cover_i}-L.jpg`;
-        }
-        if (doc.isbn && Array.isArray(doc.isbn) && doc.isbn.length > 0) {
-          return `https://covers.openlibrary.org/b/isbn/${doc.isbn[0]}-L.jpg?default=false`;
-        }
-      }
-    } catch {
-      // Continuar
-    }
-  }
-
-  return null;
-}
-
-async function queryJikanSeriesCover(title: string): Promise<string | null> {
-  try {
-    const res = await fetchWithTimeout(
-      `https://api.jikan.moe/v4/manga?q=${encodeURIComponent(title)}&limit=3`
-    );
-    if (!res.ok) return null;
-    const json = (await res.json()) as {
-      data?: Array<{
-        images?: {
-          webp?: { large_image_url?: string; image_url?: string };
-          jpg?: { large_image_url?: string; image_url?: string };
-        };
-      }>;
-    };
-    const imgs = json?.data?.[0]?.images;
-    return (
-      imgs?.webp?.large_image_url ||
-      imgs?.jpg?.large_image_url ||
-      imgs?.webp?.image_url ||
-      imgs?.jpg?.image_url ||
-      null
-    );
-  } catch {
-    return null;
-  }
-}
-
-interface CachedCoverPayload {
-  coverUrl: string;
-  fallbackCoverUrl?: string | null;
-  source?: VolumeCoverResult['source'];
-  isbn?: string | null;
-  bookTitle?: string | null;
-  canonicalTitle?: string | null;
-  timestamp: number;
-}
-
-/**
- * Resuelve la portada oficial de un manga o tomo específico consultando en cascada:
- * Caché local -> AniList (resolución canónica) + MangaDex (tomo exacto) + Google Books + Open Library + Jikan.
- */
-export async function fetchVolumeCover(
-  titleBase: string,
-  volumeNum: number | null
-): Promise<VolumeCoverResult> {
-  const parsed = parseMangaQuery(
-    `${titleBase} ${volumeNum !== null ? `vol ${volumeNum}` : ''}`.trim()
-  );
-  const base = parsed.tituloBase || titleBase.trim();
-  const vol = volumeNum !== null ? volumeNum : parsed.numeroTomo;
-  const cacheKey = `${CACHE_PREFIX}${base.toLowerCase().replace(/[^a-z0-9]/g, '_')}_vol_${vol ?? 1}`;
-
-  // Nivel 2 — Caché Persistente (localStorage) — nunca devolver data: SVG viejos
-  try {
-    const cached = localStorage.getItem(cacheKey);
-    if (cached) {
-      const item = JSON.parse(cached) as CachedCoverPayload;
-      if (
-        item &&
-        item.coverUrl &&
-        !item.coverUrl.startsWith('data:') &&
-        item.timestamp &&
-        Date.now() - item.timestamp < CACHE_TTL_MS
-      ) {
-        return {
-          coverUrl: item.coverUrl,
-          fallbackCoverUrl: item.fallbackCoverUrl || null,
-          source: item.source || 'mangadex',
-          isbn: item.isbn || null,
-          bookTitle: item.bookTitle || titleBase,
-          canonicalTitle: item.canonicalTitle || null,
-          synopsis: null,
-        };
-      }
-    }
-  } catch {
-    // Ignorar errores de localStorage
-  }
-
-  // Nivel 3 — Resolución canónica + consulta paralela multi-fuente
-  const [aniMeta, initialGb] = await Promise.all([
-    resolveAniListMeta(base),
-    queryGoogleBooksCover([base], vol),
-  ]);
-
-  const candidateTitles = Array.from(
-    new Set([base, ...aniMeta.candidateTitles].filter(Boolean))
-  );
-
-  const mdPromise = resolveMangaDexCover(candidateTitles, vol);
-  const extraGbPromise =
-    !initialGb.isExactVolume &&
-    !initialGb.rateLimited &&
-    aniMeta.candidateTitles.some((t) => normalizeMatchText(t) !== normalizeMatchText(base))
-      ? queryGoogleBooksCover(aniMeta.candidateTitles, vol)
-      : Promise.resolve(null);
-
-  const [mdRes, extraGb] = await Promise.all([mdPromise, extraGbPromise]);
-
-  const gb =
-    extraGb && (extraGb.isExactVolume || (!initialGb.url && extraGb.url)) ? extraGb : initialGb;
-
-  let jikanCover: string | null = null;
-  let openLibCover: string | null = null;
-
-  if (!mdRes.url && !gb.url && !aniMeta.coverUrl) {
-    [openLibCover, jikanCover] = await Promise.all([
-      queryOpenLibraryCover(candidateTitles, gb.isbn),
-      queryJikanSeriesCover(aniMeta.canonicalTitle || base),
-    ]);
-  } else if (!mdRes.url && !gb.url) {
-    openLibCover = await queryOpenLibraryCover(candidateTitles, gb.isbn);
-  }
-
-  // Selección inteligente de portada primaria y respaldo
-  let coverUrl: string | null = null;
-  let source: VolumeCoverResult['source'] = 'fallback';
-  const fallbackCandidates: Array<string | null> = [];
-
-  if (vol !== null) {
-    if (gb.isExactVolume && gb.url) {
-      coverUrl = gb.url;
-      source = 'google-books';
-      fallbackCandidates.push(
-        mdRes.url,
-        gb.fallbackZoom1Url,
-        aniMeta.coverUrl,
-        openLibCover,
-        jikanCover
-      );
-    } else if (mdRes.isExactVolume && mdRes.url) {
-      coverUrl = mdRes.url;
-      source = 'mangadex';
-      fallbackCandidates.push(gb.url, aniMeta.coverUrl, openLibCover, jikanCover);
-    } else if (mdRes.url) {
-      coverUrl = mdRes.url;
-      source = 'mangadex';
-      fallbackCandidates.push(gb.url, aniMeta.coverUrl, openLibCover, jikanCover);
-    } else if (gb.url) {
-      coverUrl = gb.url;
-      source = 'google-books';
-      fallbackCandidates.push(gb.fallbackZoom1Url, aniMeta.coverUrl, openLibCover, jikanCover);
-    } else if (openLibCover) {
-      coverUrl = openLibCover;
-      source = 'open-library';
-      fallbackCandidates.push(aniMeta.coverUrl, jikanCover);
-    } else if (aniMeta.coverUrl) {
-      coverUrl = aniMeta.coverUrl;
-      source = 'anilist';
-      fallbackCandidates.push(jikanCover);
-    } else if (jikanCover) {
-      coverUrl = jikanCover;
-      source = 'jikan';
-    }
-  } else {
-    if (mdRes.url) {
-      coverUrl = mdRes.url;
-      source = 'mangadex';
-      fallbackCandidates.push(aniMeta.coverUrl, gb.url, openLibCover, jikanCover);
-    } else if (aniMeta.coverUrl) {
-      coverUrl = aniMeta.coverUrl;
-      source = 'anilist';
-      fallbackCandidates.push(gb.url, openLibCover, jikanCover);
-    } else if (gb.url) {
-      coverUrl = gb.url;
-      source = 'google-books';
-      fallbackCandidates.push(gb.fallbackZoom1Url, openLibCover, jikanCover);
-    } else if (openLibCover) {
-      coverUrl = openLibCover;
-      source = 'open-library';
-      fallbackCandidates.push(jikanCover);
-    } else if (jikanCover) {
-      coverUrl = jikanCover;
-      source = 'jikan';
-    }
-  }
-
-  const fallbackCoverUrl =
-    fallbackCandidates.find((u): u is string => Boolean(u && u !== coverUrl)) || null;
-
-  if (coverUrl && !coverUrl.startsWith('data:')) {
-    try {
-      const payload: CachedCoverPayload = {
-        coverUrl,
-        fallbackCoverUrl,
-        source,
-        isbn: gb.isbn,
-        bookTitle: gb.bookTitle || aniMeta.canonicalTitle || base,
-        canonicalTitle: aniMeta.canonicalTitle,
-        timestamp: Date.now(),
-      };
-      localStorage.setItem(cacheKey, JSON.stringify(payload));
-    } catch {
-      // Ignorar errores de localStorage
-    }
-  }
-
-  if (!coverUrl) {
-    return {
-      coverUrl: generateStaticFallbackCover(aniMeta.canonicalTitle || base, vol),
-      fallbackCoverUrl: null,
-      source: 'fallback',
-      isbn: null,
-      bookTitle: titleBase,
-      canonicalTitle: aniMeta.canonicalTitle,
-      synopsis: aniMeta.synopsis,
-    };
-  }
-
-  return {
-    coverUrl,
-    fallbackCoverUrl,
-    source,
-    isbn: gb.isbn,
-    bookTitle: gb.bookTitle || aniMeta.canonicalTitle || titleBase,
-    canonicalTitle: aniMeta.canonicalTitle,
-    synopsis: aniMeta.synopsis,
-  };
-}
-
-/**
- * Consulta la portada en vivo con caché persistente en localStorage (30 días) y fallback estático si todo falla.
- */
-export async function fetchMangaCover(
-  tituloBase: string,
-  numeroTomo: number | null
-): Promise<string> {
-  const res = await fetchVolumeCover(tituloBase, numeroTomo);
-  return res.coverUrl;
-}
-
-function titleMatchesCandidate(bookTitle: string, candidates: string[]): boolean {
-  const normBook = normalizeMatchText(bookTitle);
-  const normCandidates = candidates.map(normalizeMatchText).filter(Boolean);
-  return normCandidates.some((c) => {
-    const words = c.split(' ').filter((w) => w.length >= 3);
-    return words.length > 0 && words.every((w) => normBook.includes(w));
-  });
-}
-
-function findExactVolumeBook(
-  items: Array<any>,
-  candidates: string[],
-  volumeNum: number | null
-): any | null {
-  if (!Array.isArray(items) || volumeNum === null) return null;
-  const volRegex = new RegExp(`(?:vol(?:umen)?\\.?|tomo|#|\\b)${volumeNum}\\b`, 'i');
-
-  return (
-    items.find((it) => {
-      const title = it.volumeInfo?.title || '';
-      const subtitle = it.volumeInfo?.subtitle || '';
-      const combined = `${title} ${subtitle}`;
-      return (
-        Boolean(it.volumeInfo?.imageLinks) &&
-        titleMatchesCandidate(combined, candidates) &&
-        volRegex.test(combined)
-      );
-    }) || null
-  );
-}
-
-function findBestBookMatch(
-  items: Array<any> | undefined,
-  candidates: string[],
-  volumeNum: number | null
-): any | null {
-  if (!items || !Array.isArray(items)) return null;
-  const exact = findExactVolumeBook(items, candidates, volumeNum);
-  if (exact) return exact;
-
-  return (
-    items.find(
-      (it) => it.volumeInfo?.imageLinks && titleMatchesCandidate(it.volumeInfo?.title || '', candidates)
-    ) ||
-    items.find((it) => it.volumeInfo?.imageLinks) ||
-    null
-  );
+  // Coincidencia estricta con límites de palabra: "2" NO coincide con "12" ni "20"
+  const exactRegex = new RegExp(`\\b0*${targetVol}\\b`);
+  return exactRegex.test(remainder);
 }
 
 function extractIsbn(item: any): string | null {
@@ -793,16 +332,982 @@ function extractIsbn(item: any): string | null {
   return isbn13 || isbn10 || null;
 }
 
-function extractCleanGoogleCover(item: any): { primary: string | null; zoom1Fallback: string | null } {
+function extractCleanGoogleUrls(item: any): { zoom2: string | null; standard: string | null } {
   const links = item?.volumeInfo?.imageLinks;
-  if (!links) return { primary: null, zoom1Fallback: null };
+  if (!links) return { zoom2: null, standard: null };
   const rawUrl =
-    links.extraLarge || links.large || links.medium || links.thumbnail || links.smallThumbnail;
-  if (!rawUrl || typeof rawUrl !== 'string') return { primary: null, zoom1Fallback: null };
+    links.thumbnail ||
+    links.smallThumbnail ||
+    links.medium ||
+    links.large ||
+    links.extraLarge;
+  if (!rawUrl || typeof rawUrl !== 'string') return { zoom2: null, standard: null };
 
-  const httpsUrl = rawUrl.replace(/^http:\/\//i, 'https://').replace(/&edge=curl/g, '');
-  const zoom2Url = httpsUrl.includes('&zoom=1') ? httpsUrl.replace(/&zoom=1/g, '&zoom=2') : httpsUrl;
-  const zoom1Url = zoom2Url !== httpsUrl ? httpsUrl : null;
+  const httpsClean = rawUrl.replace(/^http:\/\//i, 'https://').replace(/&edge=curl/gi, '');
+  const zoom2 = /zoom=\d+/i.test(httpsClean)
+    ? httpsClean.replace(/zoom=\d+/gi, 'zoom=2')
+    : `${httpsClean}${httpsClean.includes('?') ? '&' : '?'}zoom=2`;
 
-  return { primary: zoom2Url, zoom1Fallback: zoom1Url };
+  return {
+    zoom2,
+    standard: zoom2 !== httpsClean ? httpsClean : null,
+  };
+}
+
+interface GoogleBooksSearchHit {
+  coverUrl: string | null;
+  fallbackZoom1: string | null;
+  isbn: string | null;
+  bookTitle: string | null;
+  rateLimited: boolean;
+}
+
+async function queryGoogleBooksExactVolume(
+  seriesTitle: string,
+  targetVol: number,
+  seriesCandidates: string[],
+  langRestrict: 'es' | null,
+  signal?: AbortSignal
+): Promise<GoogleBooksSearchHit> {
+  const empty: GoogleBooksSearchHit = {
+    coverUrl: null,
+    fallbackZoom1: null,
+    isbn: null,
+    bookTitle: null,
+    rateLimited: false,
+  };
+
+  try {
+    const queryExpr = `intitle:"${seriesTitle}" ${targetVol}`;
+    const params = new URLSearchParams({
+      q: queryExpr,
+      maxResults: '10',
+    });
+    if (langRestrict) params.set('langRestrict', langRestrict);
+
+    const url = `https://www.googleapis.com/books/v1/volumes?${params.toString()}`;
+    console.debug('[coverService][GoogleBooks] Consultando:', url);
+
+    const res = await fetchWithTimeoutAndSignal(url, {}, signal);
+
+    if (res.status === 429 || res.status === 403) {
+      console.debug('[coverService][GoogleBooks] Rate limited:', res.status, url);
+      return { ...empty, rateLimited: true };
+    }
+    if (!res.ok) {
+      console.debug('[coverService][GoogleBooks] Error HTTP:', res.status, url);
+      return empty;
+    }
+
+    const json = (await res.json()) as { items?: Array<any> };
+    const items = json?.items || [];
+    console.debug(
+      `[coverService][GoogleBooks${langRestrict ? '-es' : '-global'}] Resultados:`,
+      items.length,
+      '| query:',
+      queryExpr
+    );
+    if (items.length === 0) return empty;
+
+    const exactWithImg = items.find((it) => {
+      const info = it?.volumeInfo;
+      return (
+        info?.imageLinks &&
+        matchesSeriesAndExactVolume(info.title || '', info.subtitle, seriesCandidates, targetVol)
+      );
+    });
+
+    if (exactWithImg) {
+      const { zoom2, standard } = extractCleanGoogleUrls(exactWithImg);
+      console.debug(
+        '[coverService][GoogleBooks] Elegido con portada:',
+        exactWithImg.volumeInfo?.title,
+        '| tomo:',
+        targetVol,
+        '| url:',
+        zoom2
+      );
+      return {
+        coverUrl: zoom2,
+        fallbackZoom1: standard,
+        isbn: extractIsbn(exactWithImg),
+        bookTitle: exactWithImg.volumeInfo?.title || null,
+        rateLimited: false,
+      };
+    }
+
+    const exactWithoutImg = items.find((it) => {
+      const info = it?.volumeInfo;
+      return (
+        extractIsbn(it) &&
+        matchesSeriesAndExactVolume(info?.title || '', info?.subtitle, seriesCandidates, targetVol)
+      );
+    });
+
+    if (exactWithoutImg) {
+      const isbn = extractIsbn(exactWithoutImg);
+      console.debug(
+        '[coverService][GoogleBooks] Coincidencia exacta sin imageLinks; ISBN recuperado:',
+        isbn,
+        '| título:',
+        exactWithoutImg.volumeInfo?.title
+      );
+      return {
+        coverUrl: null,
+        fallbackZoom1: null,
+        isbn,
+        bookTitle: exactWithoutImg.volumeInfo?.title || null,
+        rateLimited: false,
+      };
+    }
+
+    console.debug(
+      '[coverService][GoogleBooks] Ningún resultado cumplió serie+tomo exacto o no tenía portada/ISBN:',
+      items.map((it) => it?.volumeInfo?.title).filter(Boolean)
+    );
+    return empty;
+  } catch (err) {
+    if (isExternalAbort(err, signal)) throw err;
+    console.debug('[coverService][GoogleBooks] Fallo de red/timeout:', err);
+    return empty;
+  }
+}
+
+async function verifyOpenLibraryIsbnCover(
+  isbn: string,
+  signal?: AbortSignal
+): Promise<string | null> {
+  const cleanIsbn = isbn.replace(/[^0-9Xx]/g, '');
+  if (!cleanIsbn) return null;
+  const olUrl = `https://covers.openlibrary.org/b/isbn/${cleanIsbn}-L.jpg?default=false`;
+  console.debug('[coverService][OpenLibrary-ISBN] Verificando:', olUrl);
+
+  if (typeof Image === 'undefined') {
+    try {
+      const res = await fetchWithTimeoutAndSignal(olUrl, { method: 'GET' }, signal);
+      console.debug('[coverService][OpenLibrary-ISBN] Respuesta Node:', res.status, olUrl);
+      return res.ok ? olUrl : null;
+    } catch (err) {
+      if (isExternalAbort(err, signal)) throw err;
+      return null;
+    }
+  }
+
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+
+  return new Promise<string | null>((resolve, reject) => {
+    const img = new Image();
+    img.referrerPolicy = 'no-referrer';
+    let settled = false;
+
+    const cleanup = () => {
+      globalThis.clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      img.onload = null;
+      img.onerror = null;
+    };
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      img.src = '';
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+
+    const timer = globalThis.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      img.src = '';
+      console.debug('[coverService][OpenLibrary-ISBN] Timeout 5s:', olUrl);
+      resolve(null);
+    }, FETCH_TIMEOUT_MS);
+
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    img.onload = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      if (img.naturalWidth >= 100 && img.naturalHeight >= 100) {
+        console.debug(
+          '[coverService][OpenLibrary-ISBN] Imagen válida:',
+          olUrl,
+          `${img.naturalWidth}x${img.naturalHeight}`
+        );
+        resolve(olUrl);
+      } else {
+        console.debug(
+          '[coverService][OpenLibrary-ISBN] Descartada por tamaño pequeño:',
+          olUrl,
+          `${img.naturalWidth}x${img.naturalHeight}`
+        );
+        resolve(null);
+      }
+    };
+
+    img.onerror = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      console.debug('[coverService][OpenLibrary-ISBN] No disponible (onerror):', olUrl);
+      resolve(null);
+    };
+
+    img.src = olUrl;
+  });
+}
+
+async function searchOpenLibraryIsbnByTitle(
+  seriesTitle: string,
+  targetVol: number,
+  seriesCandidates: string[],
+  signal?: AbortSignal
+): Promise<string | null> {
+  const searchUrl = `https://openlibrary.org/search.json?title=${encodeURIComponent(
+    `${seriesTitle} ${targetVol}`
+  )}&limit=6`;
+  console.debug('[coverService][OpenLibrary-Search] Consultando:', searchUrl);
+
+  try {
+    const res = await fetchWithTimeoutAndSignal(searchUrl, {}, signal);
+    if (!res.ok) {
+      console.debug('[coverService][OpenLibrary-Search] Error HTTP:', res.status);
+      return null;
+    }
+    const json = (await res.json()) as { docs?: Array<any> };
+    const docs = json.docs || [];
+    console.debug('[coverService][OpenLibrary-Search] Resultados:', docs.length);
+
+    for (const doc of docs) {
+      if (
+        doc.isbn?.length &&
+        matchesSeriesAndExactVolume(doc.title || '', doc.subtitle, seriesCandidates, targetVol)
+      ) {
+        console.debug(
+          '[coverService][OpenLibrary-Search] Candidato exacto:',
+          doc.title,
+          '| ISBNs:',
+          doc.isbn.slice(0, 2)
+        );
+        for (const candidateIsbn of doc.isbn.slice(0, 2)) {
+          const verified = await verifyOpenLibraryIsbnCover(candidateIsbn, signal);
+          if (verified) return verified;
+        }
+      }
+    }
+    return null;
+  } catch (err) {
+    if (isExternalAbort(err, signal)) throw err;
+    console.debug('[coverService][OpenLibrary-Search] Fallo de red/timeout:', err);
+    return null;
+  }
+}
+
+interface SeriesMetaLookup {
+  canonicalTitle: string | null;
+  alternateTitles: string[];
+  coverUrl: string | null;
+  synopsis: string | null;
+  source: 'anilist' | 'jikan' | null;
+}
+
+async function fetchAniListSeriesMeta(
+  title: string,
+  signal?: AbortSignal
+): Promise<SeriesMetaLookup> {
+  const empty: SeriesMetaLookup = {
+    canonicalTitle: null,
+    alternateTitles: [],
+    coverUrl: null,
+    synopsis: null,
+    source: null,
+  };
+  const anilistUrl = 'https://graphql.anilist.co';
+  console.debug('[coverService][AniList] Consultando:', anilistUrl, '| search:', title);
+  try {
+    const res = await fetchWithTimeoutAndSignal(
+      anilistUrl,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query:
+            'query($search:String){Page(perPage:6){media(search:$search,type:MANGA,sort:[SEARCH_MATCH,POPULARITY_DESC]){format popularity title{romaji english native} synonyms description(asHtml:false) coverImage{extraLarge large}}}}',
+          variables: { search: title },
+        }),
+      },
+      signal
+    );
+    if (!res.ok) {
+      console.debug('[coverService][AniList] Error HTTP:', res.status);
+      return empty;
+    }
+    const json = (await res.json()) as {
+      data?: {
+        Page?: {
+          media?: Array<{
+            format?: string;
+            popularity?: number;
+            title?: { romaji?: string; english?: string; native?: string };
+            synonyms?: string[];
+            description?: string;
+            coverImage?: { extraLarge?: string; large?: string };
+          }>;
+        };
+      };
+    };
+    const items = json?.data?.Page?.media || [];
+    console.debug('[coverService][AniList] Resultados:', items.length);
+    if (items.length === 0) return empty;
+
+    // Priorizar siempre manga serializado (format === 'MANGA') con mayor popularidad sobre one-shots o spin-offs
+    const sorted = [...items].sort((a, b) => {
+      const aManga = a.format === 'MANGA' ? 1 : 0;
+      const bManga = b.format === 'MANGA' ? 1 : 0;
+      if (bManga !== aManga) return bManga - aManga;
+      return (b.popularity || 0) - (a.popularity || 0);
+    });
+    const media = sorted[0];
+
+    const alts = [
+      media.title?.english,
+      media.title?.romaji,
+      media.title?.native,
+      ...(media.synonyms || []).slice(0, 3),
+    ].filter((t): t is string => typeof t === 'string' && t.trim().length > 1);
+
+    const coverUrl = media.coverImage?.extraLarge || media.coverImage?.large || null;
+    console.debug(
+      '[coverService][AniList] Elegido:',
+      media.title?.romaji || media.title?.english,
+      '| format:',
+      media.format,
+      '| coverUrl:',
+      coverUrl
+    );
+    const synopsis = media.description
+      ? media.description.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+      : null;
+
+    return {
+      canonicalTitle: media.title?.romaji || media.title?.english || null,
+      alternateTitles: Array.from(new Set(alts)),
+      coverUrl,
+      synopsis,
+      source: coverUrl ? 'anilist' : null,
+    };
+  } catch (err) {
+    if (isExternalAbort(err, signal)) throw err;
+    console.debug('[coverService][AniList] Fallo de red/timeout:', err);
+    return empty;
+  }
+}
+
+function scoreMangaDexCandidate(
+  item: {
+    attributes?: {
+      title?: Record<string, string>;
+      altTitles?: Array<Record<string, string>>;
+      originalLanguage?: string;
+      publicationDemographic?: string | null;
+    };
+  },
+  targets: string[]
+): number {
+  const mainTitles = Object.values(item.attributes?.title || {}).map(normalizeText);
+  const allTitles = [
+    ...mainTitles,
+    ...(item.attributes?.altTitles || []).flatMap((alt) => Object.values(alt)).map(normalizeText),
+  ];
+  const normTargets = targets.map(normalizeText).filter(Boolean);
+
+  let score = 0;
+  for (const target of normTargets) {
+    if (mainTitles.some((t) => t === target)) score += 120;
+    else if (allTitles.some((t) => t === target)) score += 90;
+    else {
+      const words = target.split(' ').filter((w) => w.length >= 3);
+      if (words.length > 0 && allTitles.some((t) => words.every((w) => t.includes(w)))) {
+        score += 45;
+      }
+    }
+  }
+  const joined = mainTitles.join(' ');
+  if (
+    joined.includes('doujin') ||
+    joined.includes('anthology') ||
+    joined.includes('fan colored') ||
+    joined.includes('oneshot')
+  ) {
+    score -= 80;
+  }
+  if (item.attributes?.originalLanguage === 'ja') score += 20;
+  if (item.attributes?.publicationDemographic) score += 10;
+  return score;
+}
+
+async function resolveMangaDexExactVolumeCover(
+  candidates: string[],
+  targetVol: number,
+  signal?: AbortSignal
+): Promise<string | null> {
+  for (const title of candidates.slice(0, 2)) {
+    try {
+      const searchUrl =
+        `https://api.mangadex.org/manga?title=${encodeURIComponent(title)}` +
+        `&limit=6&order[relevance]=desc` +
+        `&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica`;
+      console.debug('[coverService][MangaDex] Consultando serie:', searchUrl);
+      const res = await fetchWithTimeoutAndSignal(searchUrl, {}, signal);
+      if (!res.ok) {
+        console.debug('[coverService][MangaDex] Error HTTP serie:', res.status);
+        continue;
+      }
+      const json = (await res.json()) as { data?: Array<any> };
+      const items = json?.data || [];
+      console.debug('[coverService][MangaDex] Series encontradas:', items.length);
+      if (items.length === 0) continue;
+
+      const sorted = [...items].sort(
+        (a, b) => scoreMangaDexCandidate(b, candidates) - scoreMangaDexCandidate(a, candidates)
+      );
+      const mangaId = sorted[0]?.id;
+      if (!mangaId) continue;
+
+      const offset = targetVol > 90 ? Math.floor((targetVol - 1) / 90) * 90 : 0;
+      const coverListUrl = `https://api.mangadex.org/cover?manga[]=${mangaId}&limit=100&offset=${offset}&order[volume]=asc`;
+      console.debug('[coverService][MangaDex] Consultando portadas:', coverListUrl);
+      const covRes = await fetchWithTimeoutAndSignal(coverListUrl, {}, signal);
+      if (!covRes.ok) continue;
+      const covJson = (await covRes.json()) as { data?: Array<any> };
+      const allCovers = covJson?.data || [];
+      const exactMatches = allCovers.filter((c) => {
+        const rawVol = (c?.attributes?.volume || '').trim();
+        const numVol = Number(rawVol);
+        return (
+          Boolean(c?.attributes?.fileName) &&
+          (rawVol === String(targetVol) || (rawVol !== '' && Number.isFinite(numVol) && numVol === targetVol))
+        );
+      });
+      console.debug(
+        `[coverService][MangaDex] Portadas totales: ${allCovers.length} | coincidencias tomo ${targetVol}: ${exactMatches.length}`
+      );
+      if (exactMatches.length > 0) {
+        const preferred =
+          exactMatches.find((c) => c.attributes?.locale === 'es') ||
+          exactMatches.find((c) => c.attributes?.locale === 'en') ||
+          exactMatches.find((c) => c.attributes?.locale === 'ja') ||
+          exactMatches[0];
+        const fileName = preferred?.attributes?.fileName;
+        if (fileName) {
+          const finalUrl = `https://uploads.mangadex.org/covers/${mangaId}/${fileName}.512.jpg`;
+          console.debug(
+            '[coverService][MangaDex] Elegida portada tomo exacto:',
+            finalUrl,
+            '| locale:',
+            preferred?.attributes?.locale
+          );
+          return finalUrl;
+        }
+      }
+    } catch (err) {
+      if (isExternalAbort(err, signal)) throw err;
+      console.debug('[coverService][MangaDex] Fallo de red/timeout:', err);
+    }
+  }
+  return null;
+}
+
+async function fetchJikanSeriesCover(title: string, signal?: AbortSignal): Promise<string | null> {
+  const jikanUrl = `https://api.jikan.moe/v4/manga?q=${encodeURIComponent(title)}&limit=2`;
+  console.debug('[coverService][Jikan] Consultando:', jikanUrl);
+  try {
+    const res = await fetchWithTimeoutAndSignal(jikanUrl, {}, signal);
+    if (!res.ok) {
+      console.debug('[coverService][Jikan] Error HTTP:', res.status);
+      return null;
+    }
+    const json = (await res.json()) as {
+      data?: Array<{
+        title?: string;
+        images?: {
+          webp?: { large_image_url?: string; image_url?: string };
+          jpg?: { large_image_url?: string; image_url?: string };
+        };
+      }>;
+    };
+    const list = json?.data || [];
+    console.debug('[coverService][Jikan] Resultados:', list.length);
+    const imgs = list[0]?.images;
+    const chosen =
+      imgs?.webp?.large_image_url ||
+      imgs?.jpg?.large_image_url ||
+      imgs?.webp?.image_url ||
+      imgs?.jpg?.image_url ||
+      null;
+    console.debug('[coverService][Jikan] Elegido:', list[0]?.title, '| url:', chosen);
+    return chosen;
+  } catch (err) {
+    if (isExternalAbort(err, signal)) throw err;
+    console.debug('[coverService][Jikan] Fallo de red/timeout:', err);
+    return null;
+  }
+}
+
+interface CachedEntry {
+  coverUrl: string;
+  fallbackUrls?: string[];
+  source: CoverSourceType;
+  isExactVolume: boolean;
+  isSeriesFallback: boolean;
+  isbn: string | null;
+  bookTitle: string | null;
+  canonicalTitle: string | null;
+  timestamp: number;
+}
+
+function buildCacheKey(normalizedSeries: string, vol: number | null): string {
+  return `${CACHE_KEY_PREFIX}${normalizedSeries}|${vol !== null ? vol : 'serie'}`;
+}
+
+function readCoverCache(key: string): CachedEntry | null {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedEntry;
+    if (
+      parsed &&
+      parsed.isExactVolume === true &&
+      parsed.coverUrl &&
+      !parsed.coverUrl.startsWith('data:') &&
+      parsed.timestamp &&
+      Date.now() - parsed.timestamp < CACHE_TTL_MS
+    ) {
+      console.debug('[coverService][Cache] Hit exacto:', key, '->', parsed.coverUrl);
+      return parsed;
+    }
+  } catch {
+    // Ignorar errores de almacenamiento
+  }
+  return null;
+}
+
+function writeCoverCache(key: string, entry: CachedEntry): void {
+  if (!entry.isExactVolume || !entry.coverUrl || entry.coverUrl.startsWith('data:')) {
+    console.debug('[coverService][Cache] Omitido (no es tomo exacto o es placeholder):', key);
+    return;
+  }
+  try {
+    localStorage.setItem(key, JSON.stringify(entry));
+    console.debug('[coverService][Cache] Guardado tomo exacto:', key, '->', entry.coverUrl);
+  } catch {
+    // Ignorar errores de cuota
+  }
+}
+
+/**
+ * PASO 3 — Cadena completa de fuentes con fallback para portada exacta de tomo:
+ * 1. Google Books API (`langRestrict=es` + `intitle:"{serie}" {tomo}` + regex tomo exacto)
+ * 2. Open Library por ISBN (`covers.openlibrary.org/b/isbn/{ISBN}-L.jpg?default=false`)
+ * 3. Segunda búsqueda en Google Books sin `langRestrict`, o con título en inglés/japonés (+ respaldo tomo exacto MangaDex)
+ * 4. Portada general de la serie (AniList o Jikan) marcada visualmente como `isSeriesFallback: true` (no se cachea)
+ * 5. Placeholder SVG estático con título y número de tomo (no se cachea)
+ */
+export async function fetchVolumeCover(
+  rawTitleOrQuery: string,
+  explicitVolume: number | null = null,
+  options: FetchCoverOptions = {}
+): Promise<VolumeCoverResult> {
+  const { signal, alternateTitles = [] } = options;
+  const parsed = parseQuery(rawTitleOrQuery);
+  const seriesTitle = parsed.seriesTitle || rawTitleOrQuery.trim();
+  const requestedVol = explicitVolume !== null ? explicitVolume : parsed.volumeNumber;
+  // Permite tomo 0 (ej. Jujutsu Kaisen 0); solo usa 1 cuando requestedVol sea null
+  const targetVol = requestedVol !== null ? requestedVol : 1;
+  const normalizedSeries = normalizeText(seriesTitle) || 'manga';
+  const cacheKey = buildCacheKey(normalizedSeries, requestedVol);
+  const placeholderUrl = generateStaticFallbackCover(seriesTitle, requestedVol);
+
+  // Caché localStorage por clave "serie|tomo"
+  const cached = readCoverCache(cacheKey);
+  if (cached) {
+    return {
+      coverUrl: cached.coverUrl,
+      fallbackUrls: [...(cached.fallbackUrls || []), placeholderUrl],
+      fallbackCoverUrl: cached.fallbackUrls?.[0] || placeholderUrl,
+      source: cached.source,
+      isExactVolume: cached.isExactVolume,
+      isSeriesFallback: cached.isSeriesFallback,
+      isbn: cached.isbn,
+      bookTitle: cached.bookTitle,
+      canonicalTitle: cached.canonicalTitle,
+      synopsis: null,
+      seriesTitle,
+      volumeNumber: requestedVol,
+    };
+  }
+
+  const baseCandidates = Array.from(new Set([seriesTitle, ...alternateTitles].filter(Boolean)));
+  let collectedIsbn: string | null = null;
+  let bookTitle: string | null = null;
+
+  // 1. Google Books API (ES)
+  const gbEs = await queryGoogleBooksExactVolume(
+    normalizedSeries,
+    targetVol,
+    baseCandidates,
+    'es',
+    signal
+  );
+  if (gbEs.isbn) collectedIsbn = gbEs.isbn;
+  if (gbEs.bookTitle) bookTitle = gbEs.bookTitle;
+
+  if (gbEs.coverUrl) {
+    const olFallback = collectedIsbn
+      ? `https://covers.openlibrary.org/b/isbn/${collectedIsbn}-L.jpg?default=false`
+      : null;
+    const fallbacks = [gbEs.fallbackZoom1, olFallback, placeholderUrl].filter(
+      (u): u is string => Boolean(u && u !== gbEs.coverUrl)
+    );
+
+    const result: VolumeCoverResult = {
+      coverUrl: gbEs.coverUrl,
+      fallbackUrls: fallbacks,
+      fallbackCoverUrl: fallbacks[0] || null,
+      source: 'google-books-es',
+      isExactVolume: true,
+      isSeriesFallback: false,
+      isbn: collectedIsbn,
+      bookTitle,
+      canonicalTitle: null,
+      synopsis: null,
+      seriesTitle,
+      volumeNumber: requestedVol,
+    };
+    writeCoverCache(cacheKey, {
+      coverUrl: result.coverUrl,
+      fallbackUrls: fallbacks.filter((u) => !u.startsWith('data:')),
+      source: result.source,
+      isExactVolume: true,
+      isSeriesFallback: false,
+      isbn: result.isbn,
+      bookTitle: result.bookTitle,
+      canonicalTitle: null,
+      timestamp: Date.now(),
+    });
+    return result;
+  }
+
+  // 2. Open Library por ISBN (si Paso 1 encontró ISBN o coincidencia en Open Library)
+  if (collectedIsbn) {
+    const olCover = await verifyOpenLibraryIsbnCover(collectedIsbn, signal);
+    if (olCover) {
+      const result: VolumeCoverResult = {
+        coverUrl: olCover,
+        fallbackUrls: [placeholderUrl],
+        fallbackCoverUrl: placeholderUrl,
+        source: 'open-library-isbn',
+        isExactVolume: true,
+        isSeriesFallback: false,
+        isbn: collectedIsbn,
+        bookTitle,
+        canonicalTitle: null,
+        synopsis: null,
+        seriesTitle,
+        volumeNumber: requestedVol,
+      };
+      writeCoverCache(cacheKey, {
+        coverUrl: result.coverUrl,
+        fallbackUrls: [],
+        source: result.source,
+        isExactVolume: true,
+        isSeriesFallback: false,
+        isbn: result.isbn,
+        bookTitle: result.bookTitle,
+        canonicalTitle: null,
+        timestamp: Date.now(),
+      });
+      return result;
+    }
+  }
+
+  // Consultamos AniList para tener variantes en inglés/romaji/japonés + portada general de respaldo (Paso 4)
+  const aniMeta = await fetchAniListSeriesMeta(seriesTitle, signal);
+  const allCandidates = Array.from(
+    new Set([...baseCandidates, ...aniMeta.alternateTitles].filter(Boolean))
+  );
+
+  // 3. Segunda búsqueda en Google Books sin langRestrict, y/o con serie en inglés/japonés
+  if (!gbEs.rateLimited) {
+    for (const variant of allCandidates.slice(0, 3)) {
+      const gbGlobal = await queryGoogleBooksExactVolume(
+        variant,
+        targetVol,
+        allCandidates,
+        null,
+        signal
+      );
+      if (gbGlobal.isbn && !collectedIsbn) collectedIsbn = gbGlobal.isbn;
+      if (gbGlobal.bookTitle && !bookTitle) bookTitle = gbGlobal.bookTitle;
+
+      if (gbGlobal.coverUrl) {
+        const seriesFallback = aniMeta.coverUrl;
+        const fallbacks = [
+          gbGlobal.fallbackZoom1,
+          collectedIsbn
+            ? `https://covers.openlibrary.org/b/isbn/${collectedIsbn}-L.jpg?default=false`
+            : null,
+          seriesFallback,
+          placeholderUrl,
+        ].filter((u): u is string => Boolean(u && u !== gbGlobal.coverUrl));
+
+        const result: VolumeCoverResult = {
+          coverUrl: gbGlobal.coverUrl,
+          fallbackUrls: fallbacks,
+          fallbackCoverUrl: fallbacks[0] || null,
+          source: 'google-books-global',
+          isExactVolume: true,
+          isSeriesFallback: false,
+          isbn: collectedIsbn,
+          bookTitle,
+          canonicalTitle: aniMeta.canonicalTitle,
+          synopsis: aniMeta.synopsis,
+          seriesTitle,
+          volumeNumber: requestedVol,
+        };
+        writeCoverCache(cacheKey, {
+          coverUrl: result.coverUrl,
+          fallbackUrls: fallbacks.filter((u) => !u.startsWith('data:')),
+          source: result.source,
+          isExactVolume: true,
+          isSeriesFallback: false,
+          isbn: result.isbn,
+          bookTitle: result.bookTitle,
+          canonicalTitle: result.canonicalTitle,
+          timestamp: Date.now(),
+        });
+        return result;
+      }
+
+      if (gbGlobal.isbn) {
+        const olGlobal = await verifyOpenLibraryIsbnCover(gbGlobal.isbn, signal);
+        if (olGlobal) {
+          const fallbacks = [aniMeta.coverUrl, placeholderUrl].filter(
+            (u): u is string => Boolean(u && u !== olGlobal)
+          );
+          const result: VolumeCoverResult = {
+            coverUrl: olGlobal,
+            fallbackUrls: fallbacks,
+            fallbackCoverUrl: fallbacks[0] || null,
+            source: 'open-library-isbn',
+            isExactVolume: true,
+            isSeriesFallback: false,
+            isbn: gbGlobal.isbn,
+            bookTitle,
+            canonicalTitle: aniMeta.canonicalTitle,
+            synopsis: aniMeta.synopsis,
+            seriesTitle,
+            volumeNumber: requestedVol,
+          };
+          writeCoverCache(cacheKey, {
+            coverUrl: result.coverUrl,
+            fallbackUrls: fallbacks.filter((u) => !u.startsWith('data:')),
+            source: result.source,
+            isExactVolume: true,
+            isSeriesFallback: false,
+            isbn: result.isbn,
+            bookTitle: result.bookTitle,
+            canonicalTitle: result.canonicalTitle,
+            timestamp: Date.now(),
+          });
+          return result;
+        }
+      }
+
+      if (gbGlobal.rateLimited) break;
+    }
+  }
+
+  // Intento adicional en Open Library por título+tomo para recuperar ISBN si Google Books no dio ISBN
+  if (!collectedIsbn) {
+    const olByTitle = await searchOpenLibraryIsbnByTitle(
+      seriesTitle,
+      targetVol,
+      allCandidates,
+      signal
+    );
+    if (olByTitle) {
+      const fallbacks = [aniMeta.coverUrl, placeholderUrl].filter(
+        (u): u is string => Boolean(u && u !== olByTitle)
+      );
+      const result: VolumeCoverResult = {
+        coverUrl: olByTitle,
+        fallbackUrls: fallbacks,
+        fallbackCoverUrl: fallbacks[0] || null,
+        source: 'open-library-isbn',
+        isExactVolume: true,
+        isSeriesFallback: false,
+        isbn: null,
+        bookTitle,
+        canonicalTitle: aniMeta.canonicalTitle,
+        synopsis: aniMeta.synopsis,
+        seriesTitle,
+        volumeNumber: requestedVol,
+      };
+      writeCoverCache(cacheKey, {
+        coverUrl: result.coverUrl,
+        fallbackUrls: fallbacks.filter((u) => !u.startsWith('data:')),
+        source: result.source,
+        isExactVolume: true,
+        isSeriesFallback: false,
+        isbn: null,
+        bookTitle: result.bookTitle,
+        canonicalTitle: result.canonicalTitle,
+        timestamp: Date.now(),
+      });
+      return result;
+    }
+  }
+
+  // Respaldo de tomo exacto en MangaDex antes de caer a portada general de la serie (útil cuando Google Books limita cuota 429)
+  const mdExactUrl = await resolveMangaDexExactVolumeCover(allCandidates, targetVol, signal);
+  if (mdExactUrl) {
+    const fallbacks = [aniMeta.coverUrl, placeholderUrl].filter(
+      (u): u is string => Boolean(u && u !== mdExactUrl)
+    );
+    const result: VolumeCoverResult = {
+      coverUrl: mdExactUrl,
+      fallbackUrls: fallbacks,
+      fallbackCoverUrl: fallbacks[0] || null,
+      source: 'mangadex',
+      isExactVolume: true,
+      isSeriesFallback: false,
+      isbn: collectedIsbn,
+      bookTitle: aniMeta.canonicalTitle || seriesTitle,
+      canonicalTitle: aniMeta.canonicalTitle,
+      synopsis: aniMeta.synopsis,
+      seriesTitle,
+      volumeNumber: requestedVol,
+    };
+    writeCoverCache(cacheKey, {
+      coverUrl: result.coverUrl,
+      fallbackUrls: fallbacks.filter((u) => !u.startsWith('data:')),
+      source: result.source,
+      isExactVolume: true,
+      isSeriesFallback: false,
+      isbn: result.isbn,
+      bookTitle: result.bookTitle,
+      canonicalTitle: result.canonicalTitle,
+      timestamp: Date.now(),
+    });
+    return result;
+  }
+
+  // 4. Portada general de la serie (AniList o Jikan) marcada visualmente si se pidió un tomo específico
+  const jikanUrl = !aniMeta.coverUrl
+    ? await fetchJikanSeriesCover(aniMeta.canonicalTitle || seriesTitle, signal)
+    : null;
+  const generalCover = aniMeta.coverUrl || jikanUrl;
+  const generalSource: CoverSourceType = aniMeta.coverUrl ? 'anilist' : jikanUrl ? 'jikan' : 'fallback';
+
+  if (generalCover) {
+    const isFallbackWarning = requestedVol !== null;
+    console.debug(
+      `[coverService][${generalSource}] Devolviendo portada general de serie (no se cachea):`,
+      generalCover,
+      '| isSeriesFallback:',
+      isFallbackWarning
+    );
+    return {
+      coverUrl: generalCover,
+      fallbackUrls: [placeholderUrl],
+      fallbackCoverUrl: placeholderUrl,
+      source: generalSource,
+      isExactVolume: false,
+      isSeriesFallback: isFallbackWarning,
+      isbn: collectedIsbn,
+      bookTitle: aniMeta.canonicalTitle || seriesTitle,
+      canonicalTitle: aniMeta.canonicalTitle,
+      synopsis: aniMeta.synopsis,
+      seriesTitle,
+      volumeNumber: requestedVol,
+    };
+  }
+
+  // 5. Imagen placeholder bonita con el título y el número de tomo si todo falla (no se cachea)
+  console.debug('[coverService][Fallback] Usando placeholder SVG para:', seriesTitle, 'tomo:', requestedVol);
+  return {
+    coverUrl: placeholderUrl,
+    fallbackUrls: [],
+    fallbackCoverUrl: null,
+    source: 'fallback',
+    isExactVolume: false,
+    isSeriesFallback: false,
+    isbn: null,
+    bookTitle: seriesTitle,
+    canonicalTitle: aniMeta.canonicalTitle,
+    synopsis: aniMeta.synopsis,
+    seriesTitle,
+    volumeNumber: requestedVol,
+  };
+}
+
+/**
+ * Helper con debounce de 400 ms y AbortController para búsquedas en tiempo real.
+ */
+export function createDebouncedVolumeCoverFetcher(delayMs = 400) {
+  let timer: ReturnType<typeof globalThis.setTimeout> | null = null;
+  let activeController: AbortController | null = null;
+
+  return {
+    fetch(
+      rawTitleOrQuery: string,
+      explicitVolume: number | null = null,
+      options: Omit<FetchCoverOptions, 'signal'> = {}
+    ): Promise<VolumeCoverResult | null> {
+      if (timer) globalThis.clearTimeout(timer);
+      activeController?.abort();
+
+      const controller = new AbortController();
+      activeController = controller;
+
+      return new Promise((resolve, reject) => {
+        timer = globalThis.setTimeout(async () => {
+          try {
+            const res = await fetchVolumeCover(rawTitleOrQuery, explicitVolume, {
+              ...options,
+              signal: controller.signal,
+            });
+            resolve(controller.signal.aborted ? null : res);
+          } catch (err) {
+            if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+              resolve(null);
+              return;
+            }
+            reject(err);
+          }
+        }, delayMs);
+      });
+    },
+    cancel() {
+      if (timer) globalThis.clearTimeout(timer);
+      activeController?.abort();
+    },
+  };
+}
+
+/**
+ * Alias de compatibilidad: devuelve directamente la URL resuelta.
+ */
+export async function fetchMangaCover(
+  tituloBase: string,
+  numeroTomo: number | null,
+  options?: FetchCoverOptions
+): Promise<string> {
+  const res = await fetchVolumeCover(tituloBase, numeroTomo, options);
+  return res.coverUrl;
 }

@@ -394,22 +394,33 @@ async function resolveAniListServerMeta(title: string): Promise<AniListServerMet
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         query:
-          'query($search:String){Media(search:$search,type:MANGA){title{romaji english} synonyms coverImage{extraLarge large}}}',
+          'query($search:String){Page(perPage:6){media(search:$search,type:MANGA,sort:[SEARCH_MATCH,POPULARITY_DESC]){format popularity title{romaji english} synonyms coverImage{extraLarge large}}}}',
         variables: { search: title },
       }),
     });
     if (!res.ok) return empty;
     const json = (await res.json()) as {
       data?: {
-        Media?: {
-          title?: { romaji?: string; english?: string };
-          synonyms?: string[];
-          coverImage?: { extraLarge?: string; large?: string };
+        Page?: {
+          media?: Array<{
+            format?: string;
+            popularity?: number;
+            title?: { romaji?: string; english?: string };
+            synonyms?: string[];
+            coverImage?: { extraLarge?: string; large?: string };
+          }>;
         };
       };
     };
-    const media = json?.data?.Media;
-    if (!media) return empty;
+    const items = json?.data?.Page?.media || [];
+    if (items.length === 0) return empty;
+    const sorted = [...items].sort((a, b) => {
+      const aManga = a.format === 'MANGA' ? 1 : 0;
+      const bManga = b.format === 'MANGA' ? 1 : 0;
+      if (bManga !== aManga) return bManga - aManga;
+      return (b.popularity || 0) - (a.popularity || 0);
+    });
+    const media = sorted[0];
     const candidateTitles = [
       media.title?.romaji,
       media.title?.english,

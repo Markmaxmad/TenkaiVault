@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -114,18 +114,22 @@ export function SearchResultsSection({
   const [budgetFilter, setBudgetFilter] = useState<BudgetFilter>('all');
   const [sortOrder, setSortOrder] = useState<ResultsSortOrder>('relevance');
   const [brokenCovers, setBrokenCovers] = useState<Record<string, boolean>>({});
+  const [coverAttemptMap, setCoverAttemptMap] = useState<Record<string, number>>({});
 
   // Estado del complemento externo (Google Search / Gemini solo manga)
   const [externalResult, setExternalResult] = useState<MangaSearchResult | null>(null);
   const [externalLoading, setExternalLoading] = useState(false);
   const [externalError, setExternalError] = useState<string | null>(null);
+  const externalAbortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
+    externalAbortRef.current?.abort();
     setActiveFilter('Todos');
     setFormatFilter('Todos');
     setBudgetFilter('all');
     setSortOrder('relevance');
     setBrokenCovers({});
+    setCoverAttemptMap({});
     setExternalResult(null);
     setExternalError(null);
     setExternalLoading(false);
@@ -134,18 +138,30 @@ export function SearchResultsSection({
   const runExternalSearch = async (targetQuery: string) => {
     const clean = targetQuery.trim();
     if (!clean) return;
+    externalAbortRef.current?.abort();
+    const controller = new AbortController();
+    externalAbortRef.current = controller;
+
     setExternalLoading(true);
     setExternalError(null);
     setBrokenCovers({});
+    setCoverAttemptMap({});
     try {
-      const res = await searchMangaWithGoogle(clean, region);
-      setExternalResult(res);
-    } catch {
+      const res = await searchMangaWithGoogle(clean, region, controller.signal);
+      if (!controller.signal.aborted) {
+        setExternalResult(res);
+      }
+    } catch (err) {
+      if (controller.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+        return;
+      }
       setExternalError(
         'No se pudo completar la consulta externa. Revisa tu conexión o corrige la búsqueda.'
       );
     } finally {
-      setExternalLoading(false);
+      if (!controller.signal.aborted) {
+        setExternalLoading(false);
+      }
     }
   };
 
@@ -153,6 +169,9 @@ export function SearchResultsSection({
     if (externalSearchNonce > 0 && outcome.status === 'no_match' && query.trim().length >= 2) {
       void runExternalSearch(query);
     }
+    return () => {
+      externalAbortRef.current?.abort();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [externalSearchNonce, outcome.status, query, region]);
 
@@ -600,48 +619,66 @@ export function SearchResultsSection({
 
                 {externalResult.results.map((item) => {
                   const isSaved = savedIds.includes(item.id);
-                  const primaryCover = item.coverUrl || item.fallbackCoverUrl;
-                  const coverBroken = brokenCovers[item.id];
-                  const activeCover =
-                    brokenCovers[`${item.id}-primary`] && item.fallbackCoverUrl
-                      ? item.fallbackCoverUrl
-                      : primaryCover;
+                  const placeholderSvg = generateStaticFallbackCover(
+                    item.seriesTitle,
+                    item.volumeNumber
+                  );
+                  const coverChain = Array.from(
+                    new Set(
+                      [
+                        item.coverUrl,
+                        ...(item.fallbackCoverUrls || []),
+                        item.fallbackCoverUrl,
+                        placeholderSvg,
+                      ].filter((u): u is string => Boolean(u && u.trim()))
+                    )
+                  );
+                  const attemptIdx = coverAttemptMap[item.id] ?? 0;
+                  const activeCover = coverChain[attemptIdx] || placeholderSvg;
+                  const isUsingPlaceholder = activeCover === placeholderSvg;
+
                   return (
                     <article
                       key={item.id}
                       className="group relative grid grid-cols-1 gap-5 overflow-hidden rounded-2xl border border-white/10 bg-[#0B0B14]/85 p-4 transition-[transform,border-color,background-color,box-shadow] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-0.5 hover:border-violet-400/45 hover:bg-[#141326] hover:shadow-[0_14px_32px_-10px_rgba(124,58,237,0.3),0_0_0_1px_rgba(167,139,250,0.14)] motion-reduce:hover:translate-y-0 sm:p-5 lg:grid-cols-[160px_1fr]"
                     >
                       <div className="mx-auto w-36 lg:mx-0 lg:w-full">
-                        {activeCover && !coverBroken ? (
+                        <div className="relative overflow-hidden rounded-xl border border-white/15 bg-[#131324] shadow-md">
                           <img
                             src={activeCover}
                             alt={`Portada de ${item.seriesTitle}${item.volumeNumber ? ` Tomo #${item.volumeNumber}` : ''}`}
                             referrerPolicy="no-referrer"
                             loading="lazy"
                             decoding="async"
-                            onError={() => {
+                            onLoad={(e) => {
+                              const { naturalWidth, naturalHeight } = e.currentTarget;
                               if (
-                                activeCover === item.coverUrl &&
-                                item.fallbackCoverUrl &&
-                                item.fallbackCoverUrl !== item.coverUrl
+                                !activeCover.startsWith('data:') &&
+                                (naturalWidth < 100 || naturalHeight < 100) &&
+                                attemptIdx + 1 < coverChain.length
                               ) {
-                                setBrokenCovers((prev) => ({
+                                setCoverAttemptMap((prev) => ({
                                   ...prev,
-                                  [`${item.id}-primary`]: true,
+                                  [item.id]: attemptIdx + 1,
                                 }));
-                              } else {
-                                setBrokenCovers((prev) => ({ ...prev, [item.id]: true }));
                               }
                             }}
-                            className="aspect-[2/3] w-full rounded-xl border border-white/15 object-cover shadow-md"
+                            onError={() => {
+                              if (attemptIdx + 1 < coverChain.length) {
+                                setCoverAttemptMap((prev) => ({
+                                  ...prev,
+                                  [item.id]: attemptIdx + 1,
+                                }));
+                              }
+                            }}
+                            className="aspect-[2/3] w-full object-cover"
                           />
-                        ) : (
-                          <img
-                            src={generateStaticFallbackCover(item.seriesTitle, item.volumeNumber)}
-                            alt={`Portada de ${item.seriesTitle}`}
-                            className="aspect-[2/3] w-full rounded-xl border border-violet-400/30 object-cover shadow-md"
-                          />
-                        )}
+                          {item.isSeriesCoverFallback && !isUsingPlaceholder && (
+                            <span className="absolute inset-x-1.5 bottom-1.5 rounded-md border border-amber-400/45 bg-black/80 px-1.5 py-0.5 text-center text-[10px] font-semibold text-amber-200 backdrop-blur-md">
+                              Portada de la serie, no del tomo
+                            </span>
+                          )}
+                        </div>
 
                         <button
                           type="button"

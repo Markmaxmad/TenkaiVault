@@ -1,5 +1,6 @@
 import { SERIES_ALIASES, SERIES_METADATA } from '../data/mangas.js';
 import { MangaItem, SeriesMetadata } from '../types/manga';
+import { parseQuery } from '../services/coverService';
 
 const STOPWORDS = new Set([
   'el',
@@ -75,32 +76,13 @@ export interface ParsedQuery {
  */
 export function parseSearchQuery(rawQuery: string): ParsedQuery {
   const trimmed = rawQuery.trim();
-  let working = trimmed;
-  let requestedVolume: number | null = null;
-
-  const explicitVol = working.match(
-    /(?:\b(?:vol(?:umen)?|tomo|t\.?|n[úu]m(?:ero)?)\s*\.?\s*#?|#)\s*(\d{1,3})\b/i
-  );
-  if (explicitVol) {
-    requestedVolume = Number(explicitVol[1]);
-    working = working.replace(explicitVol[0], ' ');
-  } else {
-    const trailingNum = working.match(/\b(\d{1,3})\s*$/);
-    if (trailingNum && working.replace(trailingNum[0], '').trim().length >= 2) {
-      requestedVolume = Number(trailingNum[1]);
-      working = working.replace(trailingNum[0], ' ');
-    }
-  }
-
-  const seriesQuery = normalizeText(
-    working.replace(/\b(manga|comic|precio|comprar|edicion)\b/gi, ' ')
-  );
+  const parsed = parseQuery(trimmed);
 
   return {
     rawQuery: trimmed,
     normalizedFull: normalizeText(trimmed),
-    seriesQuery: seriesQuery || normalizeText(trimmed),
-    requestedVolume,
+    seriesQuery: parsed.serie || normalizeText(trimmed),
+    requestedVolume: parsed.tomo,
   };
 }
 
