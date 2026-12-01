@@ -6,6 +6,7 @@ import {
   RegionCode,
 } from '../types/manga';
 import { parseSearchQuery } from '../lib/mangaSearch';
+import { fetchVolumeCover } from './coverService';
 
 const REGION_MAP = REGIONS as Record<
   RegionCode,
@@ -102,6 +103,20 @@ function buildStoreSearchLinks(
   ];
 }
 
+async function fetchWithTimeout(
+  url: string,
+  init?: RequestInit,
+  timeoutMs = 3800
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
 async function fetchExternalSeriesMeta(
   seriesTitle: string
 ): Promise<{ coverUrl: string | null; synopsis: string | null }> {
@@ -109,8 +124,8 @@ async function fetchExternalSeriesMeta(
   let synopsis: string | null = null;
 
   try {
-    const res = await fetch(
-      `https://api.tenrai.org/v1/manga?q=${encodeURIComponent(seriesTitle)}&limit=1`
+    const res = await fetchWithTimeout(
+      `https://api.jikan.moe/v4/manga?q=${encodeURIComponent(seriesTitle)}&limit=1`
     );
     if (res.ok) {
       const json = (await res.json()) as {
@@ -132,37 +147,42 @@ async function fetchExternalSeriesMeta(
     // Fallback below
   }
 
-  try {
-    const res = await fetch('https://graphql.anilist.co', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        query:
-          'query($search:String){Media(search:$search,type:MANGA){description(asHtml:false) coverImage{extraLarge large}}}',
-        variables: { search: seriesTitle },
-      }),
-    });
-    if (res.ok) {
-      const json = (await res.json()) as {
-        data?: {
-          Media?: {
-            description?: string;
-            coverImage?: { extraLarge?: string; large?: string };
+  if (!coverUrl || !synopsis) {
+    try {
+      const res = await fetchWithTimeout('https://graphql.anilist.co', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query:
+            'query($search:String){Media(search:$search,type:MANGA){description(asHtml:false) coverImage{extraLarge large}}}',
+          variables: { search: seriesTitle },
+        }),
+      });
+      if (res.ok) {
+        const json = (await res.json()) as {
+          data?: {
+            Media?: {
+              description?: string;
+              coverImage?: { extraLarge?: string; large?: string };
+            };
           };
         };
-      };
-      if (!coverUrl) {
-        coverUrl =
-          json?.data?.Media?.coverImage?.extraLarge ||
-          json?.data?.Media?.coverImage?.large ||
-          null;
+        if (!coverUrl) {
+          coverUrl =
+            json?.data?.Media?.coverImage?.extraLarge ||
+            json?.data?.Media?.coverImage?.large ||
+            null;
+        }
+        if (!synopsis && json?.data?.Media?.description) {
+          synopsis = json.data.Media.description
+            .replace(/<[^>]+>/g, '')
+            .replace(/\s+/g, ' ')
+            .trim();
+        }
       }
-      if (!synopsis && json?.data?.Media?.description) {
-        synopsis = json.data.Media.description.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
-      }
+    } catch {
+      // Ignore
     }
-  } catch {
-    // Ignore
   }
 
   return { coverUrl, synopsis };
@@ -181,18 +201,34 @@ async function buildExternalFallback(
     .map((w) => (w ? w[0].toUpperCase() + w.slice(1) : ''))
     .join(' ');
 
-  const meta = await fetchExternalSeriesMeta(seriesQuery);
-  const coverUrl = serverCover?.coverUrl || meta.coverUrl;
-  const fallbackCoverUrl = serverCover?.fallbackCoverUrl || null;
+  const volCoverRes = await fetchVolumeCover(seriesQuery, requestedVolume);
+  const needsExtraMeta = !volCoverRes.synopsis || volCoverRes.source === 'fallback';
+  const meta = needsExtraMeta
+    ? await fetchExternalSeriesMeta(volCoverRes.canonicalTitle || seriesQuery)
+    : { coverUrl: null, synopsis: null };
+
+  const realVolumeCover = volCoverRes.source !== 'fallback' ? volCoverRes.coverUrl : null;
+  const candidatePool = [
+    serverCover?.coverUrl,
+    realVolumeCover,
+    serverCover?.fallbackCoverUrl,
+    volCoverRes.fallbackCoverUrl,
+    meta.coverUrl,
+  ].filter((u): u is string => Boolean(u && !u.startsWith('data:')));
+
+  const coverUrl = candidatePool[0] || volCoverRes.coverUrl;
+  const fallbackCoverUrl = candidatePool.find((u) => u !== coverUrl) || null;
+  const displayTitle = volCoverRes.canonicalTitle || formattedTitle;
   const stores = buildStoreSearchLinks(formattedTitle, requestedVolume, region);
 
-  const briefDescription = meta.synopsis
-    ? `${meta.synopsis.slice(0, 260)}${meta.synopsis.length > 260 ? '…' : ''}`
+  const rawSynopsis = volCoverRes.synopsis || meta.synopsis;
+  const briefDescription = rawSynopsis
+    ? `${rawSynopsis.slice(0, 260)}${rawSynopsis.length > 260 ? '…' : ''}`
     : `Este título aún no está en el catálogo verificado de Tenkai Vault. Consulta su disponibilidad y ediciones en librerías de ${regionCfg.label}.`;
 
   const card: GroundedMangaResult = {
     id: `ext-${seriesQuery.replace(/[^a-z0-9]+/g, '-')}-${requestedVolume ?? 'serie'}`,
-    seriesTitle: formattedTitle,
+    seriesTitle: displayTitle,
     volumeNumber: requestedVolume,
     volumeLabel: requestedVolume ? `Tomo #${requestedVolume}` : 'Edición por confirmar en tienda',
     author: 'No verificado en catálogo local',

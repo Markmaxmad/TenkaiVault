@@ -140,13 +140,13 @@ export function MangaDetailView({
     async function loadCover() {
       if (!activeItem) return;
       const res = await fetchVolumeCover(series.seriesTitle, activeItem.volumeNumber);
-      if (!isCancelled && res.coverUrl) {
+      if (!isCancelled && res.source !== 'fallback' && res.coverUrl) {
         setVolumeCoverUrl(res.coverUrl);
       } else if (!isCancelled) {
         setVolumeCoverUrl(null);
       }
     }
-    loadCover();
+    void loadCover();
     return () => {
       isCancelled = true;
     };
@@ -645,25 +645,50 @@ export function MangaDetailView({
             )}
 
             {missingVolResult && missingVolResult.results[0] && (
-              <div className="mt-3 rounded-xl border border-violet-400/30 bg-[#15132B] p-4 text-xs">
-                <p className="font-bold text-white">
-                  {missingVolResult.results[0].seriesTitle} —{' '}
-                  {missingVolResult.results[0].volumeLabel}
-                </p>
-                <p className="mt-1 text-gray-300">{missingVolResult.results[0].synopsis}</p>
-                <div className="mt-2.5 flex flex-wrap gap-2">
-                  {missingVolResult.results[0].stores.map((st) => (
-                    <a
-                      key={st.store}
-                      href={st.buyUrl}
-                      target="_blank"
-                      rel="sponsored noopener noreferrer"
-                      className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 font-semibold text-violet-200 hover:border-violet-400/50 hover:text-white"
-                    >
-                      <span>{st.store}</span>
-                      <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-                    </a>
-                  ))}
+              <div className="mt-3 flex flex-col gap-4 rounded-xl border border-violet-400/30 bg-[#15132B] p-4 text-xs sm:flex-row sm:items-start">
+                {(missingVolResult.results[0].coverUrl || missingVolResult.results[0].fallbackCoverUrl) && (
+                  <img
+                    src={
+                      missingVolResult.results[0].coverUrl ||
+                      missingVolResult.results[0].fallbackCoverUrl ||
+                      ''
+                    }
+                    alt={`Portada de ${missingVolResult.results[0].seriesTitle} ${missingVolResult.results[0].volumeLabel}`}
+                    referrerPolicy="no-referrer"
+                    loading="lazy"
+                    decoding="async"
+                    onError={(e) => {
+                      const img = e.currentTarget;
+                      const fallback = missingVolResult.results[0].fallbackCoverUrl;
+                      if (fallback && img.src !== fallback) {
+                        img.src = fallback;
+                      } else {
+                        img.style.display = 'none';
+                      }
+                    }}
+                    className="aspect-[2/3] w-20 shrink-0 rounded-lg border border-white/15 object-cover shadow-md"
+                  />
+                )}
+                <div className="min-w-0 flex-1">
+                  <p className="font-bold text-white">
+                    {missingVolResult.results[0].seriesTitle} —{' '}
+                    {missingVolResult.results[0].volumeLabel}
+                  </p>
+                  <p className="mt-1 text-gray-300">{missingVolResult.results[0].synopsis}</p>
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    {missingVolResult.results[0].stores.map((st) => (
+                      <a
+                        key={st.store}
+                        href={st.buyUrl}
+                        target="_blank"
+                        rel="sponsored noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 font-semibold text-violet-200 hover:border-violet-400/50 hover:text-white"
+                      >
+                        <span>{st.store}</span>
+                        <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                      </a>
+                    ))}
+                  </div>
                 </div>
               </div>
             )}

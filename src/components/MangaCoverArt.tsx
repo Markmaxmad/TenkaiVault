@@ -54,6 +54,7 @@ export function MangaCoverArt({
           alt={`Portada de ${manga.title} (${manga.volumeLabel})`}
           referrerPolicy="no-referrer"
           loading="lazy"
+          decoding="async"
           onError={handleImageError}
           className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
         />

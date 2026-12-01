@@ -21,6 +21,7 @@ import {
   matchesFormatFilter,
 } from '../data/mangas.js';
 import { SeriesGroup, searchMangaCatalog } from '../lib/mangaSearch';
+import { generateStaticFallbackCover } from '../services/coverService';
 import { searchMangaWithGoogle } from '../services/geminiSearch';
 import {
   BudgetFilter,
@@ -124,6 +125,7 @@ export function SearchResultsSection({
     setFormatFilter('Todos');
     setBudgetFilter('all');
     setSortOrder('relevance');
+    setBrokenCovers({});
     setExternalResult(null);
     setExternalError(null);
     setExternalLoading(false);
@@ -134,6 +136,7 @@ export function SearchResultsSection({
     if (!clean) return;
     setExternalLoading(true);
     setExternalError(null);
+    setBrokenCovers({});
     try {
       const res = await searchMangaWithGoogle(clean, region);
       setExternalResult(res);
@@ -413,6 +416,8 @@ export function SearchResultsSection({
                         src={coverSrc}
                         alt={`Portada de ${series.seriesTitle}`}
                         referrerPolicy="no-referrer"
+                        loading="lazy"
+                        decoding="async"
                         onError={() =>
                           setBrokenCovers((prev) => ({ ...prev, [series.seriesId]: true }))
                         }
@@ -610,8 +615,10 @@ export function SearchResultsSection({
                         {activeCover && !coverBroken ? (
                           <img
                             src={activeCover}
-                            alt={`Portada de ${item.seriesTitle}`}
+                            alt={`Portada de ${item.seriesTitle}${item.volumeNumber ? ` Tomo #${item.volumeNumber}` : ''}`}
                             referrerPolicy="no-referrer"
+                            loading="lazy"
+                            decoding="async"
                             onError={() => {
                               if (
                                 activeCover === item.coverUrl &&
@@ -629,9 +636,11 @@ export function SearchResultsSection({
                             className="aspect-[2/3] w-full rounded-xl border border-white/15 object-cover shadow-md"
                           />
                         ) : (
-                          <div className="flex aspect-[2/3] w-full flex-col items-center justify-center rounded-xl border border-violet-400/30 bg-gradient-to-br from-[#231942] to-[#0B0B14] p-3 text-center text-xs font-bold text-violet-200">
-                            <span>{item.seriesTitle}</span>
-                          </div>
+                          <img
+                            src={generateStaticFallbackCover(item.seriesTitle, item.volumeNumber)}
+                            alt={`Portada de ${item.seriesTitle}`}
+                            className="aspect-[2/3] w-full rounded-xl border border-violet-400/30 object-cover shadow-md"
+                          />
                         )}
 
                         <button

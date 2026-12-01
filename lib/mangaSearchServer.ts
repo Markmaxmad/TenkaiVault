@@ -121,9 +121,80 @@ async function fetchWithTimeout(url: string, init?: RequestInit, timeoutMs = 420
   }
 }
 
+interface AniListServerMeta {
+  canonicalTitle: string | null;
+  candidateTitles: string[];
+  coverUrl: string | null;
+}
+
+function normalizeServerMatchText(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function scoreServerMangaDexItem(
+  item: {
+    attributes?: {
+      title?: Record<string, string>;
+      altTitles?: Array<Record<string, string>>;
+      originalLanguage?: string;
+      publicationDemographic?: string | null;
+    };
+  },
+  targets: string[]
+): number {
+  const allTitles = [
+    ...Object.values(item.attributes?.title || {}),
+    ...(item.attributes?.altTitles || []).flatMap((alt) => Object.values(alt)),
+  ].map(normalizeServerMatchText);
+
+  const mainTitles = Object.values(item.attributes?.title || {}).map(normalizeServerMatchText);
+  const normTargets = targets.map(normalizeServerMatchText).filter(Boolean);
+
+  let score = 0;
+
+  for (const target of normTargets) {
+    if (mainTitles.some((t) => t === target)) {
+      score += 120;
+    } else if (allTitles.some((t) => t === target)) {
+      score += 90;
+    } else {
+      const words = target.split(' ').filter((w) => w.length >= 3);
+      if (words.length > 0 && allTitles.some((t) => words.every((w) => t.includes(w)))) {
+        score += 45;
+      }
+    }
+  }
+
+  const joinedMain = mainTitles.join(' ');
+  const askedForSpecial = normTargets.some(
+    (t) => t.includes('doujin') || t.includes('anthology') || t.includes('colored')
+  );
+  if (
+    !askedForSpecial &&
+    (joinedMain.includes('doujin') ||
+      joinedMain.includes('anthology') ||
+      joinedMain.includes('fan colored') ||
+      joinedMain.includes('colored') ||
+      joinedMain.includes('oneshot'))
+  ) {
+    score -= 80;
+  }
+
+  if (item.attributes?.originalLanguage === 'ja') score += 20;
+  if (item.attributes?.publicationDemographic) score += 10;
+
+  return score;
+}
+
 /**
- * Busca la portada exacta del volumen en MangaDex (si hay volumeNumber),
- * y además obtiene la portada oficial de la serie en Tenrai API / Google Books como respaldo.
+ * Busca la portada exacta del volumen en MangaDex (usando resolución canónica de AniList),
+ * y obtiene portadas de Google Books, AniList y Jikan como respaldo.
  */
 async function resolveMangaCover(
   seriesTitle: string,
@@ -132,106 +203,164 @@ async function resolveMangaCover(
   const cleanTitle = seriesTitle.trim();
   if (!cleanTitle) return { coverUrl: null, fallbackCoverUrl: null };
 
-  const [mangadexUrl, tenraiUrl, anilistUrl] = await Promise.all([
-    resolveMangaDexCover(cleanTitle, volumeNumber),
-    resolveTenraiSeriesCover(cleanTitle),
-    resolveAniListCover(cleanTitle),
+  const aniMeta = await resolveAniListServerMeta(cleanTitle);
+  const candidateTitles = Array.from(
+    new Set([cleanTitle, ...aniMeta.candidateTitles].filter(Boolean))
+  );
+
+  const [mangadexUrl, jikanUrl, googleBooksUrl] = await Promise.all([
+    resolveMangaDexCover(candidateTitles, volumeNumber),
+    resolveJikanSeriesCover(aniMeta.canonicalTitle || cleanTitle),
+    resolveGoogleBooksServerCover(candidateTitles, volumeNumber),
   ]);
 
-  // Priorizar portada exacta de tomo (MangaDex) y dejar Tenrai / AniList como fallback seguro
-  const primary = mangadexUrl || tenraiUrl || anilistUrl;
-  const fallback = anilistUrl || tenraiUrl || mangadexUrl;
+  // Priorizar portada exacta de tomo (MangaDex) y dejar AniList / Jikan / Google Books como fallback seguro
+  const ordered = [mangadexUrl, googleBooksUrl, aniMeta.coverUrl, jikanUrl]
+    .map((u) => sanitizeUrl(u))
+    .filter((u): u is string => Boolean(u));
+
+  const primary = ordered[0] || null;
+  const fallback = ordered.find((u) => u !== primary) || null;
 
   return {
-    coverUrl: sanitizeUrl(primary),
-    fallbackCoverUrl: fallback !== primary ? sanitizeUrl(fallback) : null,
+    coverUrl: primary,
+    fallbackCoverUrl: fallback,
   };
 }
 
 async function resolveMangaDexCover(
-  title: string,
+  candidateTitles: string[],
   volumeNumber: number | null
 ): Promise<string | null> {
-  try {
-    const searchUrl = `https://api.mangadex.org/manga?title=${encodeURIComponent(
-      title
-    )}&limit=5&order[relevance]=desc&includes[]=cover_art`;
-    const res = await fetchWithTimeout(searchUrl);
-    if (!res.ok) return null;
-    const json = (await res.json()) as {
-      data?: Array<{
-        id: string;
-        attributes?: { title?: Record<string, string>; altTitles?: Array<Record<string, string>> };
-        relationships?: Array<{ type: string; attributes?: { fileName?: string } }>;
-      }>;
-    };
-    const items = json?.data;
-    if (!items || items.length === 0) return null;
-
-    const normalizedTarget = title.toLowerCase();
-    const bestMatch =
-      items.find((item) => {
-        const titles = [
-          ...Object.values(item.attributes?.title || {}),
-          ...(item.attributes?.altTitles || []).flatMap((alt) => Object.values(alt)),
-        ];
-        return titles.some((t) => t.toLowerCase() === normalizedTarget);
-      }) || items[0];
-
-    const mangaId = bestMatch.id;
-
-    // Si se pidió un tomo específico o queremos buscar portada del tomo
-    const targetVol = volumeNumber && volumeNumber > 0 ? String(volumeNumber) : '1';
-    const offset = volumeNumber && volumeNumber > 90 ? Math.floor((volumeNumber - 1) / 90) * 90 : 0;
-
-    const coversRes = await fetchWithTimeout(
-      `https://api.mangadex.org/cover?manga[]=${mangaId}&limit=100&offset=${offset}&order[volume]=asc`
-    );
-
-    if (coversRes.ok) {
-      const coversJson = (await coversRes.json()) as {
+  for (const title of candidateTitles.slice(0, 3)) {
+    try {
+      const searchUrl =
+        `https://api.mangadex.org/manga?title=${encodeURIComponent(title)}` +
+        `&limit=8&order[relevance]=desc` +
+        `&contentRating[]=safe&contentRating[]=suggestive&contentRating[]=erotica` +
+        `&includes[]=cover_art`;
+      const res = await fetchWithTimeout(searchUrl);
+      if (!res.ok) continue;
+      const json = (await res.json()) as {
         data?: Array<{
-          attributes?: { volume?: string | null; locale?: string | null; fileName?: string };
+          id: string;
+          attributes?: {
+            title?: Record<string, string>;
+            altTitles?: Array<Record<string, string>>;
+            originalLanguage?: string;
+            publicationDemographic?: string | null;
+          };
+          relationships?: Array<{ type: string; attributes?: { fileName?: string } }>;
         }>;
       };
-      const coverList = coversJson?.data || [];
+      const items = json?.data;
+      if (!items || items.length === 0) continue;
 
-      const exactMatches = coverList.filter(
-        (c) => (c.attributes?.volume || '').trim() === targetVol && c.attributes?.fileName
+      const sorted = [...items].sort(
+        (a, b) =>
+          scoreServerMangaDexItem(b, candidateTitles) - scoreServerMangaDexItem(a, candidateTitles)
+      );
+      const bestMatch = sorted[0];
+      const mangaId = bestMatch.id;
+
+      const targetVol = volumeNumber && volumeNumber > 0 ? volumeNumber : 1;
+      const offset = targetVol > 90 ? Math.floor((targetVol - 1) / 90) * 90 : 0;
+
+      const coversRes = await fetchWithTimeout(
+        `https://api.mangadex.org/cover?manga[]=${mangaId}&limit=100&offset=${offset}&order[volume]=asc`
       );
 
-      if (exactMatches.length > 0) {
-        const preferred =
-          exactMatches.find((c) => c.attributes?.locale === 'es') ||
-          exactMatches.find((c) => c.attributes?.locale === 'en') ||
-          exactMatches.find((c) => c.attributes?.locale === 'ja') ||
-          exactMatches[0];
-        const fileName = preferred.attributes?.fileName;
-        if (fileName) {
-          return `https://uploads.mangadex.org/covers/${mangaId}/${fileName}.512.jpg`;
+      if (coversRes.ok) {
+        const coversJson = (await coversRes.json()) as {
+          data?: Array<{
+            attributes?: { volume?: string | null; locale?: string | null; fileName?: string };
+          }>;
+        };
+        const coverList = coversJson?.data || [];
+
+        const exactMatches = coverList.filter((c) => {
+          const rawVol = (c.attributes?.volume || '').trim();
+          const numVol = Number(rawVol);
+          return (
+            Boolean(c.attributes?.fileName) &&
+            (rawVol === String(targetVol) || (Number.isFinite(numVol) && numVol === targetVol))
+          );
+        });
+
+        if (exactMatches.length > 0) {
+          const preferred =
+            exactMatches.find((c) => c.attributes?.locale === 'es') ||
+            exactMatches.find((c) => c.attributes?.locale === 'en') ||
+            exactMatches.find((c) => c.attributes?.locale === 'ja') ||
+            exactMatches[0];
+          const fileName = preferred.attributes?.fileName;
+          if (fileName) {
+            return `https://uploads.mangadex.org/covers/${mangaId}/${fileName}.512.jpg`;
+          }
+        }
+
+        if (!volumeNumber && coverList[0]?.attributes?.fileName) {
+          return `https://uploads.mangadex.org/covers/${mangaId}/${coverList[0].attributes.fileName}.512.jpg`;
         }
       }
 
-      if (!volumeNumber && coverList[0]?.attributes?.fileName) {
-        return `https://uploads.mangadex.org/covers/${mangaId}/${coverList[0].attributes.fileName}.512.jpg`;
+      const relCover = bestMatch.relationships?.find((r) => r.type === 'cover_art');
+      const relFile = relCover?.attributes?.fileName;
+      if (relFile) {
+        return `https://uploads.mangadex.org/covers/${mangaId}/${relFile}.512.jpg`;
       }
+    } catch {
+      // Continuar con siguiente título
     }
-
-    const relCover = bestMatch.relationships?.find((r) => r.type === 'cover_art');
-    const relFile = relCover?.attributes?.fileName;
-    if (relFile) {
-      return `https://uploads.mangadex.org/covers/${mangaId}/${relFile}.512.jpg`;
-    }
-    return null;
-  } catch {
-    return null;
   }
+  return null;
 }
 
-async function resolveTenraiSeriesCover(title: string): Promise<string | null> {
+async function resolveGoogleBooksServerCover(
+  candidateTitles: string[],
+  volumeNumber: number | null
+): Promise<string | null> {
+  const volStr = volumeNumber && volumeNumber > 0 ? `Vol ${volumeNumber}` : 'Vol 1';
+  for (const title of candidateTitles.slice(0, 2)) {
+    try {
+      const res = await fetchWithTimeout(
+        `https://www.googleapis.com/books/v1/volumes?q=${encodeURIComponent(
+          `${title} ${volStr} manga`
+        )}&maxResults=4`
+      );
+      if (!res.ok) return null;
+      const json = (await res.json()) as {
+        items?: Array<{
+          volumeInfo?: {
+            title?: string;
+            imageLinks?: {
+              large?: string;
+              medium?: string;
+              thumbnail?: string;
+            };
+          };
+        }>;
+      };
+      const items = json?.items || [];
+      const withImg = items.find((it) => it.volumeInfo?.imageLinks);
+      const raw =
+        withImg?.volumeInfo?.imageLinks?.large ||
+        withImg?.volumeInfo?.imageLinks?.medium ||
+        withImg?.volumeInfo?.imageLinks?.thumbnail;
+      if (raw) {
+        return raw.replace(/^http:\/\//i, 'https://').replace(/&edge=curl/g, '');
+      }
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+async function resolveJikanSeriesCover(title: string): Promise<string | null> {
   try {
     const res = await fetchWithTimeout(
-      `https://api.tenrai.org/v1/manga?q=${encodeURIComponent(title)}&limit=3`
+      `https://api.jikan.moe/v4/manga?q=${encodeURIComponent(title)}&limit=3`
     );
     if (!res.ok) return null;
     const json = (await res.json()) as {
@@ -257,32 +386,42 @@ async function resolveTenraiSeriesCover(title: string): Promise<string | null> {
   }
 }
 
-async function resolveAniListCover(title: string): Promise<string | null> {
+async function resolveAniListServerMeta(title: string): Promise<AniListServerMeta> {
+  const empty: AniListServerMeta = { canonicalTitle: null, candidateTitles: [], coverUrl: null };
   try {
     const res = await fetchWithTimeout('https://graphql.anilist.co', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         query:
-          'query($search:String){Media(search:$search,type:MANGA){coverImage{extraLarge large}}}',
+          'query($search:String){Media(search:$search,type:MANGA){title{romaji english} synonyms coverImage{extraLarge large}}}',
         variables: { search: title },
       }),
     });
-    if (!res.ok) return null;
+    if (!res.ok) return empty;
     const json = (await res.json()) as {
       data?: {
         Media?: {
+          title?: { romaji?: string; english?: string };
+          synonyms?: string[];
           coverImage?: { extraLarge?: string; large?: string };
         };
       };
     };
-    return (
-      json?.data?.Media?.coverImage?.extraLarge ||
-      json?.data?.Media?.coverImage?.large ||
-      null
-    );
+    const media = json?.data?.Media;
+    if (!media) return empty;
+    const candidateTitles = [
+      media.title?.romaji,
+      media.title?.english,
+      ...(media.synonyms || []).slice(0, 3),
+    ].filter((t): t is string => typeof t === 'string' && t.trim().length > 1);
+    return {
+      canonicalTitle: media.title?.romaji || media.title?.english || null,
+      candidateTitles: Array.from(new Set(candidateTitles)),
+      coverUrl: media.coverImage?.extraLarge || media.coverImage?.large || null,
+    };
   } catch {
-    return null;
+    return empty;
   }
 }
 

@@ -61,10 +61,6 @@ interface NavbarProps {
 
 const NAV_ITEMS: { key: NavSectionKey; label: string }[] = [
   { key: 'inicio', label: 'Inicio' },
-  { key: 'deportes', label: 'Deportes' },
-  { key: 'shonen', label: 'Shonen' },
-  { key: 'comedia-romantica', label: 'Comedia romántica' },
-  { key: 'seinen', label: 'Seinen' },
   { key: 'como-funciona', label: 'Cómo funciona' },
   { key: 'guias', label: 'Guías' },
 ];
@@ -285,12 +281,18 @@ export function Navbar({
     <div className="relative shrink-0">
       <button
         type="button"
-        onClick={() => setMenuOpen((prev) => !prev)}
+        onClick={() => {
+          setDropdownOpen(false);
+          setScopeOpen(false);
+          setMenuOpen((prev) => !prev);
+        }}
         aria-expanded={menuOpen}
         aria-controls={`${menuPopoverId}-${keySuffix}`}
         aria-label={menuOpen ? 'Cerrar menú de secciones' : 'Abrir menú de secciones'}
         title="Secciones"
-        className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-white/[0.04] text-gray-200 transition-colors hover:bg-white/10 hover:text-white shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+        className={`flex items-center justify-center border border-white/10 bg-white/[0.04] text-gray-200 transition-colors hover:bg-white/10 hover:text-white shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+          keySuffix === 'searchbar' ? 'h-11 w-11 rounded-xl' : 'h-9 w-9 rounded-lg'
+        }`}
       >
         {menuOpen ? (
           <X className="h-4 w-4" aria-hidden="true" />
@@ -303,7 +305,7 @@ export function Navbar({
         <nav
           id={`${menuPopoverId}-${keySuffix}`}
           aria-label="Navegación principal"
-          className="absolute right-0 top-full z-50 mt-2 w-56 rounded-xl border border-white/12 bg-[#121222]/98 p-1.5 shadow-2xl backdrop-blur-xl"
+          className="absolute left-0 top-full z-50 mt-2 w-56 rounded-xl border border-white/12 bg-[#121222]/98 p-1.5 shadow-2xl backdrop-blur-xl"
         >
           {NAV_ITEMS.map((item) => {
             const isActive = activeNav === item.key;
@@ -331,8 +333,8 @@ export function Navbar({
   );
 
   return (
-    <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0B0B14]/95 backdrop-blur-xl">
-      <div className="mx-auto flex max-w-[1440px] flex-col gap-2.5 px-4 py-2.5 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:gap-4 lg:py-3 xl:grid xl:grid-cols-[1fr_minmax(520px,620px)_1fr] 2xl:grid-cols-[1fr_minmax(600px,680px)_1fr]">
+    <header className="navbar sticky top-0 z-40 border-b border-white/10 bg-[#0B0B14]/95 backdrop-blur-xl">
+      <div className="mx-auto flex max-w-[1440px] flex-col gap-2.5 px-4 py-2.5 sm:px-6 lg:flex-row lg:items-center lg:justify-between lg:gap-4 lg:py-3 xl:gap-5">
         {/* Izquierda: Logotipo SOLO a la izquierda */}
         <div className="flex items-center justify-between gap-2 lg:shrink-0">
           <button
@@ -406,26 +408,34 @@ export function Navbar({
           </div>
         </div>
 
-        {/* Centro: Buscador más grande y sin texto recortado */}
-        <div
-          ref={searchContainerRef}
-          className="relative w-full min-w-0 lg:mx-auto lg:flex-1 lg:max-w-[540px] xl:max-w-none"
-        >
-          <form
-            onSubmit={handleFormSubmit}
-            role="search"
-            aria-label="Buscar mangas en Tenkai Vault"
-            className="flex h-11 w-full items-stretch rounded-xl border border-white/15 bg-[#151526] shadow-inner transition-colors focus-within:border-[#7C3AED] focus-within:ring-2 focus-within:ring-[#7C3AED]/40"
-          >
-            {/* Selector de categoría */}
-            <div ref={scopeRef} className="relative flex shrink-0 border-r border-white/15">
-              <button
-                type="button"
-                onClick={() => setScopeOpen((prev) => !prev)}
-                aria-expanded={scopeOpen}
-                aria-haspopup="listbox"
-                className="flex h-full items-center gap-1.5 rounded-l-xl bg-white/[0.04] px-3 text-xs font-semibold text-gray-200 transition-colors hover:bg-white/[0.08] hover:text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+        {/* Centro: Contenedor de búsqueda centrado y amplio, con menú hamburguesa fuera a la izquierda de 'Todos' */}
+        <div className="flex w-full min-w-0 items-center justify-center gap-2.5 lg:flex-1 lg:px-2">
+          <div className="flex w-full max-w-[820px] xl:max-w-[880px] items-center gap-2.5">
+            {/* Botón de tres rayas fuera de la barra pero adyacente a 'Todos' */}
+            <div className="shrink-0 hidden lg:block" ref={desktopMenuRef}>
+              {renderHamburgerMenu('searchbar')}
+            </div>
+
+            <div ref={searchContainerRef} className="relative min-w-0 flex-1">
+              <form
+                onSubmit={handleFormSubmit}
+                role="search"
+                aria-label="Buscar mangas en Tenkai Vault"
+                className="flex h-11 w-full items-stretch rounded-xl border border-white/15 bg-[#151526] shadow-inner transition-colors focus-within:border-[#7C3AED] focus-within:ring-2 focus-within:ring-[#7C3AED]/40"
               >
+                {/* Selector de categoría */}
+                <div ref={scopeRef} className="relative flex shrink-0 border-r border-white/15">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDropdownOpen(false);
+                      setMenuOpen(false);
+                      setScopeOpen((prev) => !prev);
+                    }}
+                    aria-expanded={scopeOpen}
+                    aria-haspopup="listbox"
+                    className="flex h-full items-center gap-1.5 rounded-l-xl bg-white/[0.04] px-3 text-xs font-semibold text-gray-200 transition-colors hover:bg-white/[0.08] hover:text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+                  >
                 <span className="max-w-[110px] truncate">{searchScope}</span>
                 <ChevronDown
                   className={`h-3.5 w-3.5 shrink-0 text-gray-400 transition-transform ${
@@ -482,7 +492,11 @@ export function Navbar({
                 aria-controls={listboxId}
                 aria-activedescendant={activeDescendantId}
                 value={searchQuery}
-                onFocus={() => setDropdownOpen(true)}
+                onFocus={() => {
+                  setScopeOpen(false);
+                  setMenuOpen(false);
+                  setDropdownOpen(true);
+                }}
                 onChange={(e) => {
                   const val = e.target.value;
                   onSearchChange(val);
@@ -490,7 +504,7 @@ export function Navbar({
                 }}
                 onKeyDown={handleKeyDown}
                 placeholder="Buscar manga, serie o tomo..."
-                className={`h-full w-full min-w-0 bg-transparent pl-3.5 text-sm text-white placeholder-[#9CA3AF] focus:outline-none ${
+                className={`h-full w-full min-w-0 bg-transparent pl-3.5 text-sm text-white placeholder-[#9CA3AF] focus:outline-none [&::-webkit-search-cancel-button]:appearance-none ${
                   searchQuery ? 'pr-8' : 'pr-3'
                 }`}
               />
@@ -710,15 +724,12 @@ export function Navbar({
               )}
             </ul>
           )}
+            </div>
+          </div>
         </div>
 
-        {/* Derecha en escritorio (lg+): [Tres rayas] al lado de [Mi Vault] | Acceso | Región */}
-        <div
-          ref={desktopMenuRef}
-          className="hidden lg:flex lg:items-center lg:justify-end lg:gap-1.5 lg:shrink-0"
-        >
-          {renderHamburgerMenu('desktop')}
-
+        {/* Derecha en escritorio (lg+): [Mi Vault] | Acceso | Región */}
+        <div className="hidden lg:flex lg:items-center lg:justify-end lg:gap-1.5 lg:shrink-0">
           <button
             type="button"
             onClick={() => {
