@@ -20,6 +20,7 @@ import {
   generateStaticFallbackCover,
   getCachedCatalogBookCover,
 } from '../services/coverService';
+import { useSubtle3DTilt } from '../lib/useSubtle3DTilt';
 
 export type SortOption = 'discount' | 'popularity' | 'price';
 export type CatalogFilterCategory = 'Todos' | CatalogCategory;
@@ -34,6 +35,8 @@ interface ComparatorSectionProps {
   savedIds: string[];
   onToggleSaveCatalog: (item: CatalogMangaItem, coverUrl: string) => void;
   onTrackOfferClick: (mangaTitle: string, store: string) => void;
+  userId?: string | null;
+  onOpenAuth?: (mode: 'login' | 'register') => void;
 }
 
 const CATEGORY_FILTERS: Array<{
@@ -80,6 +83,12 @@ function CatalogMangaCard({
   onTrackBuyClick,
 }: CatalogMangaCardProps) {
   const cardRef = useRef<HTMLElement | null>(null);
+  const { surfaceRef, glareRef, tiltHandlers } = useSubtle3DTilt({
+    maxTiltDeg: 4.5,
+    scale: 1.03,
+    liftPx: 0,
+    perspectivePx: 900,
+  });
   const fallbackCover = useMemo(
     () => generateStaticFallbackCover(item.title, 1),
     [item.title]
@@ -173,8 +182,13 @@ function CatalogMangaCard({
       className="group flex flex-col justify-between rounded-2xl border border-white/10 bg-[#121222]/85 p-4 backdrop-blur-md transition-all duration-200 hover:border-[#7C3AED]/60 hover:bg-[#16162A] hover:shadow-[0_18px_42px_rgba(124,58,237,0.18)]"
     >
       <div>
-        {/* Portada Tomo 1 + botón flotante de favorito */}
-        <div className="relative aspect-[2/3] w-full overflow-hidden rounded-xl border border-white/10 bg-[#0B0B14] shadow-inner">
+        {/* Portada Tomo 1 con interacción 3D sutil + botón flotante de favorito */}
+        <div
+          ref={surfaceRef}
+          {...tiltHandlers}
+          style={{ willChange: 'transform' }}
+          className="relative aspect-[2/3] w-full overflow-hidden rounded-xl border border-white/10 bg-[#0B0B14] shadow-inner transition-shadow duration-300 group-hover:border-violet-400/45 group-hover:shadow-[0_18px_36px_rgba(124,58,237,0.3)]"
+        >
           {isLoadingCover && (
             <div
               aria-hidden="true"
@@ -190,7 +204,13 @@ function CatalogMangaCard({
             decoding="async"
             onLoad={handleImageLoad}
             onError={handleImageError}
-            className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+            className="h-full w-full object-cover"
+          />
+
+          <div
+            ref={glareRef}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-200"
           />
 
           <div
@@ -287,7 +307,15 @@ export function ComparatorSection({
   savedIds,
   onToggleSaveCatalog,
   onTrackOfferClick,
+  userId = null,
+  onOpenAuth,
 }: ComparatorSectionProps) {
+  const [showAllMangas, setShowAllMangas] = useState(false);
+
+  useEffect(() => {
+    setShowAllMangas(false);
+  }, [activeCategory, searchQuery]);
+
   const filteredItems = useMemo(() => {
     const q = normalizeSearchText(searchQuery);
 
@@ -305,6 +333,8 @@ export function ComparatorSection({
     });
   }, [activeCategory, searchQuery]);
 
+  const displayedItems = showAllMangas ? filteredItems : filteredItems.slice(0, 3);
+  const hasMore = filteredItems.length > 3;
   const hasActiveFilters = activeCategory !== 'Todos' || searchQuery.trim() !== '';
 
   return (
@@ -327,10 +357,11 @@ export function ComparatorSection({
             <span className="font-semibold text-violet-200">Deportes</span> y{' '}
             <span className="font-semibold text-violet-200">Comedia Romántica</span>. Mostrando{' '}
             <span className="font-mono-nums font-semibold text-white">
-              {filteredItems.length}
+              {displayedItems.length}
             </span>{' '}
-            de <span className="font-mono-nums font-semibold text-white">{MANGA_CATALOG.length}</span>{' '}
-            {filteredItems.length === 1 ? 'manga' : 'mangas'}.
+            de <span className="font-mono-nums font-semibold text-white">{filteredItems.length}</span>{' '}
+            {filteredItems.length === 1 ? 'manga' : 'mangas'}
+            {activeCategory === 'Todos' && !searchQuery.trim() ? ' del catálogo' : ' en este filtro'}.
           </p>
         </div>
 
@@ -434,22 +465,53 @@ export function ComparatorSection({
           </div>
         </motion.div>
       ) : (
-        <motion.div
-          layout
-          className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3 xl:grid-cols-4"
-        >
-          <AnimatePresence mode="popLayout">
-            {filteredItems.map((item) => (
-              <CatalogMangaCard
-                key={item.id}
-                item={item}
-                isSaved={savedIds.includes(`catalog-${item.id}`)}
-                onToggleSave={onToggleSaveCatalog}
-                onTrackBuyClick={(title) => onTrackOfferClick(title, 'Amazon')}
-              />
-            ))}
-          </AnimatePresence>
-        </motion.div>
+        <>
+          <motion.div
+            layout
+            className={`grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 lg:grid-cols-3 ${
+              displayedItems.length > 3 ? 'xl:grid-cols-4' : ''
+            }`}
+          >
+            <AnimatePresence mode="popLayout">
+              {displayedItems.map((item) => (
+                <CatalogMangaCard
+                  key={item.id}
+                  item={item}
+                  isSaved={savedIds.includes(`catalog-${item.id}`)}
+                  onToggleSave={onToggleSaveCatalog}
+                  onTrackBuyClick={(title) => onTrackOfferClick(title, 'Amazon')}
+                />
+              ))}
+            </AnimatePresence>
+          </motion.div>
+
+          {hasMore && !showAllMangas && (
+            <div className="mt-8 text-center">
+              <button
+                type="button"
+                onClick={() => {
+                  if (!userId) {
+                    onOpenAuth?.('login');
+                  } else {
+                    setShowAllMangas(true);
+                  }
+                }}
+                className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-6 py-3 text-sm font-bold text-white shadow-[0_0_20px_rgba(124,58,237,0.4)] transition-all hover:from-violet-500 hover:to-indigo-500 hover:shadow-[0_0_26px_rgba(124,58,237,0.65)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"
+              >
+                <span>Ver más mangas</span>
+                <span className="font-mono-nums text-xs text-violet-200">
+                  ({filteredItems.length - 3} más)
+                </span>
+                <ArrowUpRight className="h-4 w-4" aria-hidden="true" />
+              </button>
+              {!userId && (
+                <p className="mt-2 text-xs text-gray-400">
+                  Inicia sesión para ver todos los mangas de esta categoría.
+                </p>
+              )}
+            </div>
+          )}
+        </>
       )}
     </section>
   );

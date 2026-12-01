@@ -811,6 +811,18 @@ export default function App() {
               onTrackOfferClick={(title, store) =>
                 showToast(`Abriendo compra de ${title} en ${store}...`)
               }
+              userId={user?.id || null}
+              onOpenAuth={(mode) => {
+                setAuthModal({
+                  open: true,
+                  mode,
+                  reasonMessage:
+                    'Inicia sesión o crea tu cuenta gratis para ver todo el catálogo de 50 mangas y guardar tus favoritos en Mi Vault.',
+                  pendingSaveManga: null,
+                  pendingSaveCatalog: null,
+                });
+                window.scrollTo({ top: 0 });
+              }}
             />
 
             <GuidesSection onSelectGuide={setSelectedGuide} />

@@ -1,9 +1,15 @@
-import { useMemo } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { Search } from 'lucide-react';
+import { ArrowUpRight, Search } from 'lucide-react';
+import { CatalogMangaItem, MANGA_CATALOG } from '../data/mangaCatalog';
 import { formatPrice, getBestOffer } from '../data/mangas.js';
+import {
+  fetchCatalogBookCover,
+  generateStaticFallbackCover,
+  getCachedCatalogBookCover,
+} from '../services/coverService';
+import { useSubtle3DTilt } from '../lib/useSubtle3DTilt';
 import { MangaItem, RegionCode } from '../types/manga';
-import { MangaCoverArt } from './MangaCoverArt';
 
 interface HeroSectionProps {
   mangas: MangaItem[];
@@ -26,27 +32,281 @@ const SAMPLE_PROMPTS = [
   'Berserk',
 ];
 
-const ROW_ONE_IDS = [
-  'blue-lock-1',
-  'kaguya-sama-1',
-  'naruto-1',
-  'haikyu-1',
-  'berserk-maximum-1',
-  'jujutsu-kaisen-1',
-  'komi-san-1',
-  'slam-dunk-kanzenban-1',
-];
+const MARQUEE_HISTORY_KEY = 'tenkai_last_marquee_keys';
 
-const ROW_TWO_IDS = [
-  'hunter-x-hunter-1',
-  'horimiya-1',
-  'one-piece-3en1-1',
-  'sono-bisque-doll-1',
-  'vinland-saga-1',
-  'chainsaw-man-1',
-  'ao-ashi-1',
-  'hajime-no-ippo-1',
-];
+type MarqueePoolEntry =
+  | {
+      key: string;
+      kind: 'local';
+      title: string;
+      categoryLabel: string;
+      manga: MangaItem;
+      catalogMatch?: CatalogMangaItem;
+    }
+  | {
+      key: string;
+      kind: 'catalog';
+      title: string;
+      categoryLabel: string;
+      catalogItem: CatalogMangaItem;
+    };
+
+function normalizeTitleKey(raw: string): string {
+  return (raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\([^)]*\)/g, '')
+    .replace(/[×x]/gi, 'x')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function shuffleArray<T>(list: T[]): T[] {
+  const arr = [...list];
+  for (let i = arr.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function buildRandomizedMarqueeRows(mangas: MangaItem[]): {
+  rowOne: MarqueePoolEntry[];
+  rowTwo: MarqueePoolEntry[];
+} {
+  const bySeries = new Map<string, MangaItem>();
+  for (const m of mangas) {
+    const existing = bySeries.get(m.seriesId);
+    if (!existing || (existing.volumeNumber !== 1 && m.volumeNumber === 1)) {
+      bySeries.set(m.seriesId, m);
+    }
+  }
+
+  const catalogByNormTitle = new Map<string, CatalogMangaItem>();
+  for (const c of MANGA_CATALOG) {
+    catalogByNormTitle.set(normalizeTitleKey(c.title), c);
+  }
+
+  const pool: MarqueePoolEntry[] = [];
+  const usedNormTitles = new Set<string>();
+
+  for (const manga of bySeries.values()) {
+    const norm = normalizeTitleKey(manga.seriesTitle || manga.title);
+    usedNormTitles.add(norm);
+    pool.push({
+      key: `local-${manga.seriesId}`,
+      kind: 'local',
+      title: manga.seriesTitle || manga.title,
+      categoryLabel: manga.genre,
+      manga,
+      catalogMatch: catalogByNormTitle.get(norm),
+    });
+  }
+
+  for (const item of MANGA_CATALOG) {
+    const norm = normalizeTitleKey(item.title);
+    if (usedNormTitles.has(norm)) continue;
+    usedNormTitles.add(norm);
+    pool.push({
+      key: `cat-${item.id}`,
+      kind: 'catalog',
+      title: item.title,
+      categoryLabel: item.category,
+      catalogItem: item,
+    });
+  }
+
+  let previousKeys = new Set<string>();
+  try {
+    const raw = sessionStorage.getItem(MARQUEE_HISTORY_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        previousKeys = new Set(parsed.filter((v): v is string => typeof v === 'string'));
+      }
+    }
+  } catch {
+    // Ignorar errores de sessionStorage
+  }
+
+  const shuffled = shuffleArray(pool);
+  const freshFirst = shuffled.filter((entry) => !previousKeys.has(entry.key));
+  const recycled = shuffled.filter((entry) => previousKeys.has(entry.key));
+  const ordered = [...freshFirst, ...recycled];
+
+  const rowSize = 9;
+  const rowOne = ordered.slice(0, rowSize);
+  const rowTwo = ordered.slice(rowSize, rowSize * 2);
+
+  try {
+    const nextKeys = [...rowOne, ...rowTwo].map((e) => e.key);
+    sessionStorage.setItem(MARQUEE_HISTORY_KEY, JSON.stringify(nextKeys));
+  } catch {
+    // Ignorar errores de sessionStorage
+  }
+
+  return { rowOne, rowTwo };
+}
+
+interface HeroMarqueeCardProps {
+  entry: MarqueePoolEntry;
+  liveCovers: Record<number, string>;
+  region: RegionCode;
+  tiltDirection: 'left' | 'right';
+  onSelectManga: (manga: MangaItem) => void;
+  onQuickSearch: (queryText: string) => void;
+}
+
+function HeroMarqueeCard({
+  entry,
+  liveCovers,
+  region,
+  tiltDirection,
+  onSelectManga,
+  onQuickSearch,
+}: HeroMarqueeCardProps) {
+  const fallbackSvg = generateStaticFallbackCover(entry.title, 1);
+
+  const initialSrc = (() => {
+    if (entry.kind === 'local') {
+      const live = liveCovers[entry.manga.malId];
+      if (live) return live;
+      if (entry.catalogMatch) {
+        const cached = getCachedCatalogBookCover(entry.catalogMatch.id);
+        if (cached) return cached;
+      }
+      if (entry.manga.cover) return entry.manga.cover;
+      return fallbackSvg;
+    }
+    return getCachedCatalogBookCover(entry.catalogItem.id) || fallbackSvg;
+  })();
+
+  const [resolvedCover, setResolvedCover] = useState<string>(initialSrc);
+
+  useEffect(() => {
+    if (entry.kind === 'local') {
+      const live = liveCovers[entry.manga.malId];
+      if (live) {
+        setResolvedCover(live);
+        return;
+      }
+      if (entry.manga.cover) {
+        setResolvedCover(entry.manga.cover);
+        return;
+      }
+    }
+
+    const catalogSource =
+      entry.kind === 'catalog' ? entry.catalogItem : entry.catalogMatch;
+    if (!catalogSource) return;
+
+    const cached = getCachedCatalogBookCover(catalogSource.id);
+    if (cached) {
+      setResolvedCover(cached);
+      return;
+    }
+
+    const controller = new AbortController();
+    fetchCatalogBookCover(catalogSource, controller.signal)
+      .then((url) => {
+        if (!controller.signal.aborted && url) {
+          setResolvedCover(url);
+        }
+      })
+      .catch(() => {
+        // Fallback SVG ya está establecido
+      });
+
+    return () => controller.abort();
+  }, [entry, liveCovers]);
+
+  const { surfaceRef, glareRef, tiltHandlers } = useSubtle3DTilt({
+    maxTiltDeg: 5,
+    scale: 1.07,
+    liftPx: 0,
+    perspectivePx: 900,
+  });
+
+  const handleClick = () => {
+    if (entry.kind === 'local') {
+      onSelectManga(entry.manga);
+    } else {
+      onQuickSearch(entry.catalogItem.title);
+    }
+  };
+
+  const priceHint =
+    entry.kind === 'local'
+      ? formatPrice(getBestOffer(entry.manga, region).bestOffer.price, region)
+      : entry.catalogItem.salesBadge;
+
+  const focusTiltClass =
+    tiltDirection === 'left' ? 'focus-visible:-rotate-1' : 'focus-visible:rotate-1';
+
+  return (
+    <button
+      type="button"
+      onClick={handleClick}
+      {...tiltHandlers}
+      className={`group relative w-[108px] shrink-0 rounded-xl text-left transition-opacity duration-300 hover:z-30 focus-visible:z-30 focus-visible:scale-[1.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] group-hover/row:opacity-65 hover:!opacity-100 focus-visible:!opacity-100 sm:w-[130px] md:w-[146px] ${focusTiltClass}`}
+    >
+      <div
+        ref={surfaceRef}
+        style={{ willChange: 'transform' }}
+        className="relative aspect-[3/4] overflow-hidden rounded-xl border border-white/15 bg-[#131324] shadow-[0_12px_28px_rgba(0,0,0,0.65)] group-hover:border-violet-400/80 group-hover:shadow-[0_20px_42px_rgba(124,58,237,0.45)]"
+      >
+        <img
+          src={resolvedCover}
+          alt={`Portada de ${entry.title}`}
+          referrerPolicy="no-referrer"
+          loading="lazy"
+          decoding="async"
+          onLoad={(e) => {
+            const { naturalWidth, naturalHeight } = e.currentTarget;
+            if (
+              !resolvedCover.startsWith('data:') &&
+              (naturalWidth < 100 || naturalHeight < 100)
+            ) {
+              setResolvedCover(fallbackSvg);
+            }
+          }}
+          onError={() => {
+            if (resolvedCover !== fallbackSvg) {
+              setResolvedCover(fallbackSvg);
+            }
+          }}
+          className="h-full w-full object-cover"
+        />
+
+        {/* Brillo especular 3D suave que sigue el cursor */}
+        <div
+          ref={glareRef}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-200"
+        />
+
+        {/* Overlay informativo al hacer hover */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col justify-end bg-gradient-to-t from-[#080712] via-[#080712]/80 to-transparent px-2.5 pb-2.5 pt-10 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
+          <span className="truncate text-[9px] font-bold uppercase tracking-wider text-violet-300">
+            {entry.categoryLabel}
+          </span>
+          <span className="font-display truncate text-xs font-extrabold uppercase leading-tight text-white sm:text-sm">
+            {entry.title}
+          </span>
+          <span className="mt-0.5 inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-300">
+            <span className="truncate">{priceHint}</span>
+            <ArrowUpRight className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+          </span>
+        </div>
+      </div>
+
+      <span className="sr-only">
+        Explorar {entry.title} ({entry.categoryLabel})
+      </span>
+    </button>
+  );
+}
 
 export function HeroSection({
   mangas,
@@ -57,21 +317,7 @@ export function HeroSection({
   onQuickSearch,
   onFocusSearch,
 }: HeroSectionProps) {
-  const byId = useMemo(() => {
-    const map = new Map<string, MangaItem>();
-    for (const m of mangas) map.set(m.id, m);
-    return map;
-  }, [mangas]);
-
-  const rowOneItems = useMemo(
-    () => ROW_ONE_IDS.map((id) => byId.get(id)).filter((m): m is MangaItem => Boolean(m)),
-    [byId]
-  );
-
-  const rowTwoItems = useMemo(
-    () => ROW_TWO_IDS.map((id) => byId.get(id)).filter((m): m is MangaItem => Boolean(m)),
-    [byId]
-  );
+  const [{ rowOne, rowTwo }] = useState(() => buildRandomizedMarqueeRows(mangas));
 
   return (
     <section
@@ -84,73 +330,59 @@ export function HeroSection({
         className="pointer-events-none absolute left-1/2 top-8 h-[360px] w-[760px] -translate-x-1/2 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(124,58,237,0.28)_0%,rgba(76,29,149,0.14)_48%,transparent_76%)] blur-3xl sm:h-[440px] sm:w-[980px]"
       />
 
-      {/* Carrusel doble de mangas con movimiento horizontal directamente debajo del encabezado */}
-      <div className="relative mx-auto max-w-[1600px]">
+      {/* Carrusel doble de mangas dinámico (se renueva en cada recarga) con interacción spotlight */}
+      <motion.div
+        initial={{ opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.55, ease: [0.16, 1, 0.3, 1] }}
+        className="relative mx-auto max-w-[1600px]"
+      >
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 left-0 z-10 w-8 bg-gradient-to-r from-[#0B0B14] to-transparent sm:w-20 lg:w-28"
+          className="pointer-events-none absolute inset-y-0 left-0 z-20 w-8 bg-gradient-to-r from-[#0B0B14] to-transparent sm:w-20 lg:w-28"
         />
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-y-0 right-0 z-10 w-8 bg-gradient-to-l from-[#0B0B14] to-transparent sm:w-20 lg:w-28"
+          className="pointer-events-none absolute inset-y-0 right-0 z-20 w-8 bg-gradient-to-l from-[#0B0B14] to-transparent sm:w-20 lg:w-28"
         />
 
-        <div className="marquee-container space-y-3 py-1 sm:space-y-3.5">
-          <div className="overflow-hidden">
-            <div className="animate-marquee-left gap-3 sm:gap-4">
-              {[...rowOneItems, ...rowOneItems].map((manga, idx) => {
-                const { bestOffer } = getBestOffer(manga, region);
-                return (
-                  <button
-                    key={`r1-${manga.id}-${idx}`}
-                    type="button"
-                    onClick={() => onSelectManga(manga)}
-                    className="group relative w-[104px] shrink-0 text-left transition-transform duration-200 hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] rounded-xl sm:w-[128px] md:w-[144px]"
-                  >
-                    <MangaCoverArt
-                      manga={manga}
-                      coverUrl={liveCovers[manga.malId]}
-                      sizes="sm"
-                      className="border border-white/10 shadow-[0_12px_28px_rgba(0,0,0,0.65)] group-hover:border-violet-400/50"
-                    />
-                    <span className="sr-only">
-                      Ver comparativa de {manga.title} ({manga.volumeLabel}) desde{' '}
-                      {formatPrice(bestOffer.price, region)}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="relative overflow-hidden">
-            <div className="animate-marquee-right gap-3 sm:gap-4">
-              {[...rowTwoItems, ...rowTwoItems].map((manga, idx) => (
-                <button
-                  key={`r2-${manga.id}-${idx}`}
-                  type="button"
-                  onClick={() => onSelectManga(manga)}
-                  className="group relative w-[104px] shrink-0 text-left transition-transform duration-200 hover:-translate-y-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] rounded-xl sm:w-[128px] md:w-[144px]"
-                >
-                  <MangaCoverArt
-                    manga={manga}
-                    coverUrl={liveCovers[manga.malId]}
-                    sizes="sm"
-                    className="border border-white/10 opacity-85 transition-opacity group-hover:opacity-100 group-hover:border-violet-400/50 shadow-[0_12px_28px_rgba(0,0,0,0.65)]"
-                  />
-                </button>
+        <div className="marquee-container space-y-1 py-2 sm:space-y-2 sm:py-3">
+          <div className="marquee-row group/row overflow-x-clip overflow-y-visible py-4 hover:z-20 sm:py-5">
+            <div className="animate-marquee-left gap-3.5 sm:gap-4">
+              {[...rowOne, ...rowOne].map((entry, idx) => (
+                <HeroMarqueeCard
+                  key={`r1-${entry.key}-${idx}`}
+                  entry={entry}
+                  liveCovers={liveCovers}
+                  region={region}
+                  tiltDirection="left"
+                  onSelectManga={onSelectManga}
+                  onQuickSearch={onQuickSearch}
+                />
               ))}
             </div>
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 bottom-0 h-14 bg-gradient-to-t from-[#0B0B14] via-[#0B0B14]/70 to-transparent sm:h-16"
-            />
+          </div>
+
+          <div className="marquee-row group/row relative overflow-x-clip overflow-y-visible py-4 hover:z-20 sm:py-5">
+            <div className="animate-marquee-right gap-3.5 sm:gap-4">
+              {[...rowTwo, ...rowTwo].map((entry, idx) => (
+                <HeroMarqueeCard
+                  key={`r2-${entry.key}-${idx}`}
+                  entry={entry}
+                  liveCovers={liveCovers}
+                  region={region}
+                  tiltDirection="right"
+                  onSelectManga={onSelectManga}
+                  onQuickSearch={onQuickSearch}
+                />
+              ))}
+            </div>
           </div>
         </div>
-      </div>
+      </motion.div>
 
-      {/* Texto principal debajo de los mangas en movimiento: 2 líneas a lo largo con animación de aparición */}
-      <div className="relative z-20 mx-auto mt-6 max-w-6xl px-4 text-center sm:mt-8 sm:px-6">
+      {/* Texto principal debajo de los mangas en movimiento */}
+      <div className="relative z-20 mx-auto mt-4 max-w-6xl px-4 text-center sm:mt-6 sm:px-6">
         <motion.h1
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
