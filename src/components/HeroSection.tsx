@@ -151,6 +151,69 @@ function buildRandomizedMarqueeRows(mangas: MangaItem[]): {
   return { rowOne, rowTwo };
 }
 
+const MARQUEE_PHRASE_BY_KEY: Record<string, string> = {
+  'one piece': 'Más vendido · +600M',
+  naruto: 'Más vendido · +250M',
+  'kimetsu no yaiba': 'Más vendido · +220M',
+  'kimetsu no yaiba demon slayer': 'Más vendido · +220M',
+  'slam dunk': 'Mejor manga deportivo',
+  'jujutsu kaisen': 'Más vendido · +150M',
+  'attack on titan': 'Más vendido · +140M',
+  'attack on titan shingeki no kyojin': 'Más vendido · +140M',
+  bleach: 'Más vendido · +130M',
+  berserk: 'Mejor manga Seinen',
+  'vinland saga': 'Mejor Seinen histórico',
+  'hunter x hunter': 'Mejor Shōnen clásico',
+  'my hero academia': 'Más vendido · +100M',
+  'hajime no ippo': 'Mejor manga de boxeo',
+  'captain tsubasa': 'Clásico más vendido',
+  'tokyo revengers': 'Más vendido · +80M',
+  haikyu: 'Mejor manga de voleibol',
+  'blue lock': 'Más vendido en Deportes',
+  'dragon ball super': 'Top ventas mundial',
+  'chainsaw man': 'Top ventas Oricon',
+  dandadan: 'Mejor estreno reciente',
+  'frieren beyond journey s end': 'Mejor manga de fantasía',
+  'kaguya sama love is war': 'Mejor comedia romántica',
+  'kaguya sama': 'Mejor comedia romántica',
+  horimiya: 'Romance más querido',
+  'komi san no puede comunicarse': 'Más vendido en Romance',
+  'komi can t communicate': 'Más vendido en Romance',
+  'sono bisque doll': 'Favorito del público',
+  'my dress up darling': 'Favorito del público',
+  'kimi ni todoke from me to you': 'Clásico más vendido',
+  'blue box ao no hako': 'Top romance deportivo',
+};
+
+function getMarqueeEditorialPhrase(entry: MarqueePoolEntry): string {
+  const norm = normalizeTitleKey(entry.title);
+  if (MARQUEE_PHRASE_BY_KEY[norm]) {
+    return MARQUEE_PHRASE_BY_KEY[norm];
+  }
+
+  const rawSalesBadge =
+    entry.kind === 'catalog'
+      ? entry.catalogItem.salesBadge
+      : entry.catalogMatch?.salesBadge || '';
+
+  if (rawSalesBadge) {
+    const compactMillions = rawSalesBadge.match(/\+\d+M/);
+    if (compactMillions) {
+      return `Más vendido · ${compactMillions[0]}`;
+    }
+    return rawSalesBadge;
+  }
+
+  if (entry.kind === 'local') {
+    if (entry.manga.badge === 'Mejor Precio') {
+      return `Mejor manga · ${entry.categoryLabel}`;
+    }
+    return `Destacado · ${entry.categoryLabel}`;
+  }
+
+  return `Más vendido · ${entry.categoryLabel}`;
+}
+
 interface HeroMarqueeCardProps {
   entry: MarqueePoolEntry;
   liveCovers: Record<number, string>;
@@ -269,6 +332,7 @@ function HeroMarqueeCard({
         ? formatPrice(localBestPrice, region)
         : entry.catalogMatch?.salesBadge || 'Ver tomos'
       : entry.catalogItem.salesBadge;
+  const editorialPhrase = getMarqueeEditorialPhrase(entry);
 
   const focusTiltClass =
     tiltDirection === 'left' ? 'focus-visible:-rotate-1' : 'focus-visible:rotate-1';
@@ -278,12 +342,12 @@ function HeroMarqueeCard({
       type="button"
       onClick={handleClick}
       {...tiltHandlers}
-      className={`group relative w-[108px] shrink-0 rounded-xl text-left transition-opacity duration-300 hover:z-30 focus-visible:z-30 focus-visible:scale-[1.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] group-hover/row:opacity-65 hover:!opacity-100 focus-visible:!opacity-100 sm:w-[130px] md:w-[146px] ${focusTiltClass}`}
+      className={`group relative flex w-[108px] shrink-0 flex-col rounded-xl text-left transition-opacity duration-300 hover:z-30 focus-visible:z-30 focus-visible:scale-[1.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] group-hover/row:opacity-65 hover:!opacity-100 focus-visible:!opacity-100 sm:w-[130px] md:w-[146px] ${focusTiltClass}`}
     >
       <div
         ref={surfaceRef}
         style={{ willChange: 'transform' }}
-        className="relative aspect-[3/4] overflow-hidden rounded-xl border border-white/15 bg-[#131324] shadow-[0_12px_28px_rgba(0,0,0,0.65)] group-hover:border-violet-400/80 group-hover:shadow-[0_20px_42px_rgba(124,58,237,0.45)]"
+        className="relative aspect-[3/4] w-full overflow-hidden rounded-xl border border-white/15 bg-[#131324] shadow-[0_12px_28px_rgba(0,0,0,0.65)] group-hover:border-violet-400/80 group-hover:shadow-[0_20px_42px_rgba(124,58,237,0.45)]"
       >
         <ImageWithFallback
           src={resolvedCover}
@@ -300,16 +364,13 @@ function HeroMarqueeCard({
         <div
           ref={glareRef}
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 opacity-0 transition-opacity duration-200"
+          className="pointer-events-none absolute inset-0 z-10 opacity-0 transition-opacity duration-200"
         />
 
-        {/* Overlay informativo al hacer hover */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col justify-end bg-gradient-to-t from-[#080712] via-[#080712]/80 to-transparent px-2.5 pb-2.5 pt-10 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
+        {/* Overlay sutil al hacer hover con categoría y precio */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col justify-end bg-gradient-to-t from-[#080712]/95 via-[#080712]/70 to-transparent px-2.5 pb-2 pt-8 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
           <span className="truncate text-[9px] font-bold uppercase tracking-wider text-violet-300">
             {entry.categoryLabel}
-          </span>
-          <span className="font-display truncate text-xs font-extrabold uppercase leading-tight text-white sm:text-sm">
-            {entry.title}
           </span>
           <span className="mt-0.5 inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-300">
             <span className="truncate">{priceHint}</span>
@@ -318,8 +379,18 @@ function HeroMarqueeCard({
         </div>
       </div>
 
+      {/* Nombre del manga y frase destacada siempre visibles debajo de la portada */}
+      <div className="mt-2 w-full px-0.5">
+        <p className="font-display truncate text-xs font-extrabold uppercase leading-tight tracking-wide text-white transition-colors group-hover:text-violet-200 sm:text-[13px]">
+          {entry.title}
+        </p>
+        <p className="mt-0.5 truncate text-[10px] font-semibold text-violet-300/95 sm:text-[11px]">
+          {editorialPhrase}
+        </p>
+      </div>
+
       <span className="sr-only">
-        Explorar {entry.title} ({entry.categoryLabel})
+        Explorar {entry.title} — {editorialPhrase} ({entry.categoryLabel})
       </span>
     </button>
   );
@@ -366,8 +437,8 @@ export function HeroSection({
         />
 
         <div className="marquee-container space-y-1 py-2 sm:space-y-2 sm:py-3">
-          <div className="marquee-row group/row overflow-x-clip overflow-y-visible py-4 hover:z-20 sm:py-5">
-            <div className="animate-marquee-left gap-3.5 sm:gap-4">
+          <div className="marquee-row group/row overflow-x-clip overflow-y-visible py-3 hover:z-20 sm:py-4">
+            <div className="animate-marquee-left items-start gap-3.5 sm:gap-4">
               {[...rowOne, ...rowOne].map((entry, idx) => (
                 <HeroMarqueeCard
                   key={`r1-${entry.key}-${idx}`}
@@ -384,8 +455,8 @@ export function HeroSection({
             </div>
           </div>
 
-          <div className="marquee-row group/row relative overflow-x-clip overflow-y-visible py-4 hover:z-20 sm:py-5">
-            <div className="animate-marquee-right gap-3.5 sm:gap-4">
+          <div className="marquee-row group/row relative overflow-x-clip overflow-y-visible py-3 hover:z-20 sm:py-4">
+            <div className="animate-marquee-right items-start gap-3.5 sm:gap-4">
               {[...rowTwo, ...rowTwo].map((entry, idx) => (
                 <HeroMarqueeCard
                   key={`r2-${entry.key}-${idx}`}
