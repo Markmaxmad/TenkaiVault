@@ -19,10 +19,10 @@ import {
   MANGA_CATALOG,
 } from '../data/mangaCatalog';
 import {
-  appendImageProxyFallbacks,
   fetchCatalogBookCover,
   getCachedCatalogBookCover,
 } from '../services/coverService';
+import { ImageWithFallback } from './ImageWithFallback';
 import {
   calculatePriceDrop,
   fetchLiveMangaPrices,
@@ -116,20 +116,12 @@ function CatalogMangaCard({
   );
   const [isLoadingCover, setIsLoadingCover] = useState<boolean>(() => !initialCachedCover);
   const [healingAttempted, setHealingAttempted] = useState(false);
-  const [attemptIdx, setAttemptIdx] = useState(0);
   const [isVisible, setIsVisible] = useState<boolean>(false);
   const [livePrices, setLivePrices] = useState<LivePricesResult>({
     prices: [],
     source: 'none',
   });
   const [loadingPrices, setLoadingPrices] = useState<boolean>(false);
-
-  const coverChain = useMemo(() => appendImageProxyFallbacks([coverUrl]), [coverUrl]);
-  const activeCoverUrl = coverChain[attemptIdx] || null;
-
-  useEffect(() => {
-    setAttemptIdx(0);
-  }, [coverChain]);
 
   useEffect(() => {
     if (batchCoverUrl && !batchCoverUrl.startsWith('data:')) {
@@ -217,30 +209,13 @@ function CatalogMangaCard({
     return () => controller.abort();
   }, [isVisible, item.id, item.googleBooksQuery]);
 
-  const advanceOrHealCover = () => {
-    if (attemptIdx + 1 < coverChain.length) {
-      setAttemptIdx((prev) => prev + 1);
-      return;
-    }
+  const handleAllFailed = () => {
     setCoverUrl(null);
     setIsLoadingCover(false);
     if (!healingAttempted) {
       setHealingAttempted(true);
       setHasRequestedCover(false);
     }
-  };
-
-  const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
-    const { naturalWidth, naturalHeight } = e.currentTarget;
-    if (naturalWidth < 100 || naturalHeight < 100) {
-      advanceOrHealCover();
-      return;
-    }
-    setIsLoadingCover(false);
-  };
-
-  const handleImageError = () => {
-    advanceOrHealCover();
   };
 
   return (
@@ -273,31 +248,17 @@ function CatalogMangaCard({
             onSelectCatalogManga ? 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]' : ''
           }`}
         >
-          {isLoadingCover && (
-            <div
-              aria-hidden="true"
-              className="absolute inset-0 animate-pulse bg-gradient-to-br from-[#1C1438] via-[#120F24] to-[#0B0B14]"
-            />
-          )}
-
-          {activeCoverUrl ? (
-            <img
-              src={activeCoverUrl}
-              alt={`Portada de ${item.title} Tomo 1`}
-              referrerPolicy="no-referrer"
-              loading="lazy"
-              decoding="async"
-              onLoad={handleImageLoad}
-              onError={handleImageError}
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#1C1438] via-[#10101D] to-[#0B0B14] p-4 text-center">
-              <span className="font-display line-clamp-4 text-base font-extrabold uppercase leading-snug tracking-wide text-white sm:text-lg">
-                {item.title}
-              </span>
-            </div>
-          )}
+          <ImageWithFallback
+            src={coverUrl}
+            alt={`Portada de ${item.title} Tomo 1`}
+            title={item.title}
+            subtitle={item.category}
+            volumeNumber={1}
+            externalLoading={isLoadingCover}
+            minWidth={100}
+            minHeight={100}
+            onAllFailed={handleAllFailed}
+          />
 
           <div
             ref={glareRef}

@@ -46,6 +46,7 @@ import {
   StockAlertRecord,
 } from '../types/manga';
 import { MangaCoverArt } from './MangaCoverArt';
+import { ImageWithFallback } from './ImageWithFallback';
 import {
   buildProfessionalFallbackMessage,
   fetchVolumeCover,
@@ -1180,29 +1181,19 @@ export function MangaDetailView({
 
             {missingVolResult && missingVolResult.results[0] && (
               <div className="mt-3 flex flex-col gap-4 rounded-xl border border-violet-400/30 bg-[#15132B] p-4 text-xs sm:flex-row sm:items-start">
-                {(missingVolResult.results[0].coverUrl || missingVolResult.results[0].fallbackCoverUrl) && (
-                  <img
-                    src={
-                      missingVolResult.results[0].coverUrl ||
-                      missingVolResult.results[0].fallbackCoverUrl ||
-                      ''
-                    }
+                <div className="aspect-[2/3] w-20 shrink-0 overflow-hidden rounded-lg border border-white/15 shadow-md">
+                  <ImageWithFallback
+                    src={missingVolResult.results[0].coverUrl}
+                    fallbackUrls={[
+                      missingVolResult.results[0].fallbackCoverUrl,
+                      ...(missingVolResult.results[0].fallbackCoverUrls || []),
+                    ]}
                     alt={`Portada de ${missingVolResult.results[0].seriesTitle} ${missingVolResult.results[0].volumeLabel}`}
-                    referrerPolicy="no-referrer"
-                    loading="lazy"
-                    decoding="async"
-                    onError={(e) => {
-                      const img = e.currentTarget;
-                      const fallback = missingVolResult.results[0].fallbackCoverUrl;
-                      if (fallback && img.src !== fallback) {
-                        img.src = fallback;
-                      } else {
-                        img.style.display = 'none';
-                      }
-                    }}
-                    className="aspect-[2/3] w-20 shrink-0 rounded-lg border border-white/15 object-cover shadow-md"
+                    title={missingVolResult.results[0].seriesTitle}
+                    volumeNumber={missingVolResult.results[0].volumeNumber}
+                    compact
                   />
-                )}
+                </div>
                 <div className="min-w-0 flex-1">
                   <p className="font-bold text-white">
                     {missingVolResult.results[0].seriesTitle} —{' '}

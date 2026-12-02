@@ -1,13 +1,13 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
 import { ArrowUpRight, Search } from 'lucide-react';
 import { CatalogMangaItem, MANGA_CATALOG } from '../data/mangaCatalog';
 import { formatPrice, getBestOffer } from '../data/mangas.js';
 import {
-  appendImageProxyFallbacks,
   fetchCatalogBookCover,
   getCachedCatalogBookCover,
 } from '../services/coverService';
+import { ImageWithFallback } from './ImageWithFallback';
 import { useSubtle3DTilt } from '../lib/useSubtle3DTilt';
 import { MangaItem, RegionCode } from '../types/manga';
 
@@ -193,16 +193,7 @@ function HeroMarqueeCard({
   })();
 
   const [resolvedCover, setResolvedCover] = useState<string | null>(initialSrc);
-  const [attemptIdx, setAttemptIdx] = useState(0);
-  const coverCandidates = useMemo(
-    () => appendImageProxyFallbacks([resolvedCover]),
-    [resolvedCover]
-  );
-  const activeCover = coverCandidates[attemptIdx] || null;
-
-  useEffect(() => {
-    setAttemptIdx(0);
-  }, [coverCandidates]);
+  const [fetchingCatalogCover, setFetchingCatalogCover] = useState<boolean>(() => !initialSrc);
 
   useEffect(() => {
     if (entry.kind === 'local') {
@@ -234,6 +225,7 @@ function HeroMarqueeCard({
     }
 
     const controller = new AbortController();
+    setFetchingCatalogCover(true);
     fetchCatalogBookCover(catalogSource, controller.signal)
       .then((url) => {
         if (!controller.signal.aborted && url && !url.startsWith('data:')) {
@@ -241,7 +233,12 @@ function HeroMarqueeCard({
         }
       })
       .catch(() => {
-        // Mantiene el título limpio si no hay portada disponible
+        // Mantiene el placeholder estilizado con la marca si no hay portada disponible
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setFetchingCatalogCover(false);
+        }
       });
 
     return () => controller.abort();
@@ -288,39 +285,16 @@ function HeroMarqueeCard({
         style={{ willChange: 'transform' }}
         className="relative aspect-[3/4] overflow-hidden rounded-xl border border-white/15 bg-[#131324] shadow-[0_12px_28px_rgba(0,0,0,0.65)] group-hover:border-violet-400/80 group-hover:shadow-[0_20px_42px_rgba(124,58,237,0.45)]"
       >
-        {activeCover ? (
-          <img
-            src={activeCover}
-            alt={`Portada de ${entry.title}`}
-            referrerPolicy="no-referrer"
-            loading="lazy"
-            decoding="async"
-            onLoad={(e) => {
-              const { naturalWidth, naturalHeight } = e.currentTarget;
-              if (naturalWidth < 100 || naturalHeight < 100) {
-                if (attemptIdx + 1 < coverCandidates.length) {
-                  setAttemptIdx((prev) => prev + 1);
-                } else {
-                  setResolvedCover(null);
-                }
-              }
-            }}
-            onError={() => {
-              if (attemptIdx + 1 < coverCandidates.length) {
-                setAttemptIdx((prev) => prev + 1);
-              } else {
-                setResolvedCover(null);
-              }
-            }}
-            className="h-full w-full object-cover"
-          />
-        ) : (
-          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#1C1438] via-[#10101D] to-[#080712] p-3 text-center">
-            <span className="font-display line-clamp-4 text-xs font-extrabold uppercase leading-snug tracking-wide text-white sm:text-sm">
-              {entry.title}
-            </span>
-          </div>
-        )}
+        <ImageWithFallback
+          src={resolvedCover}
+          alt={`Portada de ${entry.title}`}
+          title={entry.title}
+          subtitle={entry.categoryLabel}
+          externalLoading={fetchingCatalogCover && !resolvedCover}
+          loading="eager"
+          minWidth={100}
+          minHeight={100}
+        />
 
         {/* Brillo especular 3D suave que sigue el cursor */}
         <div

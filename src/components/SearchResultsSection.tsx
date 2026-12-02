@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -28,12 +28,13 @@ import {
 import { SeriesGroup, searchMangaCatalog, searchSeriesGroups } from '../lib/mangaSearch';
 import { buildSeriesGroupFromExternalTitle } from '../lib/catalogAdapter';
 import {
-  appendImageProxyFallbacks,
   buildProfessionalFallbackMessage,
   fetchVolumeCover,
   getCachedCatalogBookCover,
   VolumeCoverResult,
 } from '../services/coverService';
+import { CoverLoadPhase } from '../hooks/useCoverLoader';
+import { ImageWithFallback } from './ImageWithFallback';
 import {
   buildVolumePurchaseLinks,
   calculatePriceDrop,
@@ -159,17 +160,30 @@ function ExternalMangaResultCard({
 
   const [volCoverRes, setVolCoverRes] = useState<VolumeCoverResult | null>(null);
   const [loadingCover, setLoadingCover] = useState(false);
-  const [attemptIdx, setAttemptIdx] = useState(0);
-  const [imgFailed, setImgFailed] = useState(false);
+  const [coverStatus, setCoverStatus] = useState<{
+    phase: CoverLoadPhase;
+    activeSrc: string | null;
+    hasError: boolean;
+  }>({
+    phase: 'placeholder',
+    activeSrc: item.coverUrl || null,
+    hasError: false,
+  });
   const [livePrices, setLivePrices] = useState<LivePricesResult>({ prices: [], source: 'none' });
   const [loadingPrices, setLoadingPrices] = useState(false);
+
+  const handleCoverStatusChange = useCallback(
+    (status: { phase: CoverLoadPhase; activeSrc: string | null; hasError: boolean }) => {
+      setCoverStatus(status);
+    },
+    []
+  );
 
   useEffect(() => {
     const startVol = item.volumeNumber !== null && item.volumeNumber >= 0 ? item.volumeNumber : 1;
     setSelectedVol(startVol);
     setUserChangedVol(false);
     setVolCoverRes(null);
-    setAttemptIdx(0);
     setRangeIdx(0);
     setJumpInput('');
   }, [item.id, item.volumeNumber]);
@@ -213,7 +227,6 @@ function ExternalMangaResultCard({
 
     const controller = new AbortController();
     setLoadingCover(true);
-    setAttemptIdx(0);
 
     fetchVolumeCover(item.seriesTitle, selectedVol, {
       signal: controller.signal,
@@ -352,30 +365,28 @@ function ExternalMangaResultCard({
       ? volumeRanges[Math.min(rangeIdx, volumeRanges.length - 1)]?.volumes || availableVolumes
       : availableVolumes;
 
-  const coverChain = useMemo(() => {
-    const raw =
-      volCoverRes && volCoverRes.source !== 'fallback'
+  const coverRawChain = useMemo(() => {
+    return volCoverRes && volCoverRes.source !== 'fallback'
+      ? [
+          volCoverRes.coverUrl,
+          ...(volCoverRes.fallbackUrls || []),
+          item.coverUrl,
+          ...(item.fallbackCoverUrls || []),
+          item.fallbackCoverUrl,
+          liveVolumes?.coverUrl,
+        ]
+      : userChangedVol || item.volumeNumber !== selectedVol
         ? [
-            volCoverRes.coverUrl,
-            ...(volCoverRes.fallbackUrls || []),
+            ...(volCoverRes?.fallbackUrls || []),
+            liveVolumes?.coverUrl,
+            item.coverUrl,
+          ]
+        : [
             item.coverUrl,
             ...(item.fallbackCoverUrls || []),
             item.fallbackCoverUrl,
             liveVolumes?.coverUrl,
-          ]
-        : userChangedVol || item.volumeNumber !== selectedVol
-          ? [
-              ...(volCoverRes?.fallbackUrls || []),
-              liveVolumes?.coverUrl,
-              item.coverUrl,
-            ]
-          : [
-              item.coverUrl,
-              ...(item.fallbackCoverUrls || []),
-              item.fallbackCoverUrl,
-              liveVolumes?.coverUrl,
-            ];
-    return appendImageProxyFallbacks(raw);
+          ];
   }, [
     userChangedVol,
     item.volumeNumber,
@@ -387,12 +398,7 @@ function ExternalMangaResultCard({
     liveVolumes?.coverUrl,
   ]);
 
-  useEffect(() => {
-    setAttemptIdx(0);
-    setImgFailed(false);
-  }, [coverChain]);
-
-  const activeCover = !imgFailed ? coverChain[attemptIdx] || '' : '';
+  const activeCover = !coverStatus.hasError ? coverStatus.activeSrc || '' : '';
   const showingSeriesFallback =
     selectedVol !== 1 &&
     Boolean(activeCover) &&
@@ -420,43 +426,22 @@ function ExternalMangaResultCard({
   return (
     <article className="group relative grid grid-cols-1 gap-5 overflow-hidden rounded-2xl border border-white/10 bg-[#0B0B14]/85 p-4 transition-[border-color,background-color,box-shadow] duration-200 hover:border-violet-400/45 hover:bg-[#141326] hover:shadow-[0_14px_32px_-10px_rgba(124,58,237,0.3)] sm:p-5 lg:grid-cols-[175px_1fr]">
       <div className="mx-auto w-40 lg:mx-0 lg:w-full">
-        <div className="relative overflow-hidden rounded-xl border border-white/15 bg-[#131324] shadow-md">
-          {activeCover ? (
-            <img
-              src={activeCover}
-              alt={`Portada de ${displayTitle} Tomo #${selectedVol}`}
-              referrerPolicy="no-referrer"
-              loading="lazy"
-              decoding="async"
-              onLoad={(e) => {
-                const { naturalWidth, naturalHeight } = e.currentTarget;
-                if (naturalWidth < 100 || naturalHeight < 100) {
-                  if (attemptIdx + 1 < coverChain.length) {
-                    setAttemptIdx((prev) => prev + 1);
-                  } else {
-                    setImgFailed(true);
-                  }
-                }
-              }}
-              onError={() => {
-                if (attemptIdx + 1 < coverChain.length) {
-                  setAttemptIdx((prev) => prev + 1);
-                } else {
-                  setImgFailed(true);
-                }
-              }}
-              className="aspect-[2/3] w-full object-cover"
-            />
-          ) : (
-            <div className="flex aspect-[2/3] w-full items-center justify-center bg-gradient-to-br from-[#1C1438] via-[#10101D] to-[#0B0B14] p-3 text-center">
-              <span className="font-display line-clamp-4 text-sm font-extrabold uppercase leading-snug tracking-wide text-white">
-                {displayTitle}
-              </span>
-            </div>
-          )}
+        <div className="relative aspect-[2/3] overflow-hidden rounded-xl border border-white/15 bg-[#131324] shadow-md">
+          <ImageWithFallback
+            src={coverRawChain[0]}
+            fallbackUrls={coverRawChain.slice(1)}
+            alt={`Portada de ${displayTitle} Tomo #${selectedVol}`}
+            title={displayTitle}
+            volumeNumber={selectedVol}
+            externalLoading={loadingCover}
+            loading="eager"
+            minWidth={100}
+            minHeight={100}
+            onStatusChange={handleCoverStatusChange}
+          />
 
           {loadingCover && (
-            <div className="absolute inset-0 flex items-center justify-center bg-[#0B0B14]/70 backdrop-blur-sm">
+            <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#0B0B14]/70 backdrop-blur-sm">
               <Loader2 className="h-5 w-5 animate-spin text-violet-300" aria-hidden="true" />
             </div>
           )}
@@ -772,8 +757,22 @@ function ResultSeriesCover({
 }: ResultSeriesCoverProps) {
   const [volCover, setVolCover] = useState<VolumeCoverResult | null>(null);
   const [loading, setLoading] = useState(false);
-  const [attemptIdx, setAttemptIdx] = useState(0);
-  const [broken, setBroken] = useState(false);
+  const [coverStatus, setCoverStatus] = useState<{
+    phase: CoverLoadPhase;
+    activeSrc: string | null;
+    hasError: boolean;
+  }>({
+    phase: 'placeholder',
+    activeSrc: fallbackSeriesCover || null,
+    hasError: false,
+  });
+
+  const handleStatusChange = useCallback(
+    (status: { phase: CoverLoadPhase; activeSrc: string | null; hasError: boolean }) => {
+      setCoverStatus(status);
+    },
+    []
+  );
 
   useEffect(() => {
     if (requestedVolume === null) {
@@ -809,20 +808,13 @@ function ResultSeriesCover({
     return () => controller.abort();
   }, [series.seriesId, series.seriesTitle, series.japaneseTitle, series.aliases, requestedVolume]);
 
-  const coverChain = useMemo(() => {
-    const raw =
-      requestedVolume !== null && volCover
-        ? [volCover.coverUrl, ...volCover.fallbackUrls, fallbackSeriesCover]
-        : [fallbackSeriesCover];
-    return appendImageProxyFallbacks(raw);
+  const rawChain = useMemo(() => {
+    return requestedVolume !== null && volCover
+      ? [volCover.coverUrl, ...volCover.fallbackUrls, fallbackSeriesCover]
+      : [fallbackSeriesCover];
   }, [requestedVolume, volCover, fallbackSeriesCover]);
 
-  useEffect(() => {
-    setAttemptIdx(0);
-    setBroken(false);
-  }, [coverChain]);
-
-  const activeSrc = !broken ? coverChain[attemptIdx] || '' : '';
+  const activeSrc = !coverStatus.hasError ? coverStatus.activeSrc || '' : '';
   const showSeriesFallbackNotice =
     Boolean(activeSrc) &&
     requestedVolume !== null &&
@@ -831,42 +823,25 @@ function ResultSeriesCover({
 
   return (
     <div className="relative h-28 w-20 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-[#131324] shadow-md">
-      {activeSrc ? (
-        <img
-          src={activeSrc}
-          alt={`Portada de ${series.seriesTitle}${
-            requestedVolume !== null ? ` Tomo #${requestedVolume}` : ''
-          }`}
-          referrerPolicy="no-referrer"
-          loading="lazy"
-          decoding="async"
-          onLoad={(e) => {
-            const { naturalWidth, naturalHeight } = e.currentTarget;
-            if (naturalWidth < 100 || naturalHeight < 100) {
-              if (attemptIdx + 1 < coverChain.length) {
-                setAttemptIdx((prev) => prev + 1);
-              } else {
-                setBroken(true);
-              }
-            }
-          }}
-          onError={() => {
-            if (attemptIdx + 1 < coverChain.length) {
-              setAttemptIdx((prev) => prev + 1);
-            } else {
-              setBroken(true);
-            }
-          }}
-          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
-        />
-      ) : (
-        <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#231942] to-[#0B0B14] p-2 text-center text-[10px] font-bold text-violet-200">
-          <span className="line-clamp-3 uppercase">{series.seriesTitle}</span>
-        </div>
-      )}
+      <ImageWithFallback
+        src={rawChain[0]}
+        fallbackUrls={rawChain.slice(1)}
+        alt={`Portada de ${series.seriesTitle}${
+          requestedVolume !== null ? ` Tomo #${requestedVolume}` : ''
+        }`}
+        title={series.seriesTitle}
+        volumeNumber={requestedVolume}
+        externalLoading={loading}
+        loading="eager"
+        minWidth={100}
+        minHeight={100}
+        compact
+        imgClassName="group-hover:scale-[1.03]"
+        onStatusChange={handleStatusChange}
+      />
 
       {loading && (
-        <div className="absolute inset-0 flex items-center justify-center bg-[#0B0B14]/65 backdrop-blur-xs">
+        <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#0B0B14]/65 backdrop-blur-xs">
           <Loader2 className="h-4 w-4 animate-spin text-violet-300" aria-hidden="true" />
         </div>
       )}

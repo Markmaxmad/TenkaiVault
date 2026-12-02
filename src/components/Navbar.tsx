@@ -16,11 +16,11 @@ import { REGIONS, SERIES_METADATA } from '../data/mangas.js';
 import { searchMangaCatalog } from '../lib/mangaSearch';
 import { TRENDING_SEARCHES } from '../lib/recentSearches';
 import {
-  appendImageProxyFallbacks,
   fetchVolumeCover,
   getCachedCatalogBookCover,
   VolumeCoverResult,
 } from '../services/coverService';
+import { ImageWithFallback } from './ImageWithFallback';
 import {
   Genre,
   MangaItem,
@@ -102,10 +102,7 @@ export function Navbar({
   const [scopeOpen, setScopeOpen] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
-  const [brokenThumbs, setBrokenThumbs] = useState<Record<string, boolean>>({});
-  const [thumbAttempts, setThumbAttempts] = useState<Record<string, number>>({});
   const [previewCover, setPreviewCover] = useState<VolumeCoverResult | null>(null);
-  const [previewAttemptIdx, setPreviewAttemptIdx] = useState(0);
   const [previewLoading, setPreviewLoading] = useState(false);
 
   const regionDropdownRef = useRef<HTMLDivElement>(null);
@@ -203,24 +200,10 @@ export function Navbar({
     setActiveIndex(-1);
   }, [searchQuery, searchScope]);
 
-  const previewCoverChain = useMemo(() => {
+  const previewUrls = useMemo(() => {
     if (!previewCover) return [];
-    return appendImageProxyFallbacks([
-      previewCover.coverUrl,
-      ...(previewCover.fallbackUrls || []),
-    ]);
+    return [previewCover.coverUrl, ...(previewCover.fallbackUrls || [])].filter(Boolean);
   }, [previewCover]);
-
-  useEffect(() => {
-    setPreviewAttemptIdx(0);
-    setBrokenThumbs((prev) => {
-      if (!prev.__external__ && !prev.__preview__) return prev;
-      const next = { ...prev };
-      delete next.__external__;
-      delete next.__preview__;
-      return next;
-    });
-  }, [previewCoverChain]);
 
   // Debounce de 400 ms + AbortController para precargar la portada exacta del tomo al escribir
   useEffect(() => {
@@ -725,35 +708,19 @@ export function Navbar({
                   reqVol !== null &&
                   previewCover &&
                   previewCover.source !== 'fallback' &&
-                  previewCoverChain.length > 0;
+                  previewUrls.length > 0;
                 const catalogNumericId = item.seriesId.startsWith('catalog-')
                   ? Number(item.seriesId.replace('catalog-', ''))
                   : null;
-                const resolvedPreviewSrc = useVolumePreview
-                  ? previewCoverChain[previewAttemptIdx] || ''
-                  : '';
-                const seriesFallbackList = appendImageProxyFallbacks([
+                const seriesFallbackUrls = [
                   liveCovers[item.malId],
                   catalogNumericId ? liveCatalogCovers[catalogNumericId] : null,
                   item.cover,
                   catalogNumericId ? getCachedCatalogBookCover(catalogNumericId) : null,
-                ]);
-                const seriesAttempt = thumbAttempts[item.seriesId] || 0;
-                const seriesFallbackSrc = seriesFallbackList[seriesAttempt] || '';
-                const coverSrc = resolvedPreviewSrc || seriesFallbackSrc;
-                const thumbBroken = brokenThumbs[item.seriesId];
-                const handleSuggestionImgFail = () => {
-                  if (useVolumePreview && previewAttemptIdx + 1 < previewCoverChain.length) {
-                    setPreviewAttemptIdx((prev) => prev + 1);
-                  } else if (seriesAttempt + 1 < seriesFallbackList.length) {
-                    setThumbAttempts((prev) => ({
-                      ...prev,
-                      [item.seriesId]: seriesAttempt + 1,
-                    }));
-                  } else {
-                    setBrokenThumbs((prev) => ({ ...prev, [item.seriesId]: true }));
-                  }
-                };
+                ];
+                const suggestionCoverUrls = useVolumePreview
+                  ? [...previewUrls, ...seriesFallbackUrls]
+                  : seriesFallbackUrls;
                 return (
                   <li
                     key={item.seriesId}
@@ -773,31 +740,24 @@ export function Navbar({
                     }`}
                   >
                     <div className="flex min-w-0 items-center gap-3">
-                      {idx === 0 && reqVol !== null && previewLoading ? (
-                        <div className="flex h-12 w-9 shrink-0 items-center justify-center rounded border border-violet-400/30 bg-[#1B1333] text-violet-300">
-                          <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
-                        </div>
-                      ) : coverSrc && !thumbBroken ? (
-                        <img
-                          src={coverSrc}
-                          alt=""
-                          referrerPolicy="no-referrer"
-                          loading="lazy"
-                          decoding="async"
-                          onLoad={(e) => {
-                            const { naturalWidth, naturalHeight } = e.currentTarget;
-                            if (naturalWidth < 80 || naturalHeight < 80) {
-                              handleSuggestionImgFail();
-                            }
-                          }}
-                          onError={handleSuggestionImgFail}
-                          className="h-12 w-9 shrink-0 rounded border border-white/10 object-cover"
+                      <div className="relative h-12 w-9 shrink-0 overflow-hidden rounded border border-white/10">
+                        <ImageWithFallback
+                          src={suggestionCoverUrls[0]}
+                          fallbackUrls={suggestionCoverUrls.slice(1)}
+                          alt={`Portada de ${item.seriesTitle}`}
+                          title={item.seriesTitle}
+                          externalLoading={idx === 0 && reqVol !== null && previewLoading}
+                          loading="eager"
+                          minWidth={60}
+                          minHeight={60}
+                          compact
                         />
-                      ) : (
-                        <div className="flex h-12 w-9 shrink-0 items-center justify-center rounded border border-white/10 bg-[#1B1333] p-0.5 text-center text-[7px] font-bold uppercase leading-tight text-violet-200">
-                          <span className="line-clamp-3">{item.seriesTitle}</span>
-                        </div>
-                      )}
+                        {idx === 0 && reqVol !== null && previewLoading && (
+                          <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#0B0B14]/65">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-violet-300" aria-hidden="true" />
+                          </div>
+                        )}
+                      </div>
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="truncate text-sm font-bold text-white">
@@ -888,32 +848,19 @@ export function Navbar({
                   <span className="flex min-w-0 items-center gap-2.5 font-medium text-violet-200">
                     {previewLoading ? (
                       <Loader2 className="h-4 w-4 shrink-0 animate-spin text-violet-400" aria-hidden="true" />
-                    ) : previewCoverChain[previewAttemptIdx] && !brokenThumbs['__external__'] ? (
-                      <img
-                        src={previewCoverChain[previewAttemptIdx]}
-                        alt=""
-                        referrerPolicy="no-referrer"
-                        loading="lazy"
-                        decoding="async"
-                        onLoad={(e) => {
-                          const { naturalWidth, naturalHeight } = e.currentTarget;
-                          if (naturalWidth < 80 || naturalHeight < 80) {
-                            if (previewAttemptIdx + 1 < previewCoverChain.length) {
-                              setPreviewAttemptIdx((prev) => prev + 1);
-                            } else {
-                              setBrokenThumbs((prev) => ({ ...prev, __external__: true }));
-                            }
-                          }
-                        }}
-                        onError={() => {
-                          if (previewAttemptIdx + 1 < previewCoverChain.length) {
-                            setPreviewAttemptIdx((prev) => prev + 1);
-                          } else {
-                            setBrokenThumbs((prev) => ({ ...prev, __external__: true }));
-                          }
-                        }}
-                        className="h-10 w-7 shrink-0 rounded border border-white/15 object-cover"
-                      />
+                    ) : previewUrls.length > 0 ? (
+                      <div className="h-10 w-7 shrink-0 overflow-hidden rounded border border-white/15">
+                        <ImageWithFallback
+                          src={previewUrls[0]}
+                          fallbackUrls={previewUrls.slice(1)}
+                          alt={searchQuery.trim()}
+                          title={searchQuery.trim()}
+                          loading="eager"
+                          minWidth={60}
+                          minHeight={60}
+                          compact
+                        />
+                      </div>
                     ) : (
                       <Sparkles className="h-4 w-4 shrink-0 text-violet-400" aria-hidden="true" />
                     )}

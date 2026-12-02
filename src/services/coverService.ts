@@ -198,6 +198,15 @@ export function buildImageProxyUrl(rawUrl: string | null | undefined): string | 
   }
 }
 
+function prefersProxyInBrowser(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase();
+    return host === 'uploads.mangadex.org' || host.endsWith('.mangadex.org');
+  } catch {
+    return false;
+  }
+}
+
 export function appendImageProxyFallbacks(
   urls: Array<string | null | undefined>
 ): string[] {
@@ -210,12 +219,18 @@ export function appendImageProxyFallbacks(
   );
   if (!isBackendCoverApiAvailable()) return direct;
 
-  const proxied: string[] = [];
+  const prioritized: string[] = [];
+  const secondaryProxies: string[] = [];
   for (const url of direct) {
     const proxyUrl = buildImageProxyUrl(url);
-    if (proxyUrl) proxied.push(proxyUrl);
+    if (proxyUrl && backendCoverApiStatus === 'available' && prefersProxyInBrowser(url)) {
+      prioritized.push(proxyUrl, url);
+    } else {
+      prioritized.push(url);
+      if (proxyUrl) secondaryProxies.push(proxyUrl);
+    }
   }
-  return Array.from(new Set([...direct, ...proxied]));
+  return Array.from(new Set([...prioritized, ...secondaryProxies]));
 }
 
 export function buildProfessionalFallbackMessage(
@@ -480,6 +495,63 @@ export async function validateCoverImage(
     }
     return buildFailedValidationResult(options, reason, contentType, contentLength);
   };
+
+  let skipDirectHead = false;
+  try {
+    const parsedHost = new URL(cleanUrl).hostname.toLowerCase();
+    skipDirectHead =
+      parsedHost === 'uploads.mangadex.org' ||
+      parsedHost.endsWith('.mangadex.org') ||
+      parsedHost === 'books.google.com' ||
+      parsedHost.endsWith('.googleusercontent.com') ||
+      parsedHost === 'covers.openlibrary.org' ||
+      parsedHost.endsWith('.ssl-images-amazon.com') ||
+      parsedHost.endsWith('.media-amazon.com');
+  } catch {
+    skipDirectHead = false;
+  }
+
+  if (skipDirectHead) {
+    if (backendCoverApiStatus === 'available' && prefersProxyInBrowser(cleanUrl)) {
+      const proxiedFirst = await tryValidateViaImageProxy(
+        cleanUrl,
+        signal,
+        Math.min(timeoutMs, 3500)
+      );
+      if (proxiedFirst.ok && proxiedFirst.proxyUrl) {
+        return recordOutcome(
+          true,
+          'verified_via_image_proxy',
+          proxiedFirst.contentType,
+          proxiedFirst.contentLength,
+          proxiedFirst.proxyUrl
+        );
+      }
+    }
+    const imgLoaded = await verifyImageElementLoads(
+      cleanUrl,
+      signal,
+      Math.min(timeoutMs, 3500)
+    );
+    if (imgLoaded) {
+      return recordOutcome(true, 'verified_via_img_skip_head');
+    }
+    const proxied = await tryValidateViaImageProxy(
+      cleanUrl,
+      signal,
+      Math.min(timeoutMs, 3500)
+    );
+    if (proxied.ok && proxied.proxyUrl) {
+      return recordOutcome(
+        true,
+        'verified_via_image_proxy',
+        proxied.contentType,
+        proxied.contentLength,
+        proxied.proxyUrl
+      );
+    }
+    return recordOutcome(false, 'img_and_proxy_failed_after_skip_head');
+  }
 
   try {
     const res = await fetchWithTimeoutAndSignal(
@@ -2330,7 +2402,7 @@ export async function fetchMangaCover(
   return res.coverUrl;
 }
 
-const CATALOG50_CACHE_PREFIX = 'tenkai_catalog50_cover_v1:';
+const CATALOG50_CACHE_PREFIX = 'tenkai_catalog50_cover_v2:';
 const inFlightCatalogCovers = new Map<number, Promise<string>>();
 const failedCatalogCovers = new Map<number, number>();
 const CATALOG_FAIL_RETRY_MS = 2 * 60 * 1000; // Reintentar tras 2 minutos si hubo fallo temporal
@@ -2458,14 +2530,14 @@ export async function syncCatalog50Covers(
         return batchResolved;
       }
 
-      // 2) Consulta directa en bloques de 20 a AniList con pausa de 1s y backoff 429
-      const CHUNK_SIZE = 20;
+      // 2) Consulta directa en bloques de 10 a AniList con pausa anti-429
+      const CHUNK_SIZE = 10;
       const stillMissingAfterAniList: CatalogCoverRequest[] = [];
 
       for (let i = 0; i < stillMissingAfterServer.length; i += CHUNK_SIZE) {
         if (signal?.aborted) break;
         if (i > 0) {
-          await sleep(1050, signal).catch(() => undefined);
+          await sleep(1150, signal).catch(() => undefined);
         }
         const chunk = stillMissingAfterServer.slice(i, i + CHUNK_SIZE);
         const fields = chunk

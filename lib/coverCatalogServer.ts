@@ -21,8 +21,16 @@ interface CatalogCoversCacheState {
 const CATALOG_CACHE_TTL_MS = 12 * 60 * 60 * 1000;
 const VOLUME_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const MAX_VOLUME_CACHE_ENTRIES = 600;
+const PROXY_CACHE_TTL_MS = 2 * 60 * 60 * 1000;
+const MAX_PROXY_CACHE_ENTRIES = 150;
+const MAX_CACHED_PROXY_BYTES = 700 * 1024;
 const MIN_IMAGE_BYTES = 1200;
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+const proxiedImageCache = new Map<
+  string,
+  { contentType: string; buffer: Buffer; expiresAt: number }
+>();
 
 let catalogCache: CatalogCoversCacheState | null = null;
 let inFlightCatalogWarm: Promise<{
@@ -118,6 +126,15 @@ export async function proxySafeCoverImage(rawUrl: string): Promise<{
     return { status: 400, error: 'URL de portada no permitida.' };
   }
 
+  const cachedImg = proxiedImageCache.get(safeUrl);
+  if (cachedImg && cachedImg.expiresAt > Date.now()) {
+    return {
+      status: 200,
+      contentType: cachedImg.contentType,
+      buffer: cachedImg.buffer,
+    };
+  }
+
   try {
     const res = await fetchWithTimeout(
       safeUrl,
@@ -163,10 +180,23 @@ export async function proxySafeCoverImage(rawUrl: string): Promise<{
       return { status: 413, error: 'Imagen excede el tamaño máximo.' };
     }
 
+    const buffer = Buffer.from(arrBuf);
+    if (buffer.byteLength <= MAX_CACHED_PROXY_BYTES) {
+      if (proxiedImageCache.size >= MAX_PROXY_CACHE_ENTRIES) {
+        const oldest = proxiedImageCache.keys().next().value;
+        if (oldest) proxiedImageCache.delete(oldest);
+      }
+      proxiedImageCache.set(safeUrl, {
+        contentType,
+        buffer,
+        expiresAt: Date.now() + PROXY_CACHE_TTL_MS,
+      });
+    }
+
     return {
       status: 200,
       contentType,
-      buffer: Buffer.from(arrBuf),
+      buffer,
     };
   } catch {
     return { status: 504, error: 'No se pudo descargar la imagen.' };
@@ -297,12 +327,12 @@ export async function getCatalogCoversPayload(): Promise<{
       }
     }
 
-    // 2. 50 catalog items via AniList aliased chunks (smaller chunks + gentle pacing)
+    // 2. 50 catalog items via AniList aliased chunks (chunks of 10 + gentle pacing prevent 429s)
     const missingCatalog = MANGA_CATALOG.filter((item) => !catalogCovers[item.id]);
-    const CHUNK_SIZE = 20;
+    const CHUNK_SIZE = 10;
     for (let i = 0; i < missingCatalog.length; i += CHUNK_SIZE) {
       if (i > 0 || uniqueMalIds.length > 0) {
-        await sleep(950);
+        await sleep(1150);
       }
       const chunk = missingCatalog.slice(i, i + CHUNK_SIZE);
       const fields = chunk

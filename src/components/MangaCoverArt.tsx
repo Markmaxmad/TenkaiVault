@@ -1,8 +1,9 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useCallback, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { motion } from 'motion/react';
+import { CoverLoadPhase } from '../hooks/useCoverLoader';
 import { MangaItem } from '../types/manga';
-import { appendImageProxyFallbacks } from '../services/coverService';
+import { ImageWithFallback } from './ImageWithFallback';
 
 interface MangaCoverArtProps {
   manga: MangaItem;
@@ -31,47 +32,34 @@ export function MangaCoverArt({
   showTitleOverlay = false,
   sizes = 'md',
 }: MangaCoverArtProps) {
-  const candidateChain = useMemo(() => {
-    return appendImageProxyFallbacks([coverUrl, ...fallbackUrls, manga.cover]);
-  }, [coverUrl, fallbackUrls, manga.cover]);
+  const [imageStatus, setImageStatus] = useState<{
+    phase: CoverLoadPhase;
+    activeSrc: string | null;
+    hasError: boolean;
+  }>({
+    phase: 'placeholder',
+    activeSrc: coverUrl || manga.cover || null,
+    hasError: false,
+  });
 
-  const [attemptIdx, setAttemptIdx] = useState(0);
-  const [imgFailed, setImgFailed] = useState(false);
-
-  useEffect(() => {
-    setAttemptIdx(0);
-    setImgFailed(false);
-  }, [candidateChain]);
-
-  const activeSrc = candidateChain[attemptIdx] || '';
-
-  const handleImageError = () => {
-    if (attemptIdx + 1 < candidateChain.length) {
-      setAttemptIdx((prev) => prev + 1);
-    } else {
-      setImgFailed(true);
-    }
-  };
-
-  const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
-    const { naturalWidth, naturalHeight } = e.currentTarget;
-    // descarta imágenes vacías/placeholder de las APIs
-    if (naturalWidth < 100 || naturalHeight < 100) {
-      handleImageError();
-    }
-  };
+  const handleStatusChange = useCallback(
+    (status: { phase: CoverLoadPhase; activeSrc: string | null; hasError: boolean }) => {
+      setImageStatus(status);
+    },
+    []
+  );
 
   // Aviso real de portada de referencia: nunca se muestra para Tomo #1 ni si no hay imagen visible
   const isNonFirstVolume = displayVolumeNumber !== null && displayVolumeNumber !== 1;
   const showingSeriesCover =
     !isLoading &&
-    !imgFailed &&
-    Boolean(activeSrc) &&
+    !imageStatus.hasError &&
+    Boolean(imageStatus.activeSrc) &&
     isNonFirstVolume &&
     (isSeriesFallback ||
       (Boolean(manga.cover) &&
-        activeSrc === manga.cover &&
-        ((Boolean(coverUrl) && activeSrc !== coverUrl) ||
+        imageStatus.activeSrc === manga.cover &&
+        ((Boolean(coverUrl) && imageStatus.activeSrc !== coverUrl) ||
           displayVolumeNumber !== manga.volumeNumber)));
 
   const badgeTone =
@@ -85,38 +73,29 @@ export function MangaCoverArt({
     <div
       className={`relative aspect-[3/4] overflow-hidden rounded-xl bg-[#131324] select-none ${className}`}
     >
-      {!imgFailed && activeSrc ? (
-        <img
-          src={activeSrc}
-          alt={`Portada de ${manga.seriesTitle || manga.title} (${
-            displayVolumeNumber !== null ? `Tomo #${displayVolumeNumber}` : manga.volumeLabel
-          })`}
-          referrerPolicy="no-referrer"
-          loading="lazy"
-          decoding="async"
-          onLoad={handleImageLoad}
-          onError={handleImageError}
-          className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
-        />
-      ) : (
-        <div
-          className="flex h-full w-full items-center justify-center p-4 text-center"
-          style={{
-            background: `radial-gradient(circle at 30% 20%, ${manga.accentColor}33, #0B0B14 85%)`,
-          }}
-        >
-          <span className="font-display line-clamp-4 text-base font-extrabold uppercase leading-snug tracking-wide text-white sm:text-lg">
-            {manga.seriesTitle || manga.title}
-          </span>
-        </div>
-      )}
+      <ImageWithFallback
+        src={coverUrl}
+        fallbackUrls={[...fallbackUrls, manga.cover]}
+        alt={`Portada de ${manga.seriesTitle || manga.title} (${
+          displayVolumeNumber !== null ? `Tomo #${displayVolumeNumber}` : manga.volumeLabel
+        })`}
+        title={manga.seriesTitle || manga.title}
+        volumeNumber={displayVolumeNumber ?? manga.volumeNumber}
+        accentColor={manga.accentColor}
+        externalLoading={isLoading}
+        loading="eager"
+        minWidth={100}
+        minHeight={100}
+        imgClassName="group-hover:scale-[1.04]"
+        onStatusChange={handleStatusChange}
+      />
 
-      {/* Skeleton / spinner mientras carga la portada exacta del tomo */}
+      {/* Indicador de búsqueda mientras se resuelve la portada exacta del tomo */}
       {isLoading && (
         <div
           role="status"
           aria-label="Buscando portada del tomo"
-          className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-[#0B0B14]/75 backdrop-blur-sm"
+          className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-[#0B0B14]/70 backdrop-blur-sm"
         >
           <Loader2 className="h-6 w-6 animate-spin text-violet-400" aria-hidden="true" />
           <span className="text-[10px] font-semibold tracking-wide text-violet-200">
@@ -141,7 +120,7 @@ export function MangaCoverArt({
       {/* Reflejo sutil de lomo tipo Tankōbon */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-y-0 left-0 w-2 bg-gradient-to-r from-black/45 via-white/10 to-transparent"
+        className="pointer-events-none absolute inset-y-0 left-0 z-10 w-2 bg-gradient-to-r from-black/45 via-white/10 to-transparent"
       />
 
       {/* Insignia animada superior */}
@@ -157,7 +136,7 @@ export function MangaCoverArt({
       )}
 
       {showTitleOverlay && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-[#07070D]/95 via-[#07070D]/70 to-transparent px-3 pb-2.5 pt-8">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 bg-gradient-to-t from-[#07070D]/95 via-[#07070D]/70 to-transparent px-3 pb-2.5 pt-8">
           <p className="truncate text-[10px] font-medium uppercase tracking-wider text-violet-300/90">
             {manga.japaneseTitle}
           </p>

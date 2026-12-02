@@ -1,14 +1,11 @@
-import { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Bookmark, Trash2, X, ExternalLink } from 'lucide-react';
 import { MANGAS, REGIONS, formatPrice, getBestOffer } from '../data/mangas.js';
 import { CatalogMangaItem, MANGA_CATALOG } from '../data/mangaCatalog';
-import {
-  appendImageProxyFallbacks,
-  getCachedCatalogBookCover,
-} from '../services/coverService';
+import { getCachedCatalogBookCover } from '../services/coverService';
 import { MangaItem, RegionCode, SavedMangaRecord, UserProfile } from '../types/manga';
 import { useLockBodyScroll } from '../lib/useLockBodyScroll';
+import { ImageWithFallback } from './ImageWithFallback';
 
 interface VaultDrawerProps {
   open: boolean;
@@ -38,8 +35,6 @@ export function VaultDrawer({
   onRemoveSaved,
 }: VaultDrawerProps) {
   useLockBodyScroll(open);
-  const [brokenThumbs, setBrokenThumbs] = useState<Record<string, boolean>>({});
-  const [thumbAttempts, setThumbAttempts] = useState<Record<string, number>>({});
   return (
     <AnimatePresence>
       {open && (
@@ -116,22 +111,8 @@ export function VaultDrawer({
                         (liveCatalogCovers[catalog50Match.id] ||
                           getCachedCatalogBookCover(catalog50Match.id))) ||
                       record.cover_url ||
-                      catalogMatch?.cover;
-                    const coverChain = appendImageProxyFallbacks([rawCoverSrc]);
-                    const attemptIdx = thumbAttempts[record.manga_id] || 0;
-                    const coverSrc = !brokenThumbs[record.manga_id]
-                      ? coverChain[attemptIdx] || null
-                      : null;
-                    const handleThumbError = () => {
-                      if (attemptIdx + 1 < coverChain.length) {
-                        setThumbAttempts((prev) => ({
-                          ...prev,
-                          [record.manga_id]: attemptIdx + 1,
-                        }));
-                      } else {
-                        setBrokenThumbs((prev) => ({ ...prev, [record.manga_id]: true }));
-                      }
-                    };
+                      catalogMatch?.cover ||
+                      null;
                     const best = catalogMatch ? getBestOffer(catalogMatch, region).bestOffer : null;
 
                     return (
@@ -153,19 +134,18 @@ export function VaultDrawer({
                               }}
                               className="flex min-w-0 flex-1 items-center gap-3 text-left"
                             >
-                              {coverSrc ? (
-                                <img
-                                  src={coverSrc}
+                              <div className="h-16 w-12 shrink-0 overflow-hidden rounded-lg border border-white/10">
+                                <ImageWithFallback
+                                  src={rawCoverSrc}
+                                  fallbackUrls={[record.cover_url, catalogMatch?.cover]}
                                   alt={record.manga_title}
-                                  referrerPolicy="no-referrer"
-                                  onError={handleThumbError}
-                                  className="h-16 w-12 shrink-0 rounded-lg border border-white/10 object-cover"
+                                  title={record.manga_title}
+                                  loading="eager"
+                                  minWidth={60}
+                                  minHeight={60}
+                                  compact
                                 />
-                              ) : (
-                                <div className="flex h-16 w-12 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#1B1333] p-1 text-center text-[8px] font-bold uppercase leading-tight text-violet-200">
-                                  <span className="line-clamp-3">{record.manga_title}</span>
-                                </div>
-                              )}
+                              </div>
                               <div className="min-w-0">
                                 <p className="truncate text-sm font-bold text-white">
                                   {record.manga_title}
@@ -187,19 +167,18 @@ export function VaultDrawer({
                               onClick={onClose}
                               className="flex min-w-0 flex-1 items-center gap-3 text-left"
                             >
-                              {coverSrc ? (
-                                <img
-                                  src={coverSrc}
+                              <div className="h-16 w-12 shrink-0 overflow-hidden rounded-lg border border-white/10">
+                                <ImageWithFallback
+                                  src={rawCoverSrc}
+                                  fallbackUrls={[record.cover_url, catalogMatch?.cover]}
                                   alt={record.manga_title}
-                                  referrerPolicy="no-referrer"
-                                  onError={handleThumbError}
-                                  className="h-16 w-12 shrink-0 rounded-lg border border-white/10 object-cover"
+                                  title={record.manga_title}
+                                  loading="eager"
+                                  minWidth={60}
+                                  minHeight={60}
+                                  compact
                                 />
-                              ) : (
-                                <div className="flex h-16 w-12 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#1B1333] p-1 text-center text-[8px] font-bold uppercase leading-tight text-violet-200">
-                                  <span className="line-clamp-3">{record.manga_title}</span>
-                                </div>
-                              )}
+                              </div>
                               <div className="min-w-0">
                                 <p className="truncate text-sm font-bold text-white">
                                   {record.manga_title}
@@ -227,19 +206,18 @@ export function VaultDrawer({
                             }}
                             className="flex min-w-0 flex-1 items-center gap-3 text-left"
                           >
-                            {coverSrc ? (
-                              <img
-                                src={coverSrc}
+                            <div className="h-16 w-12 shrink-0 overflow-hidden rounded-lg border border-white/10">
+                              <ImageWithFallback
+                                src={rawCoverSrc}
+                                fallbackUrls={[record.cover_url, catalogMatch?.cover]}
                                 alt={record.manga_title}
-                                referrerPolicy="no-referrer"
-                                onError={handleThumbError}
-                                className="h-16 w-12 shrink-0 rounded-lg border border-white/10 object-cover"
+                                title={record.manga_title}
+                                loading="eager"
+                                minWidth={60}
+                                minHeight={60}
+                                compact
                               />
-                            ) : (
-                              <div className="flex h-16 w-12 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#1B1333] p-1 text-center text-[8px] font-bold uppercase leading-tight text-violet-200">
-                                <span className="line-clamp-3">{record.manga_title}</span>
-                              </div>
-                            )}
+                            </div>
                             <div className="min-w-0">
                               <p className="truncate text-sm font-bold text-white">
                                 {record.manga_title}
