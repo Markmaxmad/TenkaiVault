@@ -67,6 +67,7 @@ interface SearchResultsSectionProps {
   catalog: MangaItem[];
   seriesGroups?: SeriesGroup[];
   liveCovers: Record<number, string>;
+  liveCatalogCovers?: Record<number, string>;
   savedIds: string[];
   onOpenSeriesDetail: (series: SeriesGroup, requestedVolume: number | null) => void;
   onOpenExternalDetail?: (series: SeriesGroup, requestedVolume: number | null) => void;
@@ -902,6 +903,7 @@ export function SearchResultsSection({
   catalog,
   seriesGroups,
   liveCovers,
+  liveCatalogCovers = {},
   savedIds,
   onOpenSeriesDetail,
   onOpenExternalDetail,
@@ -1268,6 +1270,7 @@ export function SearchResultsSection({
                 : null;
               const coverSrc =
                 liveCovers[series.malId] ||
+                (catalogNumericId ? liveCatalogCovers[catalogNumericId] : null) ||
                 series.cover ||
                 (catalogNumericId ? getCachedCatalogBookCover(catalogNumericId) : null) ||
                 '';

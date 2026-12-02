@@ -16,6 +16,7 @@ import {
 } from './lib/mangaSearch';
 import {
   buildSeriesGroupFromCatalogItem,
+  buildSeriesGroupFromExternalTitle,
   findMatchingSeriesGroup,
   mergeCatalogWithSeriesGroups,
 } from './lib/catalogAdapter';
@@ -25,7 +26,11 @@ import {
   getRecentSearches,
 } from './lib/recentSearches';
 import { getCachedTenraiCovers, syncTenraiCovers } from './services/tenraiApi';
-import { getCachedCatalogBookCover } from './services/coverService';
+import {
+  getCachedCatalog50Covers,
+  getCachedCatalogBookCover,
+  syncCatalog50Covers,
+} from './services/coverService';
 import {
   BuyingGuide,
   Genre,
@@ -78,7 +83,377 @@ const UNIFIED_MANGA_ITEMS = ALL_SERIES_GROUPS.flatMap((g) => g.items);
 
 type AppViewMode = 'catalog' | 'results' | 'detail';
 
+interface DetailTargetState {
+  seriesId: string;
+  editionName: string | null;
+  volumeNumber: number | null;
+  requestedVolume: number | null;
+  cameFromResults: boolean;
+  externalSeries?: SeriesGroup | null;
+}
+
+interface ParsedAppRoute {
+  viewMode: AppViewMode;
+  activeNav: NavSectionKey;
+  catalogCategory: CatalogFilterCategory;
+  catalogShowAll: boolean;
+  searchQuery: string;
+  activeSearchQuery: string;
+  externalSearchNonce: number;
+  detailTarget: DetailTargetState | null;
+  authOpen: boolean;
+  authMode: 'login' | 'register';
+  authReason: string | null;
+  vaultRequested: boolean;
+  scrollTargetId: string | null;
+}
+
+const EXTERNAL_SERIES_SESSION_PREFIX = 'tenkai_ext_series_v1:';
+const AUTH_REASON_SESSION_KEY = 'tenkai_auth_reason_v1';
+
+function saveExternalSeriesToSession(series: SeriesGroup | null | undefined): void {
+  if (!series || !series.seriesId) return;
+  try {
+    sessionStorage.setItem(
+      `${EXTERNAL_SERIES_SESSION_PREFIX}${series.seriesId}`,
+      JSON.stringify(series)
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function loadExternalSeriesFromSession(
+  seriesId: string,
+  fallbackVolume: number | null
+): SeriesGroup | null {
+  try {
+    const raw = sessionStorage.getItem(`${EXTERNAL_SERIES_SESSION_PREFIX}${seriesId}`);
+    if (raw) {
+      const parsed = JSON.parse(raw) as SeriesGroup;
+      if (parsed?.seriesId === seriesId && Array.isArray(parsed.items)) {
+        return parsed;
+      }
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
+  if (seriesId.startsWith('ext-')) {
+    const reconstructedTitle = seriesId
+      .slice(4)
+      .replace(/-/g, ' ')
+      .replace(/\b\w/g, (c) => c.toUpperCase())
+      .trim();
+    if (reconstructedTitle) {
+      return buildSeriesGroupFromExternalTitle({
+        seriesTitle: reconstructedTitle,
+        volumeNumber: fallbackVolume,
+      });
+    }
+  }
+  return null;
+}
+
+function parseCategoryFromSlug(rawCat: string | null): CatalogFilterCategory {
+  const norm = (rawCat || '').toLowerCase();
+  if (norm === 'deportes') return 'Deportes';
+  if (norm === 'shonen' || norm === 'shōnen') return 'Shōnen';
+  if (norm === 'comedia-romantica' || norm === 'comedia romántica') return 'Comedia Romántica';
+  return 'Todos';
+}
+
+function categoryToNavKey(cat: CatalogFilterCategory): NavSectionKey {
+  if (cat === 'Deportes') return 'deportes';
+  if (cat === 'Shōnen') return 'shonen';
+  if (cat === 'Comedia Romántica') return 'comedia-romantica';
+  return 'inicio';
+}
+
+function isSupabaseOAuthHash(hash: string): boolean {
+  return /(?:access_token|refresh_token|error_description|type=recovery)=/i.test(hash);
+}
+
+function parseAppRouteFromHash(rawHash: string): ParsedAppRoute {
+  const base: ParsedAppRoute = {
+    viewMode: 'catalog',
+    activeNav: 'inicio',
+    catalogCategory: 'Todos',
+    catalogShowAll: false,
+    searchQuery: '',
+    activeSearchQuery: '',
+    externalSearchNonce: 0,
+    detailTarget: null,
+    authOpen: false,
+    authMode: 'login',
+    authReason: null,
+    vaultRequested: false,
+    scrollTargetId: null,
+  };
+
+  if (!rawHash || isSupabaseOAuthHash(rawHash)) {
+    return base;
+  }
+
+  const stripped = rawHash.startsWith('#') ? rawHash.slice(1) : rawHash;
+  if (!stripped || stripped === '/' || stripped === '/inicio') {
+    return base;
+  }
+
+  const normalized = stripped.startsWith('/') ? stripped : `/${stripped}`;
+  const [pathPart, queryPart = ''] = normalized.split('?');
+  const params = new URLSearchParams(queryPart);
+  const segments = pathPart.split('/').filter(Boolean);
+  const head = (segments[0] || '').toLowerCase();
+
+  if (head === 'login' || head === 'registro') {
+    let savedReason: string | null = null;
+    try {
+      savedReason = sessionStorage.getItem(AUTH_REASON_SESSION_KEY);
+    } catch {
+      // Ignore
+    }
+    return {
+      ...base,
+      authOpen: true,
+      authMode: head === 'registro' ? 'register' : 'login',
+      authReason: savedReason,
+    };
+  }
+
+  if (head === 'vault') {
+    return {
+      ...base,
+      vaultRequested: true,
+    };
+  }
+
+  if (head === 'buscar') {
+    const q = (params.get('q') || '').trim();
+    if (!q) return base;
+    return {
+      ...base,
+      viewMode: 'results',
+      searchQuery: q,
+      activeSearchQuery: q,
+      externalSearchNonce: 1,
+    };
+  }
+
+  if (head === 'manga' && segments[1]) {
+    let seriesId = segments[1];
+    try {
+      seriesId = decodeURIComponent(segments[1]);
+    } catch {
+      // Keep raw segment
+    }
+    const rawVol = params.get('vol');
+    const parsedVol = rawVol !== null && rawVol !== '' ? Number(rawVol) : NaN;
+    const volumeNumber = Number.isFinite(parsedVol) && parsedVol >= 0 ? parsedVol : null;
+    const rawReqVol = params.get('req');
+    const parsedReqVol = rawReqVol !== null && rawReqVol !== '' ? Number(rawReqVol) : NaN;
+    const requestedVolume =
+      Number.isFinite(parsedReqVol) && parsedReqVol >= 0 ? parsedReqVol : null;
+    const editionName = params.get('ed') || null;
+    const cameFromResults = params.get('from') === 'results';
+    const q = (params.get('q') || '').trim();
+    const knownSeries = ALL_SERIES_GROUPS.find((s) => s.seriesId === seriesId);
+    const externalSeries = knownSeries
+      ? null
+      : loadExternalSeriesFromSession(seriesId, volumeNumber ?? requestedVolume);
+
+    if (knownSeries || externalSeries) {
+      return {
+        ...base,
+        viewMode: 'detail',
+        searchQuery: q,
+        activeSearchQuery: q,
+        detailTarget: {
+          seriesId,
+          editionName,
+          volumeNumber,
+          requestedVolume,
+          cameFromResults,
+          externalSeries,
+        },
+      };
+    }
+    return base;
+  }
+
+  const allExpanded = params.get('all') === '1';
+  const localFilterQuery = (params.get('filter') || '').trim();
+
+  if (head === 'deportes') {
+    return {
+      ...base,
+      activeNav: 'deportes',
+      catalogCategory: 'Deportes',
+      catalogShowAll: allExpanded,
+      searchQuery: localFilterQuery,
+      scrollTargetId: 'comparativas',
+    };
+  }
+  if (head === 'shonen') {
+    return {
+      ...base,
+      activeNav: 'shonen',
+      catalogCategory: 'Shōnen',
+      catalogShowAll: allExpanded,
+      searchQuery: localFilterQuery,
+      scrollTargetId: 'comparativas',
+    };
+  }
+  if (head === 'comedia-romantica') {
+    return {
+      ...base,
+      activeNav: 'comedia-romantica',
+      catalogCategory: 'Comedia Romántica',
+      catalogShowAll: allExpanded,
+      searchQuery: localFilterQuery,
+      scrollTargetId: 'comparativas',
+    };
+  }
+  if (head === 'seinen') {
+    return {
+      ...base,
+      activeNav: 'seinen',
+      catalogCategory: 'Todos',
+      catalogShowAll: allExpanded,
+      searchQuery: localFilterQuery,
+      scrollTargetId: 'comparativas',
+    };
+  }
+  if (head === 'como-funciona') {
+    return {
+      ...base,
+      activeNav: 'como-funciona',
+      scrollTargetId: 'como-funciona',
+    };
+  }
+  if (head === 'guias') {
+    return {
+      ...base,
+      activeNav: 'guias',
+      scrollTargetId: 'guias',
+    };
+  }
+  if (head === 'catalogo') {
+    const cat = parseCategoryFromSlug(params.get('cat'));
+    return {
+      ...base,
+      activeNav: categoryToNavKey(cat),
+      catalogCategory: cat,
+      catalogShowAll: allExpanded,
+      searchQuery: localFilterQuery,
+      scrollTargetId: 'comparativas',
+    };
+  }
+
+  return base;
+}
+
+function buildHashFromAppState(state: {
+  authOpen: boolean;
+  authMode: 'login' | 'register';
+  vaultOpen: boolean;
+  viewMode: AppViewMode;
+  detailTarget: DetailTargetState | null;
+  activeSearchQuery: string;
+  activeNav: NavSectionKey;
+  catalogCategory: CatalogFilterCategory;
+  catalogShowAll: boolean;
+  searchQuery: string;
+}): { hash: string; majorRouteKey: string } {
+  if (state.authOpen) {
+    return {
+      hash: state.authMode === 'register' ? '#/registro' : '#/login',
+      majorRouteKey: `auth:${state.authMode}`,
+    };
+  }
+
+  if (state.vaultOpen) {
+    return {
+      hash: '#/vault',
+      majorRouteKey: 'vault',
+    };
+  }
+
+  if (state.viewMode === 'detail' && state.detailTarget) {
+    const params = new URLSearchParams();
+    if (state.detailTarget.volumeNumber !== null) {
+      params.set('vol', String(state.detailTarget.volumeNumber));
+    }
+    if (state.detailTarget.requestedVolume !== null) {
+      params.set('req', String(state.detailTarget.requestedVolume));
+    }
+    if (state.detailTarget.editionName) {
+      params.set('ed', state.detailTarget.editionName);
+    }
+    if (state.detailTarget.cameFromResults) {
+      params.set('from', 'results');
+    }
+    if (state.activeSearchQuery.trim()) {
+      params.set('q', state.activeSearchQuery.trim());
+    }
+    const qs = params.toString();
+    const encodedId = encodeURIComponent(state.detailTarget.seriesId);
+    return {
+      hash: `#/manga/${encodedId}${qs ? `?${qs}` : ''}`,
+      majorRouteKey: `detail:${state.detailTarget.seriesId}`,
+    };
+  }
+
+  if (state.viewMode === 'results' && state.activeSearchQuery.trim()) {
+    const params = new URLSearchParams();
+    params.set('q', state.activeSearchQuery.trim());
+    return {
+      hash: `#/buscar?${params.toString()}`,
+      majorRouteKey: `results:${state.activeSearchQuery.trim().toLowerCase()}`,
+    };
+  }
+
+  const params = new URLSearchParams();
+  if (state.catalogShowAll) params.set('all', '1');
+  if (state.viewMode === 'catalog' && state.searchQuery.trim() && !state.activeSearchQuery) {
+    params.set('filter', state.searchQuery.trim());
+  }
+  const qs = params.toString();
+
+  if (state.activeNav === 'deportes') {
+    return { hash: `#/deportes${qs ? `?${qs}` : ''}`, majorRouteKey: 'nav:deportes' };
+  }
+  if (state.activeNav === 'shonen') {
+    return { hash: `#/shonen${qs ? `?${qs}` : ''}`, majorRouteKey: 'nav:shonen' };
+  }
+  if (state.activeNav === 'comedia-romantica') {
+    return {
+      hash: `#/comedia-romantica${qs ? `?${qs}` : ''}`,
+      majorRouteKey: 'nav:comedia-romantica',
+    };
+  }
+  if (state.activeNav === 'seinen') {
+    return { hash: `#/seinen${qs ? `?${qs}` : ''}`, majorRouteKey: 'nav:seinen' };
+  }
+  if (state.activeNav === 'como-funciona') {
+    return { hash: '#/como-funciona', majorRouteKey: 'nav:como-funciona' };
+  }
+  if (state.activeNav === 'guias') {
+    return { hash: '#/guias', majorRouteKey: 'nav:guias' };
+  }
+
+  if (state.catalogShowAll || state.searchQuery.trim()) {
+    return { hash: `#/catalogo${qs ? `?${qs}` : ''}`, majorRouteKey: 'nav:catalogo' };
+  }
+
+  return { hash: '#/inicio', majorRouteKey: 'nav:inicio' };
+}
+
 export default function App() {
+  const [initialRoute] = useState<ParsedAppRoute>(() =>
+    parseAppRouteFromHash(typeof window !== 'undefined' ? window.location.hash : '')
+  );
+
   const [region, setRegion] = useState<RegionCode>(() => {
     try {
       const saved = localStorage.getItem('tenkai_region') as RegionCode | null;
@@ -90,12 +465,17 @@ export default function App() {
   });
 
   const [user, setUser] = useState<UserProfile | null>(null);
+  const [authReady, setAuthReady] = useState(false);
   const [savedRecords, setSavedRecords] = useState<SavedMangaRecord[]>([]);
   const [vaultOpen, setVaultOpen] = useState(false);
+  const [pendingVaultRestore, setPendingVaultRestore] = useState(initialRoute.vaultRequested);
 
-  // Portadas reales sincronizadas desde Tenrai API
+  // Portadas reales sincronizadas en lote (10 principales + 50 del catálogo)
   const [liveCovers, setLiveCovers] = useState<Record<number, string>>(() =>
     getCachedTenraiCovers(CATALOG.map((m) => m.malId))
+  );
+  const [liveCatalogCovers, setLiveCatalogCovers] = useState<Record<number, string>>(() =>
+    getCachedCatalog50Covers(MANGA_CATALOG.map((c) => c.id))
   );
 
   useEffect(() => {
@@ -104,6 +484,15 @@ export default function App() {
       CATALOG.map((m) => m.malId),
       (malId, coverUrl) => {
         setLiveCovers((prev) => (prev[malId] === coverUrl ? prev : { ...prev, [malId]: coverUrl }));
+      },
+      controller.signal
+    );
+    void syncCatalog50Covers(
+      MANGA_CATALOG,
+      (catalogId, coverUrl) => {
+        setLiveCatalogCovers((prev) =>
+          prev[catalogId] === coverUrl ? prev : { ...prev, [catalogId]: coverUrl }
+        );
       },
       controller.signal
     );
@@ -129,6 +518,7 @@ export default function App() {
     getCurrentUser().then((u) => {
       if (!active) return;
       setUser(u);
+      setAuthReady(true);
       void loadVaultForUser(u);
     });
 
@@ -148,10 +538,12 @@ export default function App() {
             isDemo: false,
           };
           setUser(profile);
+          setAuthReady(true);
           setAuthModal((prev) => (prev.open ? { ...prev, open: false } : prev));
           void loadVaultForUser(profile);
         } else {
           setUser(null);
+          setAuthReady(true);
           setSavedRecords([]);
         }
       });
@@ -167,23 +559,21 @@ export default function App() {
     };
   }, [loadVaultForUser]);
 
-  const [activeNav, setActiveNav] = useState<NavSectionKey>('inicio');
-  const [catalogCategory, setCatalogCategory] = useState<CatalogFilterCategory>('Todos');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [activeSearchQuery, setActiveSearchQuery] = useState('');
+  const [activeNav, setActiveNav] = useState<NavSectionKey>(initialRoute.activeNav);
+  const [catalogCategory, setCatalogCategory] = useState<CatalogFilterCategory>(
+    initialRoute.catalogCategory
+  );
+  const [catalogShowAll, setCatalogShowAll] = useState<boolean>(initialRoute.catalogShowAll);
+  const [searchQuery, setSearchQuery] = useState(initialRoute.searchQuery);
+  const [activeSearchQuery, setActiveSearchQuery] = useState(initialRoute.activeSearchQuery);
   const [recentSearches, setRecentSearches] = useState<string[]>(() => getRecentSearches());
   const [searchScope, setSearchScope] = useState<SearchScope>('Todos');
-  const [externalSearchNonce, setExternalSearchNonce] = useState(0);
+  const [externalSearchNonce, setExternalSearchNonce] = useState(initialRoute.externalSearchNonce);
   const [searchOpenNonce, setSearchOpenNonce] = useState(0);
-  const [viewMode, setViewMode] = useState<AppViewMode>('catalog');
-  const [detailTarget, setDetailTarget] = useState<{
-    seriesId: string;
-    editionName: string | null;
-    volumeNumber: number | null;
-    requestedVolume: number | null;
-    cameFromResults: boolean;
-    externalSeries?: SeriesGroup | null;
-  } | null>(null);
+  const [viewMode, setViewMode] = useState<AppViewMode>(initialRoute.viewMode);
+  const [detailTarget, setDetailTarget] = useState<DetailTargetState | null>(
+    initialRoute.detailTarget
+  );
   const headerSearchInputRef = useRef<HTMLInputElement | null>(null);
 
   const [selectedGuide, setSelectedGuide] = useState<BuyingGuide | null>(null);
@@ -195,14 +585,143 @@ export default function App() {
     pendingSaveManga?: MangaItem | null;
     pendingSaveCatalog?: { item: CatalogMangaItem; coverUrl: string } | null;
   }>({
-    open: false,
-    mode: 'register',
-    reasonMessage: null,
+    open: initialRoute.authOpen,
+    mode: initialRoute.authMode,
+    reasonMessage: initialRoute.authReason,
     pendingSaveManga: null,
     pendingSaveCatalog: null,
   });
 
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const lastMajorRouteRef = useRef<string>('');
+  const suppressHashSyncRef = useRef(false);
+
+  // Al recargar dentro de un apartado específico del catálogo o Mi Vault, restaurar scroll / cajón
+  useEffect(() => {
+    if (initialRoute.viewMode === 'catalog' && initialRoute.scrollTargetId) {
+      const targetId = initialRoute.scrollTargetId;
+      const timer = window.setTimeout(() => {
+        document.getElementById(targetId)?.scrollIntoView({ behavior: 'auto', block: 'start' });
+      }, 140);
+      return () => window.clearTimeout(timer);
+    }
+  }, [initialRoute]);
+
+  useEffect(() => {
+    if (!authReady) return;
+    if (pendingVaultRestore) {
+      setPendingVaultRestore(false);
+      if (user) {
+        setVaultOpen(true);
+      }
+    }
+    if (user && authModal.open) {
+      setAuthModal((prev) => ({ ...prev, open: false, reasonMessage: null }));
+    }
+  }, [authReady, pendingVaultRestore, user, authModal.open]);
+
+  useEffect(() => {
+    if (detailTarget?.externalSeries) {
+      saveExternalSeriesToSession(detailTarget.externalSeries);
+    }
+  }, [detailTarget]);
+
+  useEffect(() => {
+    try {
+      if (authModal.open && authModal.reasonMessage) {
+        sessionStorage.setItem(AUTH_REASON_SESSION_KEY, authModal.reasonMessage);
+      } else if (!authModal.open) {
+        sessionStorage.removeItem(AUTH_REASON_SESSION_KEY);
+      }
+    } catch {
+      // Ignore storage errors
+    }
+  }, [authModal.open, authModal.reasonMessage]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (isSupabaseOAuthHash(window.location.hash)) return;
+    if (!authReady && pendingVaultRestore) return;
+
+    if (suppressHashSyncRef.current) {
+      suppressHashSyncRef.current = false;
+      return;
+    }
+
+    const { hash, majorRouteKey } = buildHashFromAppState({
+      authOpen: authModal.open,
+      authMode: authModal.mode,
+      vaultOpen,
+      viewMode,
+      detailTarget,
+      activeSearchQuery,
+      activeNav,
+      catalogCategory,
+      catalogShowAll,
+      searchQuery,
+    });
+
+    const isInitialSet = lastMajorRouteRef.current === '';
+    const changedMajor = lastMajorRouteRef.current !== majorRouteKey;
+    lastMajorRouteRef.current = majorRouteKey;
+
+    if (window.location.hash !== hash) {
+      if (isInitialSet || !changedMajor) {
+        window.history.replaceState(null, '', hash);
+      } else {
+        window.history.pushState(null, '', hash);
+      }
+    }
+  }, [
+    authReady,
+    pendingVaultRestore,
+    authModal.open,
+    authModal.mode,
+    vaultOpen,
+    viewMode,
+    detailTarget,
+    activeSearchQuery,
+    activeNav,
+    catalogCategory,
+    catalogShowAll,
+    searchQuery,
+  ]);
+
+  // Soportar botones Atrás / Adelante del navegador
+  useEffect(() => {
+    const handleHashChange = () => {
+      if (isSupabaseOAuthHash(window.location.hash)) return;
+      const parsed = parseAppRouteFromHash(window.location.hash);
+      suppressHashSyncRef.current = true;
+
+      setActiveNav(parsed.activeNav);
+      setCatalogCategory(parsed.catalogCategory);
+      setCatalogShowAll(parsed.catalogShowAll);
+      setSearchQuery(parsed.searchQuery);
+      setActiveSearchQuery(parsed.activeSearchQuery);
+      setExternalSearchNonce(parsed.externalSearchNonce);
+      setViewMode(parsed.viewMode);
+      setDetailTarget(parsed.detailTarget);
+      setVaultOpen(parsed.vaultRequested && Boolean(user));
+      setAuthModal((prev) => ({
+        ...prev,
+        open: parsed.authOpen && !user,
+        mode: parsed.authMode,
+        reasonMessage: parsed.authReason,
+      }));
+
+      if (parsed.viewMode === 'catalog' && parsed.scrollTargetId) {
+        window.setTimeout(() => {
+          document
+            .getElementById(parsed.scrollTargetId!)
+            ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }, 80);
+      }
+    };
+
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, [user]);
 
   useEffect(() => {
     try {
@@ -781,9 +1300,21 @@ export default function App() {
                   region={region}
                   onRegionChange={handleRegionChange}
                   liveCovers={liveCovers}
+                  liveCatalogCovers={liveCatalogCovers}
                   savedIds={savedIds}
                   userId={user?.id || null}
                   userEmail={user?.email || null}
+                  onVolumeOrEditionChange={(volumeNumber, editionName) => {
+                    setDetailTarget((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            volumeNumber,
+                            editionName,
+                          }
+                        : prev
+                    );
+                  }}
                   onToggleSave={(manga) => {
                     if (manga.seriesId.startsWith('catalog-')) {
                       const catItem = MANGA_CATALOG.find(
@@ -830,6 +1361,7 @@ export default function App() {
               catalog={UNIFIED_MANGA_ITEMS}
               seriesGroups={ALL_SERIES_GROUPS}
               liveCovers={liveCovers}
+              liveCatalogCovers={liveCatalogCovers}
               savedIds={savedIds}
               onOpenSeriesDetail={(series, requestedVol) => {
                 setDetailTarget({
@@ -844,6 +1376,7 @@ export default function App() {
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
               onOpenExternalDetail={(externalSeries, requestedVol) => {
+                saveExternalSeriesToSession(externalSeries);
                 setDetailTarget({
                   seriesId: externalSeries.seriesId,
                   editionName: null,
@@ -868,6 +1401,7 @@ export default function App() {
             <HeroSection
               mangas={CATALOG}
               liveCovers={liveCovers}
+              liveCatalogCovers={liveCatalogCovers}
               region={region}
               onSelectManga={openMangaDetailFromItem}
               onSelectCatalogItem={openMangaDetailFromCatalogItem}
@@ -894,6 +1428,9 @@ export default function App() {
               onResetFilters={handleResetFilters}
               onExternalSearch={(q) => runIntegratedSearch(q, true)}
               savedIds={savedIds}
+              liveCatalogCovers={liveCatalogCovers}
+              initialShowAll={catalogShowAll}
+              onShowAllChange={setCatalogShowAll}
               onToggleSaveCatalog={handleToggleSaveCatalog}
               onSelectCatalogManga={openMangaDetailFromCatalogItem}
               onTrackOfferClick={(title, store) =>

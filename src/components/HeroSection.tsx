@@ -13,6 +13,7 @@ import { MangaItem, RegionCode } from '../types/manga';
 interface HeroSectionProps {
   mangas: MangaItem[];
   liveCovers: Record<number, string>;
+  liveCatalogCovers?: Record<number, string>;
   region: RegionCode;
   onSelectManga: (manga: MangaItem) => void;
   onSelectCatalogItem?: (item: CatalogMangaItem) => void;
@@ -152,6 +153,7 @@ function buildRandomizedMarqueeRows(mangas: MangaItem[]): {
 interface HeroMarqueeCardProps {
   entry: MarqueePoolEntry;
   liveCovers: Record<number, string>;
+  liveCatalogCovers?: Record<number, string>;
   region: RegionCode;
   tiltDirection: 'left' | 'right';
   onSelectManga: (manga: MangaItem) => void;
@@ -162,6 +164,7 @@ interface HeroMarqueeCardProps {
 function HeroMarqueeCard({
   entry,
   liveCovers,
+  liveCatalogCovers = {},
   region,
   tiltDirection,
   onSelectManga,
@@ -173,13 +176,19 @@ function HeroMarqueeCard({
       const live = liveCovers[entry.manga.malId];
       if (live) return live;
       if (entry.catalogMatch) {
-        const cached = getCachedCatalogBookCover(entry.catalogMatch.id);
-        if (cached) return cached;
+        const batchOrCached =
+          liveCatalogCovers[entry.catalogMatch.id] ||
+          getCachedCatalogBookCover(entry.catalogMatch.id);
+        if (batchOrCached) return batchOrCached;
       }
       if (entry.manga.cover) return entry.manga.cover;
       return null;
     }
-    return getCachedCatalogBookCover(entry.catalogItem.id) || null;
+    return (
+      liveCatalogCovers[entry.catalogItem.id] ||
+      getCachedCatalogBookCover(entry.catalogItem.id) ||
+      null
+    );
   })();
 
   const [resolvedCover, setResolvedCover] = useState<string | null>(initialSrc);
@@ -201,6 +210,12 @@ function HeroMarqueeCard({
       entry.kind === 'catalog' ? entry.catalogItem : entry.catalogMatch;
     if (!catalogSource) return;
 
+    const batchHit = liveCatalogCovers[catalogSource.id];
+    if (batchHit) {
+      setResolvedCover(batchHit);
+      return;
+    }
+
     const cached = getCachedCatalogBookCover(catalogSource.id);
     if (cached) {
       setResolvedCover(cached);
@@ -219,7 +234,7 @@ function HeroMarqueeCard({
       });
 
     return () => controller.abort();
-  }, [entry, liveCovers]);
+  }, [entry, liveCovers, liveCatalogCovers]);
 
   const { surfaceRef, glareRef, tiltHandlers } = useSubtle3DTilt({
     maxTiltDeg: 5,
@@ -318,6 +333,7 @@ function HeroMarqueeCard({
 export function HeroSection({
   mangas,
   liveCovers,
+  liveCatalogCovers = {},
   region,
   onSelectManga,
   onSelectCatalogItem,
@@ -362,6 +378,7 @@ export function HeroSection({
                   key={`r1-${entry.key}-${idx}`}
                   entry={entry}
                   liveCovers={liveCovers}
+                  liveCatalogCovers={liveCatalogCovers}
                   region={region}
                   tiltDirection="left"
                   onSelectManga={onSelectManga}
@@ -379,6 +396,7 @@ export function HeroSection({
                   key={`r2-${entry.key}-${idx}`}
                   entry={entry}
                   liveCovers={liveCovers}
+                  liveCatalogCovers={liveCatalogCovers}
                   region={region}
                   tiltDirection="right"
                   onSelectManga={onSelectManga}

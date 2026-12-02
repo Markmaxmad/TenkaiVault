@@ -1230,6 +1230,8 @@ export async function verifyCoverWithAi(
         4800
       );
       if (!res.ok) return null;
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) return null;
       const data = (await res.json()) as CoverAiVerificationResult;
       if (data && typeof data.verdict === 'string') {
         if (data.analyzedByAi) {
@@ -1823,10 +1825,12 @@ export async function fetchMangaCover(
 
 const CATALOG50_CACHE_PREFIX = 'tenkai_catalog50_cover_v1:';
 const inFlightCatalogCovers = new Map<number, Promise<string>>();
-const failedCatalogCovers = new Set<number>();
+const failedCatalogCovers = new Map<number, number>();
+const CATALOG_FAIL_RETRY_MS = 2 * 60 * 1000; // Reintentar tras 2 minutos si hubo fallo temporal
 let activeCatalogFetches = 0;
 const catalogFetchQueue: Array<() => void> = [];
-const MAX_CATALOG_CONCURRENCY = 3;
+const MAX_CATALOG_CONCURRENCY = 4;
+let inFlightCatalogBatchSync: Promise<Record<number, string>> | null = null;
 
 function runWithCatalogQueue<T>(task: () => Promise<T>): Promise<T> {
   return new Promise<T>((resolve, reject) => {
@@ -1868,6 +1872,15 @@ export function getCachedCatalogBookCover(catalogId: number): string | null {
   return null;
 }
 
+export function getCachedCatalog50Covers(catalogIds: number[]): Record<number, string> {
+  const result: Record<number, string> = {};
+  for (const id of catalogIds) {
+    const url = getCachedCatalogBookCover(id);
+    if (url) result[id] = url;
+  }
+  return result;
+}
+
 function writeCatalogBookCache(catalogId: number, coverUrl: string): void {
   if (!coverUrl || coverUrl.startsWith('data:')) return;
   try {
@@ -1886,9 +1899,96 @@ export interface CatalogCoverRequest {
   googleBooksQuery: string;
 }
 
+function escapeGraphQlString(raw: string): string {
+  return raw.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\s+/g, ' ').trim();
+}
+
 /**
- * Carga la portada del Tomo 1 para cada manga de MANGA_CATALOG usando Google Books API
- * con caché en localStorage, caché negativa en memoria y control de concurrencia.
+ * Sincroniza en lote las portadas oficiales Vol. 1 del catálogo de 50 mangas mediante
+ * consultas GraphQL con alias en AniList (máximo 2 peticiones para los 50 mangas),
+ * evitando saturar Google Books / Jikan al abrir la app en un navegador limpio como Chrome.
+ */
+export async function syncCatalog50Covers(
+  items: CatalogCoverRequest[],
+  onCoverLoaded: (catalogId: number, coverUrl: string) => void,
+  signal?: AbortSignal
+): Promise<Record<number, string>> {
+  const resolved: Record<number, string> = {};
+  const missing: CatalogCoverRequest[] = [];
+
+  for (const item of items) {
+    const cached = getCachedCatalogBookCover(item.id);
+    if (cached) {
+      resolved[item.id] = cached;
+    } else {
+      missing.push(item);
+    }
+  }
+
+  if (missing.length === 0) return resolved;
+
+  if (!inFlightCatalogBatchSync) {
+    inFlightCatalogBatchSync = (async () => {
+      const batchResolved: Record<number, string> = {};
+      const CHUNK_SIZE = 25;
+
+      for (let i = 0; i < missing.length; i += CHUNK_SIZE) {
+        if (signal?.aborted) break;
+        const chunk = missing.slice(i, i + CHUNK_SIZE);
+        const fields = chunk
+          .map((item, idx) => {
+            const cleanSearch = escapeGraphQlString(
+              item.title.replace(/\s*\([^)]*\)/g, '').replace(/×/g, 'x').trim()
+            );
+            return `m${idx}: Media(search: "${cleanSearch}", type: MANGA, sort: [SEARCH_MATCH, POPULARITY_DESC]) { coverImage { extraLarge large } }`;
+          })
+          .join(' ');
+
+        try {
+          const res = await fetchWithTimeoutAndSignal(
+            'https://graphql.anilist.co',
+            {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ query: `query { ${fields} }` }),
+            },
+            signal,
+            6500
+          );
+
+          if (!res.ok) continue;
+          const json = (await res.json()) as {
+            data?: Record<string, { coverImage?: { extraLarge?: string; large?: string } } | null>;
+          };
+
+          const data = json?.data || {};
+          chunk.forEach((item, idx) => {
+            const entry = data[`m${idx}`];
+            const url = entry?.coverImage?.extraLarge || entry?.coverImage?.large || '';
+            if (url && !url.startsWith('data:')) {
+              writeCatalogBookCache(item.id, url);
+              batchResolved[item.id] = url;
+              onCoverLoaded(item.id, url);
+            }
+          });
+        } catch (err) {
+          if (isExternalAbort(err, signal)) break;
+        }
+      }
+
+      return batchResolved;
+    })().finally(() => {
+      inFlightCatalogBatchSync = null;
+    });
+  }
+
+  const batchHits = await inFlightCatalogBatchSync;
+  return { ...resolved, ...batchHits };
+}
+
+/**
+ * Carga la portada del Tomo 1 para cada manga de MANGA_CATALOG usando primero el lote
+ * sincronizado de AniList y como respaldo Google Books API / fetchVolumeCover.
  */
 export async function fetchCatalogBookCover(
   item: CatalogCoverRequest,
@@ -1897,12 +1997,45 @@ export async function fetchCatalogBookCover(
   const cached = getCachedCatalogBookCover(item.id);
   if (cached) return cached;
 
-  if (failedCatalogCovers.has(item.id)) return '';
+  if (inFlightCatalogBatchSync) {
+    try {
+      await inFlightCatalogBatchSync;
+      const afterBatch = getCachedCatalogBookCover(item.id);
+      if (afterBatch) return afterBatch;
+    } catch {
+      // Continuar con búsqueda individual
+    }
+  }
+
+  const failedAt = failedCatalogCovers.get(item.id);
+  if (failedAt && Date.now() - failedAt < CATALOG_FAIL_RETRY_MS) {
+    return '';
+  }
 
   const existing = inFlightCatalogCovers.get(item.id);
   if (existing) return existing;
 
   const promise = runWithCatalogQueue(async () => {
+    const primaryTitle = item.title.replace(/\s*\([^)]*\)/g, '').trim();
+    const altMatch = item.title.match(/\(([^)]+)\)/);
+    const alternates = altMatch?.[1] ? [altMatch[1].trim()] : [];
+
+    // 1. Respaldo rápido vía AniList / MangaDex / Jikan / Open Library con validación HEAD
+    try {
+      const fallbackResult = await fetchVolumeCover(primaryTitle, 1, {
+        signal,
+        alternateTitles: alternates,
+        skipAiVerification: true,
+      });
+      if (fallbackResult.coverUrl && !fallbackResult.coverUrl.startsWith('data:')) {
+        writeCatalogBookCache(item.id, fallbackResult.coverUrl);
+        return fallbackResult.coverUrl;
+      }
+    } catch (err) {
+      if (isExternalAbort(err, signal)) throw err;
+    }
+
+    // 2. Respaldo adicional con Google Books API validado
     if (!isGoogleBooksRateLimited()) {
       try {
         const gbUrl = buildGoogleBooksVolumesUrl({
@@ -1914,35 +2047,42 @@ export async function fetchCatalogBookCover(
         if (res.status === 429 || res.status === 403) {
           markGoogleBooksRateLimited();
         } else if (res.ok) {
-        const json = (await res.json()) as { items?: Array<any> };
-        const items = json?.items || [];
-        const primaryPart = item.title.replace(/\([^)]*\)/g, '').replace(/×/g, 'x');
-        const altPart = item.title.match(/\(([^)]+)\)/)?.[1] || '';
-        const primaryWords = normalizeText(primaryPart)
-          .split(' ')
-          .filter((w) => w.length >= 3);
-        const altWords = normalizeText(altPart)
-          .split(' ')
-          .filter((w) => w.length >= 3);
+          const json = (await res.json()) as { items?: Array<any> };
+          const items = json?.items || [];
+          const primaryPart = item.title.replace(/\([^)]*\)/g, '').replace(/×/g, 'x');
+          const altPart = altMatch?.[1] || '';
+          const primaryWords = normalizeText(primaryPart)
+            .split(' ')
+            .filter((w) => w.length >= 3);
+          const altWords = normalizeText(altPart)
+            .split(' ')
+            .filter((w) => w.length >= 3);
 
-        const bestMatch =
-          items.find((entry) => {
-            const info = entry?.volumeInfo;
-            if (!info?.imageLinks) return false;
-            const text = normalizeText(`${info.title || ''} ${info.subtitle || ''}`);
-            const hasPrimary =
-              primaryWords.length > 0 && primaryWords.some((w) => text.includes(w));
-            const hasAlt = altWords.length > 0 && altWords.some((w) => text.includes(w));
-            const hasWordMatch = (primaryWords.length === 0 && altWords.length === 0) || hasPrimary || hasAlt;
-            return hasWordMatch && !EXCLUDED_BUNDLE_REGEX.test(text);
-          }) || items.find((entry) => Boolean(entry?.volumeInfo?.imageLinks));
+          const bestMatch =
+            items.find((entry) => {
+              const info = entry?.volumeInfo;
+              if (!info?.imageLinks) return false;
+              const text = normalizeText(`${info.title || ''} ${info.subtitle || ''}`);
+              const hasPrimary =
+                primaryWords.length > 0 && primaryWords.some((w) => text.includes(w));
+              const hasAlt = altWords.length > 0 && altWords.some((w) => text.includes(w));
+              const hasWordMatch =
+                (primaryWords.length === 0 && altWords.length === 0) || hasPrimary || hasAlt;
+              return hasWordMatch && !EXCLUDED_BUNDLE_REGEX.test(text);
+            }) || items.find((entry) => Boolean(entry?.volumeInfo?.imageLinks));
 
-        if (bestMatch) {
-          const { zoom2, standard } = extractCleanGoogleUrls(bestMatch);
-          const chosen = zoom2 || standard;
-            if (chosen) {
-              writeCatalogBookCache(item.id, chosen);
-              return chosen;
+          if (bestMatch) {
+            const { zoom2, standard } = extractCleanGoogleUrls(bestMatch);
+            for (const candidate of [zoom2, standard].filter((u): u is string => Boolean(u))) {
+              const check = await validateCoverImage(candidate, {
+                seriesTitle: primaryTitle,
+                requestedVolume: 1,
+                signal,
+              });
+              if (check.isValid) {
+                writeCatalogBookCache(item.id, candidate);
+                return candidate;
+              }
             }
           }
         }
@@ -1951,24 +2091,9 @@ export async function fetchCatalogBookCover(
       }
     }
 
-    // Respaldo automático con fetchVolumeCover si Google Books devuelve 429 o sin portada
-    try {
-      const primaryTitle = item.title.replace(/\s*\([^)]*\)/g, '').trim();
-      const altMatch = item.title.match(/\(([^)]+)\)/);
-      const alternates = altMatch?.[1] ? [altMatch[1].trim()] : [];
-      const fallbackResult = await fetchVolumeCover(primaryTitle, 1, {
-        signal,
-        alternateTitles: alternates,
-      });
-      if (fallbackResult.coverUrl && !fallbackResult.coverUrl.startsWith('data:')) {
-        writeCatalogBookCache(item.id, fallbackResult.coverUrl);
-        return fallbackResult.coverUrl;
-      }
-    } catch (err) {
-      if (isExternalAbort(err, signal)) throw err;
+    if (!signal?.aborted) {
+      failedCatalogCovers.set(item.id, Date.now());
     }
-
-    failedCatalogCovers.add(item.id);
     return '';
   }).finally(() => {
     inFlightCatalogCovers.delete(item.id);

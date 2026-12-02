@@ -44,6 +44,9 @@ interface ComparatorSectionProps {
   onResetFilters: () => void;
   onExternalSearch?: (query: string) => void;
   savedIds: string[];
+  liveCatalogCovers?: Record<number, string>;
+  initialShowAll?: boolean;
+  onShowAllChange?: (expanded: boolean) => void;
   onToggleSaveCatalog: (item: CatalogMangaItem, coverUrl: string) => void;
   onSelectCatalogManga?: (item: CatalogMangaItem) => void;
   onTrackOfferClick: (mangaTitle: string, store: string) => void;
@@ -84,6 +87,7 @@ function getCategoryBadgeClasses(category: CatalogCategory): string {
 interface CatalogMangaCardProps {
   item: CatalogMangaItem;
   isSaved: boolean;
+  batchCoverUrl?: string | null;
   onToggleSave: (item: CatalogMangaItem, coverUrl: string) => void;
   onSelectCatalogManga?: (item: CatalogMangaItem) => void;
   onTrackBuyClick: (mangaTitle: string) => void;
@@ -92,6 +96,7 @@ interface CatalogMangaCardProps {
 function CatalogMangaCard({
   item,
   isSaved,
+  batchCoverUrl = null,
   onToggleSave,
   onSelectCatalogManga,
   onTrackBuyClick,
@@ -103,21 +108,26 @@ function CatalogMangaCard({
     liftPx: 0,
     perspectivePx: 900,
   });
-  const [coverUrl, setCoverUrl] = useState<string | null>(
-    () => getCachedCatalogBookCover(item.id) || null
-  );
+  const initialCachedCover = batchCoverUrl || getCachedCatalogBookCover(item.id) || null;
+  const [coverUrl, setCoverUrl] = useState<string | null>(initialCachedCover);
   const [hasRequestedCover, setHasRequestedCover] = useState<boolean>(() =>
-    Boolean(getCachedCatalogBookCover(item.id))
+    Boolean(initialCachedCover)
   );
-  const [isLoadingCover, setIsLoadingCover] = useState<boolean>(
-    () => !getCachedCatalogBookCover(item.id)
-  );
+  const [isLoadingCover, setIsLoadingCover] = useState<boolean>(() => !initialCachedCover);
   const [isVisible, setIsVisible] = useState<boolean>(false);
   const [livePrices, setLivePrices] = useState<LivePricesResult>({
     prices: [],
     source: 'none',
   });
   const [loadingPrices, setLoadingPrices] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (batchCoverUrl && !batchCoverUrl.startsWith('data:')) {
+      setCoverUrl(batchCoverUrl);
+      setHasRequestedCover(true);
+      setIsLoadingCover(false);
+    }
+  }, [batchCoverUrl]);
 
   useEffect(() => {
     const el = cardRef.current;
@@ -143,7 +153,7 @@ function CatalogMangaCard({
   }, [isVisible]);
 
   useEffect(() => {
-    if (!isVisible || hasRequestedCover) return;
+    if (!isVisible || hasRequestedCover || batchCoverUrl) return;
 
     const controller = new AbortController();
     setIsLoadingCover(true);
@@ -168,7 +178,7 @@ function CatalogMangaCard({
       });
 
     return () => controller.abort();
-  }, [isVisible, hasRequestedCover, item]);
+  }, [isVisible, hasRequestedCover, batchCoverUrl, item]);
 
   useEffect(() => {
     if (!isVisible) return;
@@ -492,17 +502,32 @@ export function ComparatorSection({
   onResetFilters,
   onExternalSearch,
   savedIds,
+  liveCatalogCovers = {},
+  initialShowAll = false,
+  onShowAllChange,
   onToggleSaveCatalog,
   onSelectCatalogManga,
   onTrackOfferClick,
   userId = null,
   onOpenAuth,
 }: ComparatorSectionProps) {
-  const [showAllMangas, setShowAllMangas] = useState(false);
+  const [showAllMangas, setShowAllMangas] = useState(initialShowAll);
+  const prevFilterRef = useRef(`${activeCategory}|${searchQuery}`);
 
   useEffect(() => {
-    setShowAllMangas(false);
-  }, [activeCategory, searchQuery]);
+    const nextFilterKey = `${activeCategory}|${searchQuery}`;
+    if (prevFilterRef.current !== nextFilterKey) {
+      prevFilterRef.current = nextFilterKey;
+      setShowAllMangas(false);
+      onShowAllChange?.(false);
+    }
+  }, [activeCategory, searchQuery, onShowAllChange]);
+
+  useEffect(() => {
+    if (initialShowAll && userId) {
+      setShowAllMangas(true);
+    }
+  }, [initialShowAll, userId]);
 
   const filteredItems = useMemo(() => {
     const q = normalizeSearchText(searchQuery);
@@ -680,6 +705,7 @@ export function ComparatorSection({
                   key={item.id}
                   item={item}
                   isSaved={savedIds.includes(`catalog-${item.id}`)}
+                  batchCoverUrl={liveCatalogCovers[item.id] || null}
                   onToggleSave={onToggleSaveCatalog}
                   onSelectCatalogManga={onSelectCatalogManga}
                   onTrackBuyClick={(title) => onTrackOfferClick(title, 'Amazon')}
@@ -697,6 +723,7 @@ export function ComparatorSection({
                     onOpenAuth?.('login');
                   } else {
                     setShowAllMangas(true);
+                    onShowAllChange?.(true);
                   }
                 }}
                 className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 px-6 py-3 text-sm font-bold text-white shadow-[0_0_20px_rgba(124,58,237,0.4)] transition-all hover:from-violet-500 hover:to-indigo-500 hover:shadow-[0_0_26px_rgba(124,58,237,0.65)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400"

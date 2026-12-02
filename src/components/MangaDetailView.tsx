@@ -78,9 +78,11 @@ interface MangaDetailViewProps {
   region: RegionCode;
   onRegionChange: (region: RegionCode) => void;
   liveCovers: Record<number, string>;
+  liveCatalogCovers?: Record<number, string>;
   savedIds: string[];
   userId?: string | null;
   userEmail?: string | null;
+  onVolumeOrEditionChange?: (volumeNumber: number | null, editionName: string) => void;
   onToggleSave: (manga: MangaItem) => void;
   onSelectRelatedSeries: (series: SeriesGroup) => void;
   onBackToCatalog: () => void;
@@ -106,9 +108,11 @@ export function MangaDetailView({
   region,
   onRegionChange,
   liveCovers,
+  liveCatalogCovers = {},
   savedIds,
   userId = null,
   userEmail = null,
+  onVolumeOrEditionChange,
   onToggleSave,
   onSelectRelatedSeries,
   onBackToCatalog,
@@ -693,17 +697,26 @@ export function MangaDetailView({
           {/* Portada destacada + Guardar en Mi Vault */}
           <div className="mx-auto w-48 md:mx-0 md:w-full">
             {(() => {
+              const catalogNumericId = series.seriesId.startsWith('catalog-')
+                ? Number(series.seriesId.replace('catalog-', ''))
+                : 0;
+              const catalogBatchCover = catalogNumericId
+                ? liveCatalogCovers[catalogNumericId] || ''
+                : '';
+              const baseSeriesCover =
+                liveCovers[activeItem.malId] ||
+                catalogBatchCover ||
+                activeItem.cover ||
+                liveVolumesInfo?.coverUrl ||
+                '';
+
               const showingCoverFallback = Boolean(
                 !coverLoading &&
                   (volumeCoverResult?.isSeriesFallback ||
                     (!volumeCoverResult &&
                       targetCoverVolume !== null &&
                       targetCoverVolume !== activeItem.volumeNumber &&
-                      Boolean(
-                        liveCovers[activeItem.malId] ||
-                          activeItem.cover ||
-                          liveVolumesInfo?.coverUrl
-                      )))
+                      Boolean(baseSeriesCover)))
               );
               const coverFallbackNotice =
                 volumeCoverResult?.fallbackMessage ||
@@ -718,14 +731,12 @@ export function MangaDetailView({
                       (!coverLoading ||
                       targetCoverVolume === null ||
                       targetCoverVolume === activeItem.volumeNumber
-                        ? liveCovers[activeItem.malId] ||
-                          activeItem.cover ||
-                          liveVolumesInfo?.coverUrl ||
-                          undefined
+                        ? baseSeriesCover || undefined
                         : undefined)
                     }
                     fallbackUrls={[
                       ...(volumeCoverResult?.fallbackUrls || []),
+                      ...(catalogBatchCover ? [catalogBatchCover] : []),
                       ...(liveVolumesInfo?.coverUrl ? [liveVolumesInfo.coverUrl] : []),
                     ]}
                     isLoading={coverLoading}
@@ -1012,9 +1023,11 @@ export function MangaDetailView({
                         selectedVolumeNum !== null
                           ? ed.items.find((i) => i.volumeNumber === selectedVolumeNum)
                           : undefined;
+                      const nextVol = matchVol ? matchVol.volumeNumber : selectedVolumeNum;
                       if (matchVol) {
                         setSelectedVolumeNum(matchVol.volumeNumber);
                       }
+                      onVolumeOrEditionChange?.(nextVol, ed.editionName);
                     }}
                     className={`min-h-[38px] rounded-xl border px-3.5 py-2 text-left text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
                       active
@@ -1069,6 +1082,7 @@ export function MangaDetailView({
                       setUserPickedCatalogVol(true);
                       setSelectedVolumeNum(parsedNum);
                       setJumpVolumeInput('');
+                      onVolumeOrEditionChange?.(parsedNum, activeEdition.editionName);
                     }
                   }}
                   className="flex items-center gap-1.5"
@@ -1127,6 +1141,7 @@ export function MangaDetailView({
                     onClick={() => {
                       setUserPickedCatalogVol(true);
                       setSelectedVolumeNum(volNum);
+                      onVolumeOrEditionChange?.(volNum, activeEdition.editionName);
                     }}
                     className={`flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
                       selected
