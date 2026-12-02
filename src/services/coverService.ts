@@ -72,6 +72,260 @@ export function buildProfessionalFallbackMessage(
   return `No se encontró la portada específica del Tomo #${requestedVolume}. Se muestra la portada principal del manga como referencia.`;
 }
 
+export interface ValidateCoverImageOptions {
+  fallbackCoverUrl?: string | null;
+  requestedVolume?: number | null;
+  seriesTitle?: string;
+  signal?: AbortSignal;
+  timeoutMs?: number;
+}
+
+export interface CoverValidationResult {
+  isValid: boolean;
+  coverUrl: string;
+  isSeriesFallback: boolean;
+  fallbackMessage: string | null;
+  contentType: string | null;
+  contentLength: number | null;
+  reason: string;
+}
+
+const MIN_VALID_IMAGE_BYTES = 1200;
+const HEAD_VALIDATION_TTL_MS = 30 * 60 * 1000; // 30 minutos
+const headValidationCache = new Map<
+  string,
+  {
+    isValid: boolean;
+    contentType: string | null;
+    contentLength: number | null;
+    reason: string;
+    timestamp: number;
+  }
+>();
+
+function sanitizeImageCandidateUrl(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.startsWith('data:')) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      return parsed.toString();
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function buildFailedValidationResult(
+  options: ValidateCoverImageOptions,
+  reason: string,
+  contentType: string | null = null,
+  contentLength: number | null = null
+): CoverValidationResult {
+  const safeFallback = sanitizeImageCandidateUrl(options.fallbackCoverUrl) || '';
+  const hasVolume =
+    typeof options.requestedVolume === 'number' && Number.isFinite(options.requestedVolume);
+  const fallbackMessage = hasVolume
+    ? buildProfessionalFallbackMessage(options.requestedVolume!)
+    : safeFallback
+      ? 'No se pudo validar la portada solicitada. Se muestra la portada principal del manga como referencia.'
+      : 'No se pudo validar la portada solicitada en este momento.';
+
+  return {
+    isValid: false,
+    coverUrl: safeFallback,
+    isSeriesFallback: Boolean(safeFallback),
+    fallbackMessage,
+    contentType,
+    contentLength,
+    reason,
+  };
+}
+
+async function verifyImageElementLoads(
+  url: string,
+  signal?: AbortSignal,
+  timeoutMs = FETCH_TIMEOUT_MS
+): Promise<boolean> {
+  if (typeof Image === 'undefined') return false;
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+
+  return new Promise<boolean>((resolve, reject) => {
+    const img = new Image();
+    img.referrerPolicy = 'no-referrer';
+    let settled = false;
+
+    const cleanup = () => {
+      globalThis.clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+      img.onload = null;
+      img.onerror = null;
+    };
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      img.src = '';
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+
+    const timer = globalThis.setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      img.src = '';
+      resolve(false);
+    }, timeoutMs);
+
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    img.onload = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(img.naturalWidth >= 100 && img.naturalHeight >= 100);
+    };
+
+    img.onerror = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(false);
+    };
+
+    img.src = url;
+  });
+}
+
+/**
+ * Realiza una petición HEAD a la URL de la portada para validar que responda correctamente,
+ * corresponda a una imagen real (Content-Type image/* no SVG y tamaño mínimo no placeholder)
+ * y no sea un enlace roto. Si falla, devuelve el fallback profesional configurado.
+ */
+export async function validateCoverImage(
+  imageUrl: string | null | undefined,
+  options: ValidateCoverImageOptions = {}
+): Promise<CoverValidationResult> {
+  const { signal, timeoutMs = 4000 } = options;
+  const cleanUrl = sanitizeImageCandidateUrl(imageUrl);
+
+  if (!cleanUrl) {
+    return buildFailedValidationResult(options, 'invalid_or_empty_url');
+  }
+
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+
+  const cached = headValidationCache.get(cleanUrl);
+  if (cached && Date.now() - cached.timestamp < HEAD_VALIDATION_TTL_MS) {
+    if (cached.isValid) {
+      return {
+        isValid: true,
+        coverUrl: cleanUrl,
+        isSeriesFallback: false,
+        fallbackMessage: null,
+        contentType: cached.contentType,
+        contentLength: cached.contentLength,
+        reason: cached.reason,
+      };
+    }
+    return buildFailedValidationResult(
+      options,
+      cached.reason,
+      cached.contentType,
+      cached.contentLength
+    );
+  }
+
+  const recordOutcome = (
+    isValid: boolean,
+    reason: string,
+    contentType: string | null = null,
+    contentLength: number | null = null
+  ): CoverValidationResult => {
+    headValidationCache.set(cleanUrl, {
+      isValid,
+      contentType,
+      contentLength,
+      reason,
+      timestamp: Date.now(),
+    });
+    if (isValid) {
+      return {
+        isValid: true,
+        coverUrl: cleanUrl,
+        isSeriesFallback: false,
+        fallbackMessage: null,
+        contentType,
+        contentLength,
+        reason,
+      };
+    }
+    return buildFailedValidationResult(options, reason, contentType, contentLength);
+  };
+
+  try {
+    const res = await fetchWithTimeoutAndSignal(
+      cleanUrl,
+      { method: 'HEAD', redirect: 'follow' },
+      signal,
+      timeoutMs
+    );
+
+    const rawType = res.headers.get('content-type');
+    const contentType = rawType ? rawType.split(';')[0].trim().toLowerCase() : null;
+    const rawLen = res.headers.get('content-length');
+    const parsedLen = rawLen !== null ? Number(rawLen) : NaN;
+    const contentLength = Number.isFinite(parsedLen) && parsedLen >= 0 ? parsedLen : null;
+
+    if (res.status === 405 || res.status === 501) {
+      const imgLoaded = await verifyImageElementLoads(cleanUrl, signal, timeoutMs);
+      return imgLoaded
+        ? recordOutcome(true, 'verified_via_img_after_head_405', contentType, contentLength)
+        : recordOutcome(false, `http_${res.status}_img_failed`, contentType, contentLength);
+    }
+
+    if (!res.ok) {
+      return recordOutcome(false, `http_${res.status}`, contentType, contentLength);
+    }
+
+    if (contentType && (!contentType.startsWith('image/') || contentType === 'image/svg+xml')) {
+      return recordOutcome(false, `invalid_content_type:${contentType}`, contentType, contentLength);
+    }
+
+    if (contentLength !== null && contentLength < MIN_VALID_IMAGE_BYTES) {
+      return recordOutcome(false, `placeholder_too_small:${contentLength}`, contentType, contentLength);
+    }
+
+    const finalUrlLower = (res.url || cleanUrl).toLowerCase();
+    if (
+      finalUrlLower.includes('image_not_available') ||
+      finalUrlLower.includes('no-cover') ||
+      finalUrlLower.includes('placeholder')
+    ) {
+      return recordOutcome(false, 'placeholder_redirect_url', contentType, contentLength);
+    }
+
+    return recordOutcome(true, 'head_ok', contentType, contentLength);
+  } catch (err) {
+    if (isExternalAbort(err, signal)) throw err;
+
+    // Algunos CDN de portadas bloquean CORS en fetch(HEAD) aunque permiten <img>
+    const imgLoaded = await verifyImageElementLoads(cleanUrl, signal, timeoutMs);
+    if (imgLoaded) {
+      return recordOutcome(true, 'verified_via_img_after_head_cors');
+    }
+
+    return recordOutcome(false, 'head_request_failed');
+  }
+}
+
 function normalizeText(raw: string): string {
   return (raw || '')
     .normalize('NFD')
@@ -1098,6 +1352,20 @@ export async function fetchVolumeCover(
   ): Promise<'exact' | 'series_fallback' | 'rejected'> => {
     if (!candidateUrl || checkedUrls.has(candidateUrl)) return 'rejected';
     checkedUrls.add(candidateUrl);
+
+    const headValidation = await validateCoverImage(candidateUrl, {
+      requestedVolume: requestedVol,
+      seriesTitle,
+      signal,
+    });
+    if (!headValidation.isValid) {
+      console.debug(
+        '[coverService][HEAD] Portada descartada por validación:',
+        candidateUrl,
+        headValidation.reason
+      );
+      return 'rejected';
+    }
 
     if (skipAiVerification) {
       return isSpecificVolumeCandidate ? 'exact' : 'series_fallback';
