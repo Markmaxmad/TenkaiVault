@@ -1,7 +1,6 @@
 import { useState, useRef, useEffect, useId, useMemo } from 'react';
 import {
   Bookmark,
-  BookOpen,
   ChevronDown,
   Clock,
   Flame,
@@ -102,6 +101,7 @@ export function Navbar({
   const [activeIndex, setActiveIndex] = useState(-1);
   const [brokenThumbs, setBrokenThumbs] = useState<Record<string, boolean>>({});
   const [previewCover, setPreviewCover] = useState<VolumeCoverResult | null>(null);
+  const [previewAttemptIdx, setPreviewAttemptIdx] = useState(0);
   const [previewLoading, setPreviewLoading] = useState(false);
 
   const regionDropdownRef = useRef<HTMLDivElement>(null);
@@ -185,13 +185,41 @@ export function Navbar({
 
   const isQueryEmpty = searchQuery.trim().length === 0;
   const suggestions = isQueryEmpty ? popularFallbackSuggestions : catalogSearch.suggestions;
+  const showAllScopesRow =
+    searchQuery.trim().length >= 2 &&
+    catalogSearch.suggestions.length === 0 &&
+    searchScope !== 'Todos';
   const showExternalRow =
     searchQuery.trim().length >= 2 && catalogSearch.suggestions.length === 0;
-  const totalOptions = suggestions.length + (showExternalRow ? 1 : 0);
+  const allScopesOptionIdx = suggestions.length;
+  const externalOptionIdx = suggestions.length + (showAllScopesRow ? 1 : 0);
+  const totalOptions = suggestions.length + (showAllScopesRow ? 1 : 0) + (showExternalRow ? 1 : 0);
 
   useEffect(() => {
     setActiveIndex(-1);
   }, [searchQuery, searchScope]);
+
+  const previewCoverChain = useMemo(() => {
+    if (!previewCover) return [];
+    return Array.from(
+      new Set(
+        [previewCover.coverUrl, ...(previewCover.fallbackUrls || [])].filter(
+          (u): u is string => Boolean(u && u.trim() && !u.trim().startsWith('data:'))
+        )
+      )
+    );
+  }, [previewCover]);
+
+  useEffect(() => {
+    setPreviewAttemptIdx(0);
+    setBrokenThumbs((prev) => {
+      if (!prev.__external__ && !prev.__preview__) return prev;
+      const next = { ...prev };
+      delete next.__external__;
+      delete next.__preview__;
+      return next;
+    });
+  }, [previewCoverChain]);
 
   // Debounce de 400 ms + AbortController para precargar la portada exacta del tomo al escribir
   useEffect(() => {
@@ -295,6 +323,11 @@ export function Navbar({
       onSelectSuggestion(
         reqVol !== null ? `${picked.seriesTitle} tomo ${reqVol}` : picked.seriesTitle
       );
+      return;
+    }
+
+    if (showAllScopesRow && activeIndex === allScopesOptionIdx) {
+      onSearchScopeChange('Todos');
       return;
     }
 
@@ -690,16 +723,20 @@ export function Navbar({
                   idx === 0 &&
                   reqVol !== null &&
                   previewCover &&
-                  previewCover.source !== 'fallback';
+                  previewCover.source !== 'fallback' &&
+                  previewCoverChain.length > 0;
                 const catalogNumericId = item.seriesId.startsWith('catalog-')
                   ? Number(item.seriesId.replace('catalog-', ''))
                   : null;
-                const coverSrc =
-                  (useVolumePreview ? previewCover.coverUrl : null) ||
+                const resolvedPreviewSrc = useVolumePreview
+                  ? previewCoverChain[previewAttemptIdx] || ''
+                  : '';
+                const seriesFallbackSrc =
                   liveCovers[item.malId] ||
                   item.cover ||
                   (catalogNumericId ? getCachedCatalogBookCover(catalogNumericId) : null) ||
                   '';
+                const coverSrc = resolvedPreviewSrc || seriesFallbackSrc;
                 const thumbBroken = brokenThumbs[item.seriesId];
                 return (
                   <li
@@ -731,14 +768,28 @@ export function Navbar({
                           referrerPolicy="no-referrer"
                           loading="lazy"
                           decoding="async"
-                          onError={() =>
-                            setBrokenThumbs((prev) => ({ ...prev, [item.seriesId]: true }))
-                          }
+                          onLoad={(e) => {
+                            const { naturalWidth, naturalHeight } = e.currentTarget;
+                            if (naturalWidth < 80 || naturalHeight < 80) {
+                              if (useVolumePreview && previewAttemptIdx + 1 < previewCoverChain.length) {
+                                setPreviewAttemptIdx((prev) => prev + 1);
+                              } else {
+                                setBrokenThumbs((prev) => ({ ...prev, [item.seriesId]: true }));
+                              }
+                            }
+                          }}
+                          onError={() => {
+                            if (useVolumePreview && previewAttemptIdx + 1 < previewCoverChain.length) {
+                              setPreviewAttemptIdx((prev) => prev + 1);
+                            } else {
+                              setBrokenThumbs((prev) => ({ ...prev, [item.seriesId]: true }));
+                            }
+                          }}
                           className="h-12 w-9 shrink-0 rounded border border-white/10 object-cover"
                         />
                       ) : (
-                        <div className="flex h-12 w-9 shrink-0 items-center justify-center rounded border border-white/10 bg-[#1B1333] text-violet-300">
-                          <BookOpen className="h-4 w-4" aria-hidden="true" />
+                        <div className="flex h-12 w-9 shrink-0 items-center justify-center rounded border border-white/10 bg-[#1B1333] p-0.5 text-center text-[7px] font-bold uppercase leading-tight text-violet-200">
+                          <span className="line-clamp-3">{item.seriesTitle}</span>
                         </div>
                       )}
                       <div className="min-w-0">
@@ -746,6 +797,11 @@ export function Navbar({
                           <span className="truncate text-sm font-bold text-white">
                             {item.seriesTitle}
                           </span>
+                          {reqVol !== null && (
+                            <span className="rounded border border-emerald-400/40 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-bold text-emerald-200 whitespace-nowrap">
+                              Tomo #{reqVol}
+                            </span>
+                          )}
                           {item.releaseYear && (
                             <span className="font-mono-nums text-[11px] font-medium text-gray-400">
                               ({item.releaseYear})
@@ -768,42 +824,84 @@ export function Navbar({
 
                     <span className="shrink-0 text-right text-xs font-medium text-violet-200 whitespace-nowrap">
                       {item.seriesId.startsWith('catalog-')
-                        ? 'Elegir tomo y tiendas'
+                        ? reqVol !== null
+                          ? `Abrir Tomo #${reqVol}`
+                          : 'Elegir tomo y tiendas'
                         : `${item.editionCount} ${item.editionCount === 1 ? 'ed.' : 'eds.'} · ${item.volumeCount} ${item.volumeCount === 1 ? 'tomo' : 'tomos'}`}
                     </span>
                   </li>
                 );
               })}
 
+              {showAllScopesRow && (
+                <li
+                  id={`${listboxId}-opt-${allScopesOptionIdx}`}
+                  role="option"
+                  aria-selected={activeIndex === allScopesOptionIdx}
+                  onMouseEnter={() => setActiveIndex(allScopesOptionIdx)}
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    onSearchScopeChange('Todos');
+                    inputRef.current?.focus();
+                  }}
+                  className={`flex cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-xs transition-colors ${
+                    activeIndex === allScopesOptionIdx
+                      ? 'bg-[#7C3AED]/30 text-white'
+                      : 'hover:bg-white/[0.07]'
+                  }`}
+                >
+                  <span className="flex min-w-0 items-center gap-2.5 font-medium text-gray-200">
+                    <Search className="h-4 w-4 shrink-0 text-violet-300" aria-hidden="true" />
+                    <span className="truncate">
+                      Sin resultados en {searchScope} —{' '}
+                      <strong className="text-white">
+                        Buscar “{searchQuery.trim()}” en todos los géneros
+                      </strong>
+                    </span>
+                  </span>
+                </li>
+              )}
+
               {showExternalRow && (
                 <li
-                  id={`${listboxId}-opt-0`}
+                  id={`${listboxId}-opt-${externalOptionIdx}`}
                   role="option"
-                  aria-selected={activeIndex === 0}
-                  onMouseEnter={() => setActiveIndex(0)}
+                  aria-selected={activeIndex === externalOptionIdx}
+                  onMouseEnter={() => setActiveIndex(externalOptionIdx)}
                   onMouseDown={(e) => {
                     e.preventDefault();
                     setDropdownOpen(false);
                     onSubmitSearch(searchQuery.trim());
                   }}
                   className={`flex cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-xs transition-colors ${
-                    activeIndex === 0 ? 'bg-[#7C3AED]/30 text-white' : 'hover:bg-white/[0.07]'
+                    activeIndex === externalOptionIdx
+                      ? 'bg-[#7C3AED]/30 text-white'
+                      : 'hover:bg-white/[0.07]'
                   }`}
                 >
                   <span className="flex min-w-0 items-center gap-2.5 font-medium text-violet-200">
                     {previewLoading ? (
                       <Loader2 className="h-4 w-4 shrink-0 animate-spin text-violet-400" aria-hidden="true" />
-                    ) : previewCover?.coverUrl && !brokenThumbs['__external__'] ? (
+                    ) : previewCoverChain[previewAttemptIdx] && !brokenThumbs['__external__'] ? (
                       <img
-                        src={previewCover.coverUrl}
+                        src={previewCoverChain[previewAttemptIdx]}
                         alt=""
                         referrerPolicy="no-referrer"
                         loading="lazy"
                         decoding="async"
-                        onError={(e) => {
-                          const fb = previewCover.fallbackUrls?.[0];
-                          if (fb && e.currentTarget.src !== fb) {
-                            e.currentTarget.src = fb;
+                        onLoad={(e) => {
+                          const { naturalWidth, naturalHeight } = e.currentTarget;
+                          if (naturalWidth < 80 || naturalHeight < 80) {
+                            if (previewAttemptIdx + 1 < previewCoverChain.length) {
+                              setPreviewAttemptIdx((prev) => prev + 1);
+                            } else {
+                              setBrokenThumbs((prev) => ({ ...prev, __external__: true }));
+                            }
+                          }
+                        }}
+                        onError={() => {
+                          if (previewAttemptIdx + 1 < previewCoverChain.length) {
+                            setPreviewAttemptIdx((prev) => prev + 1);
                           } else {
                             setBrokenThumbs((prev) => ({ ...prev, __external__: true }));
                           }

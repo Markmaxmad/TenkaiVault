@@ -5,7 +5,6 @@ import { CatalogMangaItem, MANGA_CATALOG } from '../data/mangaCatalog';
 import { formatPrice, getBestOffer } from '../data/mangas.js';
 import {
   fetchCatalogBookCover,
-  generateStaticFallbackCover,
   getCachedCatalogBookCover,
 } from '../services/coverService';
 import { useSubtle3DTilt } from '../lib/useSubtle3DTilt';
@@ -169,8 +168,6 @@ function HeroMarqueeCard({
   onSelectCatalogItem,
   onQuickSearch,
 }: HeroMarqueeCardProps) {
-  const fallbackSvg = generateStaticFallbackCover(entry.title, 1);
-
   const initialSrc = (() => {
     if (entry.kind === 'local') {
       const live = liveCovers[entry.manga.malId];
@@ -180,12 +177,12 @@ function HeroMarqueeCard({
         if (cached) return cached;
       }
       if (entry.manga.cover) return entry.manga.cover;
-      return fallbackSvg;
+      return null;
     }
-    return getCachedCatalogBookCover(entry.catalogItem.id) || fallbackSvg;
+    return getCachedCatalogBookCover(entry.catalogItem.id) || null;
   })();
 
-  const [resolvedCover, setResolvedCover] = useState<string>(initialSrc);
+  const [resolvedCover, setResolvedCover] = useState<string | null>(initialSrc);
 
   useEffect(() => {
     if (entry.kind === 'local') {
@@ -213,12 +210,12 @@ function HeroMarqueeCard({
     const controller = new AbortController();
     fetchCatalogBookCover(catalogSource, controller.signal)
       .then((url) => {
-        if (!controller.signal.aborted && url) {
+        if (!controller.signal.aborted && url && !url.startsWith('data:')) {
           setResolvedCover(url);
         }
       })
       .catch(() => {
-        // Fallback SVG ya está establecido
+        // Mantiene el título limpio si no hay portada disponible
       });
 
     return () => controller.abort();
@@ -265,28 +262,29 @@ function HeroMarqueeCard({
         style={{ willChange: 'transform' }}
         className="relative aspect-[3/4] overflow-hidden rounded-xl border border-white/15 bg-[#131324] shadow-[0_12px_28px_rgba(0,0,0,0.65)] group-hover:border-violet-400/80 group-hover:shadow-[0_20px_42px_rgba(124,58,237,0.45)]"
       >
-        <img
-          src={resolvedCover}
-          alt={`Portada de ${entry.title}`}
-          referrerPolicy="no-referrer"
-          loading="lazy"
-          decoding="async"
-          onLoad={(e) => {
-            const { naturalWidth, naturalHeight } = e.currentTarget;
-            if (
-              !resolvedCover.startsWith('data:') &&
-              (naturalWidth < 100 || naturalHeight < 100)
-            ) {
-              setResolvedCover(fallbackSvg);
-            }
-          }}
-          onError={() => {
-            if (resolvedCover !== fallbackSvg) {
-              setResolvedCover(fallbackSvg);
-            }
-          }}
-          className="h-full w-full object-cover"
-        />
+        {resolvedCover ? (
+          <img
+            src={resolvedCover}
+            alt={`Portada de ${entry.title}`}
+            referrerPolicy="no-referrer"
+            loading="lazy"
+            decoding="async"
+            onLoad={(e) => {
+              const { naturalWidth, naturalHeight } = e.currentTarget;
+              if (naturalWidth < 100 || naturalHeight < 100) {
+                setResolvedCover(null);
+              }
+            }}
+            onError={() => setResolvedCover(null)}
+            className="h-full w-full object-cover"
+          />
+        ) : (
+          <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#1C1438] via-[#10101D] to-[#080712] p-3 text-center">
+            <span className="font-display line-clamp-4 text-xs font-extrabold uppercase leading-snug tracking-wide text-white sm:text-sm">
+              {entry.title}
+            </span>
+          </div>
+        )}
 
         {/* Brillo especular 3D suave que sigue el cursor */}
         <div

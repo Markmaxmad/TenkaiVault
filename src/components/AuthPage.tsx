@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { motion } from 'motion/react';
 import { ArrowLeft, Eye, EyeOff, Loader2, Sparkles } from 'lucide-react';
 import {
@@ -9,7 +9,6 @@ import {
   signUpUser,
 } from '../lib/supabase.js';
 import { UserProfile } from '../types/manga';
-import { useLockBodyScroll } from '../lib/useLockBodyScroll';
 
 interface AuthPageProps {
   mode: 'login' | 'register';
@@ -81,7 +80,7 @@ export function AuthPage({
   onBack,
   onAuthSuccess,
 }: AuthPageProps) {
-  useLockBodyScroll(true);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -93,6 +92,13 @@ export function AuthPage({
   const [googleLoading, setGoogleLoading] = useState(false);
   const [error, setError] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
+
+  useEffect(() => {
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+    window.scrollTo({ top: 0, behavior: 'auto' });
+  }, [mode, forgotMode]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -184,36 +190,40 @@ export function AuthPage({
   };
 
   return (
-    <div className="relative flex min-h-screen flex-col justify-between overflow-y-auto overflow-x-hidden overscroll-y-contain bg-[#09090F] px-4 py-6 text-white sm:px-8">
-      {/* Cuadrículas geométricas de esquina */}
-      <CornerGridPattern position="top-left" />
-      <CornerGridPattern position="bottom-right" />
+    <div
+      ref={scrollContainerRef}
+      className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden overscroll-y-contain bg-[#09090F] text-white"
+    >
+      <div className="relative flex min-h-full w-full flex-col justify-between px-4 py-6 sm:px-8">
+        {/* Cuadrículas geométricas de esquina */}
+        <CornerGridPattern position="top-left" />
+        <CornerGridPattern position="bottom-right" />
 
-      {/* Resplandor violeta muy sutil en el centro */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute left-1/2 top-1/2 h-[420px] w-[420px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(circle,rgba(124,58,237,0.12)_0%,transparent_70%)] blur-3xl"
-      />
+        {/* Resplandor violeta muy sutil en el centro */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute left-1/2 top-1/2 h-[420px] w-[420px] -translate-x-1/2 -translate-y-1/2 rounded-full bg-[radial-gradient(circle,rgba(124,58,237,0.12)_0%,transparent_70%)] blur-3xl"
+        />
 
-      {/* Barra superior discreta para volver */}
-      <div className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between">
-        <button
-          type="button"
-          onClick={onBack}
-          className="inline-flex min-h-[40px] items-center gap-2 rounded-md border border-white/10 bg-white/[0.03] px-3.5 py-1.5 text-xs font-medium text-[#9CA3AF] transition-colors hover:border-white/25 hover:text-white"
+        {/* Barra superior discreta para volver */}
+        <div className="relative z-10 mx-auto flex w-full max-w-6xl items-center justify-between">
+          <button
+            type="button"
+            onClick={onBack}
+            className="inline-flex min-h-[40px] items-center gap-2 rounded-md border border-white/10 bg-white/[0.03] px-3.5 py-1.5 text-xs font-medium text-[#9CA3AF] transition-colors hover:border-white/25 hover:text-white"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Volver a Tenkai Vault</span>
+          </button>
+        </div>
+
+        {/* Contenedor central minimalista */}
+        <motion.main
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+          className="relative z-10 mx-auto my-auto w-full max-w-[380px] py-8"
         >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          <span>Volver a Tenkai Vault</span>
-        </button>
-      </div>
-
-      {/* Contenedor central minimalista */}
-      <motion.main
-        initial={{ opacity: 0, y: 14 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.35, ease: [0.16, 1, 0.3, 1] }}
-        className="relative z-10 mx-auto my-auto w-full max-w-[380px] py-8"
-      >
         {/* Logo PNG 100% transparente centrado + Titular */}
         <div className="flex flex-col items-center text-center">
           <img
@@ -388,8 +398,9 @@ export function AuthPage({
       </motion.main>
 
       {/* Pie discreto */}
-      <div className="relative z-10 text-center text-[11px] text-gray-600">
+      <div className="relative z-10 pb-2 text-center text-[11px] text-gray-500">
         Tenkai Vault · Acceso seguro
+      </div>
       </div>
     </div>
   );

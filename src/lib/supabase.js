@@ -6,19 +6,60 @@ import { createClient } from '@supabase/supabase-js';
  * el módulo activa un Modo Demostración seguro sin pantallas en blanco.
  */
 
-const supabaseUrl = import.meta.env.VITE_SUPABASE_URL?.trim() || '';
-const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() || '';
+function sanitizeEnvValue(raw) {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.trim().replace(/^['"]+|['"]+$/g, '').trim();
+  if (!cleaned) return '';
+  const lower = cleaned.toLowerCase();
+  if (
+    lower === 'undefined' ||
+    lower === 'null' ||
+    lower.startsWith('your_') ||
+    lower.startsWith('my_') ||
+    lower.includes('tu_proyecto') ||
+    lower.includes('placeholder')
+  ) {
+    return '';
+  }
+  return cleaned;
+}
 
-export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+function normalizeValidHttpUrl(raw) {
+  const cleaned = sanitizeEnvValue(raw);
+  if (!cleaned) return '';
+  try {
+    const parsed = new URL(cleaned);
+    if (
+      (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+      parsed.hostname.includes('.')
+    ) {
+      return parsed.toString().replace(/\/+$/, '');
+    }
+    return '';
+  } catch {
+    return '';
+  }
+}
 
-export const supabase = isSupabaseConfigured
-  ? createClient(supabaseUrl, supabaseAnonKey, {
+const supabaseUrl = normalizeValidHttpUrl(import.meta.env.VITE_SUPABASE_URL);
+const supabaseAnonKey = sanitizeEnvValue(import.meta.env.VITE_SUPABASE_ANON_KEY);
+
+function initSupabaseClient() {
+  if (!supabaseUrl || !supabaseAnonKey) return null;
+  try {
+    return createClient(supabaseUrl, supabaseAnonKey, {
       auth: {
         persistSession: true,
         autoRefreshToken: true,
       },
-    })
-  : null;
+    });
+  } catch {
+    return null;
+  }
+}
+
+export const supabase = initSupabaseClient();
+export const isSupabaseConfigured = Boolean(supabase);
 
 const DEMO_USER_KEY = 'tenkai_demo_user_v1';
 const DEMO_SAVED_KEY = 'tenkai_demo_saved_v1';

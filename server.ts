@@ -4,6 +4,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import type { Request, Response } from 'express';
 import { executeMangaSearch } from './lib/mangaSearchServer';
+import { verifyMangaCoverWithAi } from './lib/coverVerificationServer';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -20,6 +21,24 @@ async function createServer() {
     const rawRegion = typeof req.body?.region === 'string' ? req.body.region.toUpperCase() : 'ES';
 
     const result = await executeMangaSearch(rawQuery, rawRegion);
+    res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/verify-cover', async (req: Request, res: Response) => {
+    const imageUrl = typeof req.body?.imageUrl === 'string' ? req.body.imageUrl : '';
+    const seriesTitle = typeof req.body?.seriesTitle === 'string' ? req.body.seriesTitle : '';
+    const requestedVolume =
+      typeof req.body?.requestedVolume === 'number' ? req.body.requestedVolume : null;
+    const alternateTitles = Array.isArray(req.body?.alternateTitles)
+      ? req.body.alternateTitles
+      : [];
+
+    const result = await verifyMangaCoverWithAi({
+      imageUrl,
+      seriesTitle,
+      requestedVolume,
+      alternateTitles,
+    });
     res.status(result.status).json(result.body);
   });
 

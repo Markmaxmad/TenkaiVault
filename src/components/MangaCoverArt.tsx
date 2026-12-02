@@ -1,8 +1,7 @@
 import { useState, useEffect, useMemo } from 'react';
-import { BookOpen, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { MangaItem } from '../types/manga';
-import { generateStaticFallbackCover } from '../services/coverService';
 
 interface MangaCoverArtProps {
   manga: MangaItem;
@@ -10,6 +9,7 @@ interface MangaCoverArtProps {
   fallbackUrls?: string[];
   isLoading?: boolean;
   isSeriesFallback?: boolean;
+  fallbackMessage?: string | null;
   displayVolumeNumber?: number | null;
   className?: string;
   showBadge?: boolean;
@@ -23,6 +23,7 @@ export function MangaCoverArt({
   fallbackUrls = [],
   isLoading = false,
   isSeriesFallback = false,
+  fallbackMessage = null,
   displayVolumeNumber = null,
   className = '',
   showBadge = true,
@@ -30,13 +31,15 @@ export function MangaCoverArt({
   sizes = 'md',
 }: MangaCoverArtProps) {
   const candidateChain = useMemo(() => {
-    const placeholder = generateStaticFallbackCover(
-      manga.seriesTitle || manga.title,
-      displayVolumeNumber ?? manga.volumeNumber
+    const raw = [coverUrl, ...fallbackUrls, manga.cover];
+    return Array.from(
+      new Set(
+        raw.filter(
+          (u): u is string => Boolean(u && u.trim() && !u.trim().startsWith('data:'))
+        )
+      )
     );
-    const raw = [coverUrl, ...fallbackUrls, manga.cover, placeholder];
-    return Array.from(new Set(raw.filter((u): u is string => Boolean(u && u.trim()))));
-  }, [coverUrl, fallbackUrls, manga.cover, manga.seriesTitle, manga.title, manga.volumeNumber, displayVolumeNumber]);
+  }, [coverUrl, fallbackUrls, manga.cover]);
 
   const [attemptIdx, setAttemptIdx] = useState(0);
   const [imgFailed, setImgFailed] = useState(false);
@@ -59,13 +62,14 @@ export function MangaCoverArt({
   const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     const { naturalWidth, naturalHeight } = e.currentTarget;
     // descarta imágenes vacías/placeholder de las APIs
-    if (!activeSrc.startsWith('data:') && (naturalWidth < 100 || naturalHeight < 100)) {
+    if (naturalWidth < 100 || naturalHeight < 100) {
       handleImageError();
     }
   };
 
   // aviso real de "portada de la serie": si la fuente activa es manga.cover
   const showingSeriesCover =
+    Boolean(manga.cover) &&
     activeSrc === manga.cover &&
     ((Boolean(coverUrl) && activeSrc !== coverUrl) ||
       (displayVolumeNumber !== null && displayVolumeNumber !== manga.volumeNumber));
@@ -96,16 +100,14 @@ export function MangaCoverArt({
         />
       ) : (
         <div
-          className="flex h-full w-full flex-col items-center justify-center p-4 text-center"
+          className="flex h-full w-full items-center justify-center p-4 text-center"
           style={{
-            background: `radial-gradient(circle at 30% 20%, ${manga.accentColor}44, #0B0B14 85%)`,
+            background: `radial-gradient(circle at 30% 20%, ${manga.accentColor}33, #0B0B14 85%)`,
           }}
         >
-          <BookOpen className="mb-2 h-8 w-8 text-white/70" />
-          <span className="font-display text-lg font-extrabold uppercase tracking-wide text-white">
-            {manga.title}
+          <span className="font-display line-clamp-4 text-base font-extrabold uppercase leading-snug tracking-wide text-white sm:text-lg">
+            {manga.seriesTitle || manga.title}
           </span>
-          <span className="mt-1 text-xs text-gray-400">{manga.editorial}</span>
         </div>
       )}
 
@@ -123,10 +125,16 @@ export function MangaCoverArt({
         </div>
       )}
 
-      {/* Aviso visual cuando se usa portada general de la serie en lugar del tomo pedido */}
+      {/* Aviso visual cuando se usa portada de referencia (Tomo #1 / serie) en lugar del tomo pedido */}
       {!isLoading && (isSeriesFallback || showingSeriesCover) && (
-        <span className="absolute inset-x-2 bottom-2 z-10 rounded-md border border-amber-400/45 bg-black/80 px-2 py-1 text-center text-[10px] font-semibold text-amber-200 backdrop-blur-md">
-          Portada de la serie, no del tomo
+        <span
+          title={
+            fallbackMessage ||
+            'No se encontró la portada específica del tomo solicitado; mostramos la portada principal de la serie como referencia.'
+          }
+          className="absolute inset-x-2 bottom-2 z-10 rounded-md border border-amber-400/45 bg-black/85 px-2 py-1 text-center text-[10px] font-semibold text-amber-200 backdrop-blur-md"
+        >
+          Portada de referencia · Tomo #1
         </span>
       )}
 

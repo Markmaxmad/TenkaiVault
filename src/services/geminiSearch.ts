@@ -18,7 +18,8 @@ function buildStoreSearchLinks(
   volumeNumber: number | null,
   region: RegionCode
 ): GroundedStoreOffer[] {
-  const q = encodeURIComponent(`${seriesTitle}${volumeNumber ? ` vol ${volumeNumber}` : ''} manga`);
+  const hasVol = volumeNumber !== null && volumeNumber >= 0;
+  const q = encodeURIComponent(`${seriesTitle}${hasVol ? ` vol ${volumeNumber}` : ''} manga`);
   if (region === 'ES') {
     return [
       {
@@ -243,11 +244,8 @@ async function buildExternalFallback(
     )
   );
 
-  const coverUrl = candidatePool[0] || volCoverRes.coverUrl;
-  const fallbackCoverUrls = [
-    ...candidatePool.slice(1),
-    ...(volCoverRes.fallbackUrls || []).filter((u) => u.startsWith('data:')),
-  ];
+  const coverUrl = candidatePool[0] || '';
+  const fallbackCoverUrls = candidatePool.slice(1);
   const fallbackCoverUrl = fallbackCoverUrls[0] || null;
   const isSeriesCoverFallback =
     requestedVolume !== null &&
@@ -271,7 +269,10 @@ async function buildExternalFallback(
     id: `ext-${seriesQuery.replace(/[^a-z0-9]+/g, '-')}-${requestedVolume ?? 'serie'}`,
     seriesTitle: displayTitle,
     volumeNumber: requestedVolume,
-    volumeLabel: requestedVolume ? `Tomo #${requestedVolume}` : 'Edición por confirmar en tienda',
+    volumeLabel:
+      requestedVolume !== null && requestedVolume >= 0
+        ? `Tomo #${requestedVolume}`
+        : 'Edición por confirmar en tienda',
     author: 'No verificado en catálogo local',
     genre: 'Búsqueda externa',
     editorialEs: 'Comprobar editorial disponible en tienda',
@@ -335,10 +336,65 @@ export async function searchMangaWithGoogle(
       );
     }
 
+    const rawCards = data.results as GroundedMangaResult[];
+    const enrichedCards = await Promise.all(
+      rawCards.map(async (card) => {
+        const needsUpgrade = !card.coverUrl || Boolean(card.isSeriesCoverFallback);
+        if (!needsUpgrade) return card;
+
+        try {
+          const clientCover = await fetchVolumeCover(card.seriesTitle, card.volumeNumber, {
+            signal,
+          });
+          if (clientCover.source === 'fallback') return card;
+
+          const existingUrls = [
+            card.coverUrl,
+            ...(card.fallbackCoverUrls || []),
+            card.fallbackCoverUrl,
+          ].filter((u): u is string => Boolean(u));
+
+          const mergedPool = clientCover.isExactVolume
+            ? Array.from(
+                new Set([
+                  clientCover.coverUrl,
+                  ...clientCover.fallbackUrls,
+                  ...existingUrls,
+                ])
+              )
+            : Array.from(
+                new Set([
+                  ...existingUrls,
+                  clientCover.coverUrl,
+                  ...clientCover.fallbackUrls,
+                ])
+              );
+
+          const primary = mergedPool[0] || card.coverUrl || null;
+          const rest = mergedPool.filter((u) => u !== primary);
+
+          return {
+            ...card,
+            coverUrl: primary,
+            fallbackCoverUrl: rest[0] || null,
+            fallbackCoverUrls: rest,
+            isSeriesCoverFallback: clientCover.isExactVolume
+              ? false
+              : card.isSeriesCoverFallback ?? clientCover.isSeriesFallback,
+          };
+        } catch (err) {
+          if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+            throw err;
+          }
+          return card;
+        }
+      })
+    );
+
     return {
       query: data.query || query,
       summary: data.summary || '',
-      results: data.results,
+      results: enrichedCards,
       relatedQueries: Array.isArray(data.relatedQueries) ? data.relatedQueries : [],
       sources: Array.isArray(data.sources) ? data.sources : [],
       region,

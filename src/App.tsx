@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useCallback, useRef } from 'react';
+import { Suspense, lazy, useState, useMemo, useEffect, useCallback, useRef } from 'react';
 import { MANGAS, REGIONS } from './data/mangas.js';
 import { CatalogMangaItem, MANGA_CATALOG } from './data/mangaCatalog';
 import {
@@ -25,10 +25,7 @@ import {
   getRecentSearches,
 } from './lib/recentSearches';
 import { getCachedTenraiCovers, syncTenraiCovers } from './services/tenraiApi';
-import {
-  generateStaticFallbackCover,
-  getCachedCatalogBookCover,
-} from './services/coverService';
+import { getCachedCatalogBookCover } from './services/coverService';
 import {
   BuyingGuide,
   Genre,
@@ -45,11 +42,34 @@ import { HowItWorksSection } from './components/HowItWorksSection';
 import { CatalogFilterCategory, ComparatorSection } from './components/ComparatorSection';
 import { GuidesSection } from './components/GuidesSection';
 import { Footer, LegalTopic } from './components/Footer';
-import { VaultDrawer } from './components/VaultDrawer';
+
 import { AuthPage } from './components/AuthPage';
-import { SearchResultsSection } from './components/SearchResultsSection';
-import { MangaDetailView } from './components/MangaDetailView';
-import { GuideModal, LegalModal } from './components/Modals';
+
+const VaultDrawer = lazy(() =>
+  import('./components/VaultDrawer').then((m) => ({ default: m.VaultDrawer }))
+);
+const SearchResultsSection = lazy(() =>
+  import('./components/SearchResultsSection').then((m) => ({
+    default: m.SearchResultsSection,
+  }))
+);
+const MangaDetailView = lazy(() =>
+  import('./components/MangaDetailView').then((m) => ({ default: m.MangaDetailView }))
+);
+const GuideModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.GuideModal }))
+);
+const LegalModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.LegalModal }))
+);
+
+function LazyViewFallback() {
+  return (
+    <div className="flex min-h-[100dvh] items-center justify-center bg-[#0B0B14] px-4 py-12">
+      <div className="h-8 w-8 animate-spin rounded-full border-2 border-violet-500/30 border-t-violet-400" />
+    </div>
+  );
+}
 
 const CATALOG = MANGAS as MangaItem[];
 const SERIES_GROUPS = groupCatalogBySeries(CATALOG);
@@ -383,7 +403,7 @@ export default function App() {
           userId: user.id,
           mangaId: catalogId,
           mangaTitle: item.title,
-          coverUrl: safeCover || generateStaticFallbackCover(item.title, 1),
+          coverUrl: safeCover || '',
           region,
         });
         setSavedRecords((prev) => [created, ...prev.filter((r) => r.manga_id !== catalogId)]);
@@ -545,9 +565,7 @@ export default function App() {
         userId: user.id,
         mangaId: catalogMangaId,
         mangaTitle: pendingCatalog.title,
-        coverUrl:
-          getCachedCatalogBookCover(pendingCatalog.id) ||
-          generateStaticFallbackCover(pendingCatalog.title, 1),
+        coverUrl: getCachedCatalogBookCover(pendingCatalog.id) || '',
         region,
       })
         .then((created) => {
@@ -632,9 +650,11 @@ export default function App() {
           mangaId: catalogMangaId,
           mangaTitle: pendingCatalog.item.title,
           coverUrl:
-            pendingCatalog.coverUrl ||
+            (pendingCatalog.coverUrl && !pendingCatalog.coverUrl.startsWith('data:')
+              ? pendingCatalog.coverUrl
+              : '') ||
             getCachedCatalogBookCover(pendingCatalog.item.id) ||
-            generateStaticFallbackCover(pendingCatalog.item.title, 1),
+            '',
           region,
         });
         setSavedRecords((prev) => [
@@ -692,7 +712,13 @@ export default function App() {
           } catch {
             // Ignore
           }
-          setAuthModal((prev) => ({ ...prev, open: false, pendingSaveManga: null }));
+          setAuthModal({
+            open: false,
+            mode: 'login',
+            reasonMessage: null,
+            pendingSaveManga: null,
+            pendingSaveCatalog: null,
+          });
         }}
         onAuthSuccess={handleAuthSuccess}
       />
@@ -743,96 +769,100 @@ export default function App() {
               ALL_SERIES_GROUPS.find((s) => s.seriesId === detailTarget.seriesId);
             if (!matchedSeries) return null;
             return (
-              <MangaDetailView
-                key={`${detailTarget.seriesId}-${detailTarget.requestedVolume ?? 'none'}`}
-                series={matchedSeries}
-                allSeries={ALL_SERIES_GROUPS}
-                initialEditionName={detailTarget.editionName}
-                initialVolumeNumber={detailTarget.volumeNumber}
-                requestedVolume={detailTarget.requestedVolume}
-                cameFromResults={detailTarget.cameFromResults}
-                region={region}
-                onRegionChange={handleRegionChange}
-                liveCovers={liveCovers}
-                savedIds={savedIds}
-                userId={user?.id || null}
-                userEmail={user?.email || null}
-                onToggleSave={(manga) => {
-                  if (manga.seriesId.startsWith('catalog-')) {
-                    const catItem = MANGA_CATALOG.find(
-                      (c) => `catalog-${c.id}` === manga.seriesId
-                    );
-                    if (catItem) {
-                      void handleToggleSaveCatalog(catItem, manga.cover || '');
-                      return;
+              <Suspense fallback={<LazyViewFallback />}>
+                <MangaDetailView
+                  key={`${detailTarget.seriesId}-${detailTarget.requestedVolume ?? 'none'}`}
+                  series={matchedSeries}
+                  allSeries={ALL_SERIES_GROUPS}
+                  initialEditionName={detailTarget.editionName}
+                  initialVolumeNumber={detailTarget.volumeNumber}
+                  requestedVolume={detailTarget.requestedVolume}
+                  cameFromResults={detailTarget.cameFromResults}
+                  region={region}
+                  onRegionChange={handleRegionChange}
+                  liveCovers={liveCovers}
+                  savedIds={savedIds}
+                  userId={user?.id || null}
+                  userEmail={user?.email || null}
+                  onToggleSave={(manga) => {
+                    if (manga.seriesId.startsWith('catalog-')) {
+                      const catItem = MANGA_CATALOG.find(
+                        (c) => `catalog-${c.id}` === manga.seriesId
+                      );
+                      if (catItem) {
+                        void handleToggleSaveCatalog(catItem, manga.cover || '');
+                        return;
+                      }
                     }
+                    void handleToggleSave(manga);
+                  }}
+                  onSelectRelatedSeries={(nextSeries) => {
+                    setDetailTarget({
+                      seriesId: nextSeries.seriesId,
+                      editionName: null,
+                      volumeNumber: null,
+                      requestedVolume: null,
+                      cameFromResults: detailTarget.cameFromResults,
+                      externalSeries: null,
+                    });
+                    setViewMode('detail');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  onBackToCatalog={handleBackToCatalog}
+                  onBackToResults={() => {
+                    setViewMode('results');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
+                  }}
+                  onTrackOfferClick={(title, store) =>
+                    showToast(`Abriendo oferta de ${title} en ${store}...`)
                   }
-                  void handleToggleSave(manga);
-                }}
-                onSelectRelatedSeries={(nextSeries) => {
-                  setDetailTarget({
-                    seriesId: nextSeries.seriesId,
-                    editionName: null,
-                    volumeNumber: null,
-                    requestedVolume: null,
-                    cameFromResults: detailTarget.cameFromResults,
-                    externalSeries: null,
-                  });
-                  setViewMode('detail');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                onBackToCatalog={handleBackToCatalog}
-                onBackToResults={() => {
-                  setViewMode('results');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
-                onTrackOfferClick={(title, store) =>
-                  showToast(`Abriendo oferta de ${title} en ${store}...`)
-                }
-                onNotifyToast={showToast}
-              />
+                  onNotifyToast={showToast}
+                />
+              </Suspense>
             );
           })()
         ) : viewMode === 'results' && activeSearchQuery ? (
-          <SearchResultsSection
-            query={activeSearchQuery}
-            externalSearchNonce={externalSearchNonce}
-            region={region}
-            catalog={UNIFIED_MANGA_ITEMS}
-            seriesGroups={ALL_SERIES_GROUPS}
-            liveCovers={liveCovers}
-            savedIds={savedIds}
-            onOpenSeriesDetail={(series, requestedVol) => {
-              setDetailTarget({
-                seriesId: series.seriesId,
-                editionName: null,
-                volumeNumber: requestedVol,
-                requestedVolume: requestedVol,
-                cameFromResults: true,
-                externalSeries: null,
-              });
-              setViewMode('detail');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onOpenExternalDetail={(externalSeries, requestedVol) => {
-              setDetailTarget({
-                seriesId: externalSeries.seriesId,
-                editionName: null,
-                volumeNumber: requestedVol,
-                requestedVolume: requestedVol,
-                cameFromResults: true,
-                externalSeries,
-              });
-              setViewMode('detail');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onToggleSaveExternalManga={handleToggleSaveExternalManga}
-            onCorrectSearch={handleCorrectSearch}
-            onBackToCatalog={handleBackToCatalog}
-            onTrackOfferClick={(title, store) =>
-              showToast(`Abriendo oferta de ${title} en ${store}...`)
-            }
-          />
+          <Suspense fallback={<LazyViewFallback />}>
+            <SearchResultsSection
+              query={activeSearchQuery}
+              externalSearchNonce={externalSearchNonce}
+              region={region}
+              catalog={UNIFIED_MANGA_ITEMS}
+              seriesGroups={ALL_SERIES_GROUPS}
+              liveCovers={liveCovers}
+              savedIds={savedIds}
+              onOpenSeriesDetail={(series, requestedVol) => {
+                setDetailTarget({
+                  seriesId: series.seriesId,
+                  editionName: null,
+                  volumeNumber: requestedVol,
+                  requestedVolume: requestedVol,
+                  cameFromResults: true,
+                  externalSeries: null,
+                });
+                setViewMode('detail');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onOpenExternalDetail={(externalSeries, requestedVol) => {
+                setDetailTarget({
+                  seriesId: externalSeries.seriesId,
+                  editionName: null,
+                  volumeNumber: requestedVol,
+                  requestedVolume: requestedVol,
+                  cameFromResults: true,
+                  externalSeries,
+                });
+                setViewMode('detail');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onToggleSaveExternalManga={handleToggleSaveExternalManga}
+              onCorrectSearch={handleCorrectSearch}
+              onBackToCatalog={handleBackToCatalog}
+              onTrackOfferClick={(title, store) =>
+                showToast(`Abriendo oferta de ${title} en ${store}...`)
+              }
+            />
+          </Suspense>
         ) : (
           <>
             <HeroSection
@@ -900,41 +930,48 @@ export default function App() {
         onNotifyToast={showToast}
       />
 
-      {/* Cajón lateral "Mi Vault" */}
-      <VaultDrawer
-        open={vaultOpen}
-        onClose={() => setVaultOpen(false)}
-        user={user}
-        savedRecords={savedRecords}
-        liveCovers={liveCovers}
-        region={region}
-        onSelectManga={(manga) => {
-          setVaultOpen(false);
-          openMangaDetailFromItem(manga);
-        }}
-        onSelectCatalogManga={(catItem) => {
-          setVaultOpen(false);
-          openMangaDetailFromCatalogItem(catItem);
-        }}
-        onSearchSavedTitle={(title) => {
-          setVaultOpen(false);
-          runIntegratedSearch(title, true);
-        }}
-        onRemoveSaved={handleRemoveFromDrawer}
-      />
+      {/* Cajón lateral "Mi Vault" y Modales cargados bajo demanda */}
+      <Suspense fallback={null}>
+        {vaultOpen && (
+          <VaultDrawer
+            open={vaultOpen}
+            onClose={() => setVaultOpen(false)}
+            user={user}
+            savedRecords={savedRecords}
+            liveCovers={liveCovers}
+            region={region}
+            onSelectManga={(manga) => {
+              setVaultOpen(false);
+              openMangaDetailFromItem(manga);
+            }}
+            onSelectCatalogManga={(catItem) => {
+              setVaultOpen(false);
+              openMangaDetailFromCatalogItem(catItem);
+            }}
+            onSearchSavedTitle={(title) => {
+              setVaultOpen(false);
+              runIntegratedSearch(title, true);
+            }}
+            onRemoveSaved={handleRemoveFromDrawer}
+          />
+        )}
 
-      {/* Modales */}
-      <GuideModal
-        guide={selectedGuide}
-        onClose={() => setSelectedGuide(null)}
-        onExploreGenre={(genre) => {
-          setViewMode('catalog');
-          setCatalogCategory(mapGenreToCatalogCategory(genre));
-          window.setTimeout(() => scrollToSection('comparativas'), 50);
-        }}
-      />
+        {selectedGuide && (
+          <GuideModal
+            guide={selectedGuide}
+            onClose={() => setSelectedGuide(null)}
+            onExploreGenre={(genre) => {
+              setViewMode('catalog');
+              setCatalogCategory(mapGenreToCatalogCategory(genre));
+              window.setTimeout(() => scrollToSection('comparativas'), 50);
+            }}
+          />
+        )}
 
-      <LegalModal topic={legalTopic} onClose={() => setLegalTopic(null)} />
+        {legalTopic && (
+          <LegalModal topic={legalTopic} onClose={() => setLegalTopic(null)} />
+        )}
+      </Suspense>
 
       {toastMessage && (
         <div

@@ -28,17 +28,21 @@ import {
 import { SeriesGroup, searchMangaCatalog, searchSeriesGroups } from '../lib/mangaSearch';
 import { buildSeriesGroupFromExternalTitle } from '../lib/catalogAdapter';
 import {
+  buildProfessionalFallbackMessage,
   fetchVolumeCover,
-  generateStaticFallbackCover,
   getCachedCatalogBookCover,
   VolumeCoverResult,
 } from '../services/coverService';
 import {
   buildVolumePurchaseLinks,
   calculatePriceDrop,
+  fetchMangaPricesBySeriesIds,
   formatCurrencyPrice,
   formatRelativeHours,
+  getSeriesTitleSlug,
   LivePricesResult,
+  MangaPriceRecord,
+  resolveVolumePricesFromSeriesRows,
 } from '../services/priceService';
 import {
   fetchLiveSeriesVolumes,
@@ -124,6 +128,8 @@ interface ExternalMangaResultCardProps {
   item: GroundedMangaResult;
   region: RegionCode;
   isSaved: boolean;
+  preloadedSeriesPrices?: MangaPriceRecord[];
+  seriesBatchReady?: boolean;
   onToggleSaveExternalManga: (item: GroundedMangaResult) => void;
   onOpenExternalDetail?: (series: SeriesGroup, requestedVolume: number | null) => void;
   onTrackOfferClick: (mangaTitle: string, store: string) => void;
@@ -133,6 +139,8 @@ function ExternalMangaResultCard({
   item,
   region,
   isSaved,
+  preloadedSeriesPrices = [],
+  seriesBatchReady = false,
   onToggleSaveExternalManga,
   onOpenExternalDetail,
   onTrackOfferClick,
@@ -150,6 +158,7 @@ function ExternalMangaResultCard({
   const [volCoverRes, setVolCoverRes] = useState<VolumeCoverResult | null>(null);
   const [loadingCover, setLoadingCover] = useState(false);
   const [attemptIdx, setAttemptIdx] = useState(0);
+  const [imgFailed, setImgFailed] = useState(false);
   const [livePrices, setLivePrices] = useState<LivePricesResult>({ prices: [], source: 'none' });
   const [loadingPrices, setLoadingPrices] = useState(false);
 
@@ -190,7 +199,12 @@ function ExternalMangaResultCard({
   }, [item.seriesTitle, item.volumeNumber, refreshNonce]);
 
   useEffect(() => {
-    if (!userChangedVol && item.volumeNumber === selectedVol) {
+    const needsCoverUpgrade =
+      userChangedVol ||
+      item.volumeNumber !== selectedVol ||
+      Boolean(item.isSeriesCoverFallback) ||
+      !item.coverUrl;
+    if (!needsCoverUpgrade) {
       setVolCoverRes(null);
       return;
     }
@@ -220,16 +234,56 @@ function ExternalMangaResultCard({
       });
 
     return () => controller.abort();
-  }, [item.seriesTitle, item.volumeNumber, selectedVol, userChangedVol, liveVolumes?.alternateTitles]);
+  }, [
+    item.seriesTitle,
+    item.volumeNumber,
+    item.isSeriesCoverFallback,
+    item.coverUrl,
+    selectedVol,
+    userChangedVol,
+    liveVolumes?.alternateTitles,
+  ]);
 
   useEffect(() => {
+    const cleanSeriesTitle = liveVolumes?.canonicalTitle || item.seriesTitle;
+    const itemSlug = getSeriesTitleSlug(item.seriesTitle);
+    const canonicalSlug = getSeriesTitleSlug(cleanSeriesTitle);
+    const lookupKeys = Array.from(
+      new Set(
+        [
+          item.id,
+          `${item.id}-${selectedVol}`,
+          itemSlug ? `${itemSlug}-${selectedVol}` : '',
+          canonicalSlug ? `${canonicalSlug}-${selectedVol}` : '',
+          volCoverRes?.isbn || '',
+        ].filter(Boolean)
+      )
+    );
+
+    const matchedFromBatch = resolveVolumePricesFromSeriesRows(
+      preloadedSeriesPrices,
+      lookupKeys,
+      selectedVol
+    );
+    if (matchedFromBatch.length > 0) {
+      setLivePrices({ prices: matchedFromBatch, source: 'supabase' });
+      setLoadingPrices(false);
+      return;
+    }
+
+    if (!seriesBatchReady) {
+      setLoadingPrices(true);
+      return;
+    }
+
     const controller = new AbortController();
     setLoadingPrices(true);
 
     fetchSpecificVolumePurchaseOptions({
-      seriesTitle: liveVolumes?.canonicalTitle || item.seriesTitle,
+      seriesTitle: cleanSeriesTitle,
       volumeNumber: selectedVol,
       region,
+      lookupKeys,
       isbn: volCoverRes?.isbn || null,
       signal: controller.signal,
     })
@@ -250,13 +304,29 @@ function ExternalMangaResultCard({
       });
 
     return () => controller.abort();
-  }, [item.seriesTitle, liveVolumes?.canonicalTitle, selectedVol, region, volCoverRes?.isbn]);
+  }, [
+    item.id,
+    item.seriesTitle,
+    liveVolumes?.canonicalTitle,
+    selectedVol,
+    region,
+    volCoverRes?.isbn,
+    preloadedSeriesPrices,
+    seriesBatchReady,
+  ]);
 
   const availableVolumes = useMemo(() => {
-    if (liveVolumes?.availableVolumes?.length) return liveVolumes.availableVolumes;
-    const minVol = item.volumeNumber && item.volumeNumber > 0 ? item.volumeNumber : 1;
-    return Array.from({ length: minVol }, (_, i) => i + 1);
-  }, [liveVolumes?.availableVolumes, item.volumeNumber]);
+    const base = liveVolumes?.availableVolumes?.length
+      ? [...liveVolumes.availableVolumes]
+      : Array.from(
+          { length: item.volumeNumber && item.volumeNumber > 0 ? item.volumeNumber : 1 },
+          (_, i) => i + 1
+        );
+    if ((item.volumeNumber === 0 || selectedVol === 0) && !base.includes(0)) {
+      base.unshift(0);
+    }
+    return base;
+  }, [liveVolumes?.availableVolumes, item.volumeNumber, selectedVol]);
 
   const PAGE_SIZE = 20;
   const volumeRanges = useMemo(() => {
@@ -280,29 +350,34 @@ function ExternalMangaResultCard({
       ? volumeRanges[Math.min(rangeIdx, volumeRanges.length - 1)]?.volumes || availableVolumes
       : availableVolumes;
 
-  const placeholderSvg = useMemo(
-    () => generateStaticFallbackCover(item.seriesTitle, selectedVol),
-    [item.seriesTitle, selectedVol]
-  );
-
   const coverChain = useMemo(() => {
     const raw =
-      userChangedVol || item.volumeNumber !== selectedVol
+      volCoverRes && volCoverRes.source !== 'fallback'
         ? [
-            volCoverRes?.source !== 'fallback' ? volCoverRes?.coverUrl : null,
-            ...(volCoverRes?.fallbackUrls || []),
-            liveVolumes?.coverUrl,
-            item.coverUrl,
-            placeholderSvg,
-          ]
-        : [
+            volCoverRes.coverUrl,
+            ...(volCoverRes.fallbackUrls || []),
             item.coverUrl,
             ...(item.fallbackCoverUrls || []),
             item.fallbackCoverUrl,
             liveVolumes?.coverUrl,
-            placeholderSvg,
-          ];
-    return Array.from(new Set(raw.filter((u): u is string => Boolean(u && u.trim()))));
+          ]
+        : userChangedVol || item.volumeNumber !== selectedVol
+          ? [
+              ...(volCoverRes?.fallbackUrls || []),
+              liveVolumes?.coverUrl,
+              item.coverUrl,
+            ]
+          : [
+              item.coverUrl,
+              ...(item.fallbackCoverUrls || []),
+              item.fallbackCoverUrl,
+              liveVolumes?.coverUrl,
+            ];
+    return Array.from(
+      new Set(
+        raw.filter((u): u is string => Boolean(u && u.trim() && !u.trim().startsWith('data:')))
+      )
+    );
   }, [
     userChangedVol,
     item.volumeNumber,
@@ -312,16 +387,21 @@ function ExternalMangaResultCard({
     selectedVol,
     volCoverRes,
     liveVolumes?.coverUrl,
-    placeholderSvg,
   ]);
 
-  const activeCover = coverChain[Math.min(attemptIdx, coverChain.length - 1)] || placeholderSvg;
-  const isUsingPlaceholder = activeCover === placeholderSvg;
+  useEffect(() => {
+    setAttemptIdx(0);
+    setImgFailed(false);
+  }, [coverChain]);
+
+  const activeCover = !imgFailed ? coverChain[attemptIdx] || '' : '';
   const showingSeriesFallback =
-    !isUsingPlaceholder &&
-    (userChangedVol || item.volumeNumber !== selectedVol
-      ? Boolean(volCoverRes?.isSeriesFallback)
-      : item.isSeriesCoverFallback);
+    Boolean(activeCover) &&
+    (volCoverRes
+      ? Boolean(volCoverRes.isSeriesFallback)
+      : userChangedVol || item.volumeNumber !== selectedVol
+        ? !loadingCover
+        : Boolean(item.isSeriesCoverFallback));
 
   const storeLinks = useMemo(
     () => buildVolumePurchaseLinks(liveVolumes?.canonicalTitle || item.seriesTitle, selectedVol, region),
@@ -342,29 +422,39 @@ function ExternalMangaResultCard({
     <article className="group relative grid grid-cols-1 gap-5 overflow-hidden rounded-2xl border border-white/10 bg-[#0B0B14]/85 p-4 transition-[border-color,background-color,box-shadow] duration-200 hover:border-violet-400/45 hover:bg-[#141326] hover:shadow-[0_14px_32px_-10px_rgba(124,58,237,0.3)] sm:p-5 lg:grid-cols-[175px_1fr]">
       <div className="mx-auto w-40 lg:mx-0 lg:w-full">
         <div className="relative overflow-hidden rounded-xl border border-white/15 bg-[#131324] shadow-md">
-          <img
-            src={activeCover}
-            alt={`Portada de ${displayTitle} Tomo #${selectedVol}`}
-            referrerPolicy="no-referrer"
-            loading="lazy"
-            decoding="async"
-            onLoad={(e) => {
-              const { naturalWidth, naturalHeight } = e.currentTarget;
-              if (
-                !activeCover.startsWith('data:') &&
-                (naturalWidth < 100 || naturalHeight < 100) &&
-                attemptIdx + 1 < coverChain.length
-              ) {
-                setAttemptIdx((prev) => prev + 1);
-              }
-            }}
-            onError={() => {
-              if (attemptIdx + 1 < coverChain.length) {
-                setAttemptIdx((prev) => prev + 1);
-              }
-            }}
-            className="aspect-[2/3] w-full object-cover"
-          />
+          {activeCover ? (
+            <img
+              src={activeCover}
+              alt={`Portada de ${displayTitle} Tomo #${selectedVol}`}
+              referrerPolicy="no-referrer"
+              loading="lazy"
+              decoding="async"
+              onLoad={(e) => {
+                const { naturalWidth, naturalHeight } = e.currentTarget;
+                if (naturalWidth < 100 || naturalHeight < 100) {
+                  if (attemptIdx + 1 < coverChain.length) {
+                    setAttemptIdx((prev) => prev + 1);
+                  } else {
+                    setImgFailed(true);
+                  }
+                }
+              }}
+              onError={() => {
+                if (attemptIdx + 1 < coverChain.length) {
+                  setAttemptIdx((prev) => prev + 1);
+                } else {
+                  setImgFailed(true);
+                }
+              }}
+              className="aspect-[2/3] w-full object-cover"
+            />
+          ) : (
+            <div className="flex aspect-[2/3] w-full items-center justify-center bg-gradient-to-br from-[#1C1438] via-[#10101D] to-[#0B0B14] p-3 text-center">
+              <span className="font-display line-clamp-4 text-sm font-extrabold uppercase leading-snug tracking-wide text-white">
+                {displayTitle}
+              </span>
+            </div>
+          )}
 
           {loadingCover && (
             <div className="absolute inset-0 flex items-center justify-center bg-[#0B0B14]/70 backdrop-blur-sm">
@@ -373,11 +463,27 @@ function ExternalMangaResultCard({
           )}
 
           {showingSeriesFallback && !loadingCover && (
-            <span className="absolute inset-x-1.5 bottom-1.5 rounded-md border border-amber-400/45 bg-black/80 px-1.5 py-0.5 text-center text-[10px] font-semibold text-amber-200 backdrop-blur-md">
-              Portada de la serie, no del tomo
+            <span
+              title={
+                volCoverRes?.fallbackMessage ||
+                buildProfessionalFallbackMessage(selectedVol) ||
+                undefined
+              }
+              className="absolute inset-x-1.5 bottom-1.5 rounded-md border border-amber-400/45 bg-black/85 px-1.5 py-0.5 text-center text-[10px] font-semibold text-amber-200 backdrop-blur-md"
+            >
+              Portada de referencia · Tomo #1
             </span>
           )}
         </div>
+
+        {showingSeriesFallback && !loadingCover && (
+          <p
+            role="note"
+            className="mt-2 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2 py-1.5 text-[10px] leading-snug text-amber-100"
+          >
+            {volCoverRes?.fallbackMessage || buildProfessionalFallbackMessage(selectedVol)}
+          </p>
+        )}
 
         <button
           type="button"
@@ -414,7 +520,7 @@ function ExternalMangaResultCard({
                   volumeNumber: selectedVol,
                   author: displayAuthor,
                   synopsis: displaySynopsis,
-                  coverUrl: isUsingPlaceholder ? null : activeCover,
+                  coverUrl: activeCover || null,
                 }),
                 selectedVol
               )
@@ -654,6 +760,141 @@ function ExternalMangaResultCard({
   );
 }
 
+interface ResultSeriesCoverProps {
+  series: SeriesGroup;
+  requestedVolume: number | null;
+  fallbackSeriesCover: string;
+}
+
+function ResultSeriesCover({
+  series,
+  requestedVolume,
+  fallbackSeriesCover,
+}: ResultSeriesCoverProps) {
+  const [volCover, setVolCover] = useState<VolumeCoverResult | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [attemptIdx, setAttemptIdx] = useState(0);
+  const [broken, setBroken] = useState(false);
+
+  useEffect(() => {
+    if (requestedVolume === null) {
+      setVolCover(null);
+      setLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setLoading(true);
+    setVolCover(null);
+
+    fetchVolumeCover(series.seriesTitle, requestedVolume, {
+      signal: controller.signal,
+      alternateTitles: [series.japaneseTitle, ...series.aliases].filter(Boolean),
+    })
+      .then((res) => {
+        if (!controller.signal.aborted) {
+          setVolCover(res.source !== 'fallback' ? res : null);
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setVolCover(null);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setLoading(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [series.seriesId, series.seriesTitle, series.japaneseTitle, series.aliases, requestedVolume]);
+
+  const coverChain = useMemo(() => {
+    const raw =
+      requestedVolume !== null && volCover
+        ? [volCover.coverUrl, ...volCover.fallbackUrls, fallbackSeriesCover]
+        : [fallbackSeriesCover];
+    return Array.from(
+      new Set(raw.filter((u): u is string => Boolean(u && u.trim() && !u.trim().startsWith('data:'))))
+    );
+  }, [requestedVolume, volCover, fallbackSeriesCover]);
+
+  useEffect(() => {
+    setAttemptIdx(0);
+    setBroken(false);
+  }, [coverChain]);
+
+  const activeSrc = !broken ? coverChain[attemptIdx] || '' : '';
+  const showSeriesFallbackNotice =
+    Boolean(activeSrc) &&
+    requestedVolume !== null &&
+    (volCover ? volCover.isSeriesFallback : !loading && requestedVolume !== 1);
+
+  return (
+    <div className="relative h-28 w-20 shrink-0 overflow-hidden rounded-lg border border-white/10 bg-[#131324] shadow-md">
+      {activeSrc ? (
+        <img
+          src={activeSrc}
+          alt={`Portada de ${series.seriesTitle}${
+            requestedVolume !== null ? ` Tomo #${requestedVolume}` : ''
+          }`}
+          referrerPolicy="no-referrer"
+          loading="lazy"
+          decoding="async"
+          onLoad={(e) => {
+            const { naturalWidth, naturalHeight } = e.currentTarget;
+            if (naturalWidth < 100 || naturalHeight < 100) {
+              if (attemptIdx + 1 < coverChain.length) {
+                setAttemptIdx((prev) => prev + 1);
+              } else {
+                setBroken(true);
+              }
+            }
+          }}
+          onError={() => {
+            if (attemptIdx + 1 < coverChain.length) {
+              setAttemptIdx((prev) => prev + 1);
+            } else {
+              setBroken(true);
+            }
+          }}
+          className="h-full w-full object-cover transition-transform duration-200 group-hover:scale-[1.03]"
+        />
+      ) : (
+        <div className="flex h-full w-full flex-col items-center justify-center bg-gradient-to-br from-[#231942] to-[#0B0B14] p-2 text-center text-[10px] font-bold text-violet-200">
+          <span className="line-clamp-3 uppercase">{series.seriesTitle}</span>
+        </div>
+      )}
+
+      {loading && (
+        <div className="absolute inset-0 flex items-center justify-center bg-[#0B0B14]/65 backdrop-blur-xs">
+          <Loader2 className="h-4 w-4 animate-spin text-violet-300" aria-hidden="true" />
+        </div>
+      )}
+
+      {requestedVolume !== null && !loading && (
+        <span
+          title={
+            showSeriesFallbackNotice
+              ? volCover?.fallbackMessage ||
+                buildProfessionalFallbackMessage(requestedVolume) ||
+                undefined
+              : `Portada de Tomo #${requestedVolume}`
+          }
+          className={`absolute inset-x-1 bottom-1 rounded px-1 py-0.5 text-center text-[9px] font-bold leading-tight ${
+            showSeriesFallbackNotice
+              ? 'border border-amber-400/40 bg-black/85 text-amber-200'
+              : 'border border-violet-400/40 bg-[#7C3AED]/85 text-white'
+          }`}
+        >
+          {showSeriesFallbackNotice ? 'Ref. Tomo #1' : `Tomo #${requestedVolume}`}
+        </span>
+      )}
+    </div>
+  );
+}
+
 export function SearchResultsSection({
   query,
   externalSearchNonce,
@@ -681,6 +922,10 @@ export function SearchResultsSection({
   const [budgetFilter, setBudgetFilter] = useState<BudgetFilter>('all');
   const [sortOrder, setSortOrder] = useState<ResultsSortOrder>('relevance');
   const [brokenCovers, setBrokenCovers] = useState<Record<string, boolean>>({});
+  const [batchSeriesPrices, setBatchSeriesPrices] = useState<Record<string, MangaPriceRecord[]>>(
+    {}
+  );
+  const [batchSeriesDoneSignature, setBatchSeriesDoneSignature] = useState<string>('');
 
   // Estado del complemento externo (Google Search / Gemini solo manga)
   const [externalResult, setExternalResult] = useState<MangaSearchResult | null>(null);
@@ -801,6 +1046,53 @@ export function SearchResultsSection({
     return list;
   }, [outcome.matches, activeFilter, formatFilter, budgetFilter, sortOrder, region]);
 
+  const visibleSeriesIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const { series } of filteredMatches) {
+      if (series.seriesId) ids.add(series.seriesId);
+      const slug = getSeriesTitleSlug(series.seriesTitle);
+      if (slug) ids.add(slug);
+    }
+    for (const item of externalResult?.results || []) {
+      if (item.id) ids.add(item.id);
+      const slug = getSeriesTitleSlug(item.seriesTitle);
+      if (slug) ids.add(slug);
+    }
+    return Array.from(ids).sort();
+  }, [filteredMatches, externalResult?.results]);
+
+  const visibleSeriesSignature = useMemo(() => visibleSeriesIds.join('|'), [visibleSeriesIds]);
+
+  // Única consulta en lote a Supabase por `series_id` para todas las tarjetas visibles
+  useEffect(() => {
+    if (visibleSeriesIds.length === 0) {
+      setBatchSeriesPrices({});
+      setBatchSeriesDoneSignature('');
+      return;
+    }
+
+    const controller = new AbortController();
+    const currentSignature = visibleSeriesSignature;
+
+    fetchMangaPricesBySeriesIds(visibleSeriesIds, controller.signal)
+      .then((batchMap) => {
+        if (!controller.signal.aborted) {
+          setBatchSeriesPrices(batchMap);
+          setBatchSeriesDoneSignature(currentSignature);
+        }
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (!controller.signal.aborted) {
+          setBatchSeriesDoneSignature(currentSignature);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [visibleSeriesIds, visibleSeriesSignature]);
+
   if (outcome.status === 'empty') {
     return null;
   }
@@ -832,12 +1124,19 @@ export function SearchResultsSection({
             <p className="text-xs font-medium text-violet-300">
               Catálogo de mangas · {regionCfg.flag} {regionCfg.label} ({regionCfg.currency})
             </p>
-            <h1
-              id="search-results-heading"
-              className="font-display mt-1 text-2xl font-extrabold uppercase tracking-tight text-white sm:text-3xl"
-            >
-              Resultados de manga para “{outcome.parsed.rawQuery}”
-            </h1>
+            <div className="mt-1 flex flex-wrap items-center gap-2.5">
+              <h1
+                id="search-results-heading"
+                className="font-display text-2xl font-extrabold uppercase tracking-tight text-white sm:text-3xl"
+              >
+                Resultados de manga para “{outcome.parsed.rawQuery}”
+              </h1>
+              {outcome.parsed.requestedVolume !== null && (
+                <span className="rounded-lg border border-violet-400/45 bg-[#7C3AED]/25 px-2.5 py-1 text-xs font-bold text-violet-100">
+                  Tomo #{outcome.parsed.requestedVolume} detectado
+                </span>
+              )}
+            </div>
           </div>
 
           <button
@@ -971,8 +1270,7 @@ export function SearchResultsSection({
                 liveCovers[series.malId] ||
                 series.cover ||
                 (catalogNumericId ? getCachedCatalogBookCover(catalogNumericId) : null) ||
-                generateStaticFallbackCover(series.seriesTitle, 1);
-              const coverBroken = brokenCovers[series.seriesId];
+                '';
               const displayItems = series.items.filter(
                 (item) =>
                   matchesFormatFilter(item, formatFilter) &&
@@ -981,6 +1279,27 @@ export function SearchResultsSection({
               const firstItem = displayItems[0] || series.items[0];
               const meta = METADATA_DICT[series.seriesId];
               const minSeriesPrice = getSeriesMinPrice(series);
+              const titleSlug = getSeriesTitleSlug(series.seriesTitle);
+              const mergedBatchRows = [
+                ...(batchSeriesPrices[series.seriesId] || []),
+                ...(titleSlug ? batchSeriesPrices[titleSlug] || [] : []),
+              ];
+              const reqVol = outcome.parsed.requestedVolume;
+              const bestBatchRow =
+                (reqVol !== null
+                  ? resolveVolumePricesFromSeriesRows(
+                      mergedBatchRows,
+                      [`${series.seriesId}-${reqVol}`, titleSlug ? `${titleSlug}-${reqVol}` : ''].filter(
+                        Boolean
+                      ),
+                      reqVol
+                    )[0]
+                  : null) ||
+                mergedBatchRows[0] ||
+                null;
+              const batchDrop = bestBatchRow
+                ? calculatePriceDrop(bestBatchRow.current_price, bestBatchRow.previous_price)
+                : { hasDrop: false, discountPct: 0 };
 
               return (
                 <div
@@ -1001,23 +1320,11 @@ export function SearchResultsSection({
                     className="pointer-events-none absolute inset-0 rounded-xl bg-gradient-to-r from-[#7C3AED]/[0.08] via-transparent to-violet-400/[0.06] opacity-0 transition-opacity duration-200 group-hover:opacity-100"
                   />
                   <div className="relative flex min-w-0 flex-1 gap-4">
-                    {coverSrc && !coverBroken ? (
-                      <img
-                        src={coverSrc}
-                        alt={`Portada de ${series.seriesTitle}`}
-                        referrerPolicy="no-referrer"
-                        loading="lazy"
-                        decoding="async"
-                        onError={() =>
-                          setBrokenCovers((prev) => ({ ...prev, [series.seriesId]: true }))
-                        }
-                        className="h-28 w-20 shrink-0 rounded-lg border border-white/10 object-cover shadow-md transition-transform duration-200 group-hover:scale-[1.03]"
-                      />
-                    ) : (
-                      <div className="flex h-28 w-20 shrink-0 flex-col items-center justify-center rounded-lg border border-violet-400/30 bg-gradient-to-br from-[#231942] to-[#0B0B14] p-2 text-center text-[10px] font-bold text-violet-200">
-                        <span className="line-clamp-3 uppercase">{series.seriesTitle}</span>
-                      </div>
-                    )}
+                    <ResultSeriesCover
+                      series={series}
+                      requestedVolume={outcome.parsed.requestedVolume}
+                      fallbackSeriesCover={coverSrc}
+                    />
 
                     <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
@@ -1057,7 +1364,37 @@ export function SearchResultsSection({
 
                   <div className="relative flex items-center justify-between gap-4 sm:flex-col sm:items-end sm:justify-center sm:shrink-0">
                     <div className="text-left sm:text-right">
-                      {minSeriesPrice > 0 ? (
+                      {bestBatchRow ? (
+                        <>
+                          <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
+                            <span className="text-[11px] text-[#9CA3AF]">
+                              {bestBatchRow.store_name}
+                            </span>
+                            {batchDrop.hasDrop && (
+                              <span className="inline-flex items-center gap-0.5 rounded border border-emerald-400/60 bg-gradient-to-r from-[#7C3AED] to-emerald-500 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                                <TrendingDown className="h-2.5 w-2.5" aria-hidden="true" />
+                                -{batchDrop.discountPct}%
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-baseline gap-1.5 sm:justify-end">
+                            {batchDrop.hasDrop && bestBatchRow.previous_price !== null && (
+                              <span className="font-mono-nums text-xs text-gray-500 line-through">
+                                {formatCurrencyPrice(
+                                  bestBatchRow.previous_price,
+                                  bestBatchRow.currency
+                                )}
+                              </span>
+                            )}
+                            <span className="font-mono-nums text-base font-bold text-emerald-300">
+                              {formatCurrencyPrice(
+                                bestBatchRow.current_price,
+                                bestBatchRow.currency
+                              )}
+                            </span>
+                          </div>
+                        </>
+                      ) : minSeriesPrice > 0 ? (
                         <>
                           <span className="block text-[11px] text-[#9CA3AF]">Desde</span>
                           <span className="font-mono-nums text-base font-bold text-emerald-300">
@@ -1079,6 +1416,24 @@ export function SearchResultsSection({
                 </div>
               );
             })}
+          </div>
+        )}
+
+        {/* Acceso rápido a búsqueda externa aunque haya coincidencias parciales locales */}
+        {outcome.matches.length > 0 && !externalLoading && !externalResult && !externalError && (
+          <div className="mt-5 flex flex-col items-start justify-between gap-3 rounded-xl border border-white/10 bg-[#0B0B14]/70 px-4 py-3.5 sm:flex-row sm:items-center">
+            <p className="text-xs text-[#9CA3AF]">
+              ¿Buscas otra serie o edición distinta para{' '}
+              <strong className="text-gray-200">“{outcome.parsed.rawQuery}”</strong>?
+            </p>
+            <button
+              type="button"
+              onClick={() => void runExternalSearch(outcome.parsed.rawQuery)}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-violet-400/40 bg-[#7C3AED]/15 px-3.5 py-1.5 text-xs font-semibold text-violet-100 transition-colors hover:bg-[#7C3AED]/30 hover:text-white whitespace-nowrap shrink-0"
+            >
+              <Globe className="h-3.5 w-3.5 text-violet-300" aria-hidden="true" />
+              <span>Buscar “{outcome.parsed.rawQuery}” en fuentes externas</span>
+            </button>
           </div>
         )}
 
@@ -1198,17 +1553,26 @@ export function SearchResultsSection({
                   </p>
                 )}
 
-                {externalResult.results.map((item) => (
-                  <ExternalMangaResultCard
-                    key={item.id}
-                    item={item}
-                    region={region}
-                    isSaved={savedIds.includes(item.id)}
-                    onToggleSaveExternalManga={onToggleSaveExternalManga}
-                    onOpenExternalDetail={onOpenExternalDetail}
-                    onTrackOfferClick={onTrackOfferClick}
-                  />
-                ))}
+                {externalResult.results.map((item) => {
+                  const extSlug = getSeriesTitleSlug(item.seriesTitle);
+                  const extRows = [
+                    ...(batchSeriesPrices[item.id] || []),
+                    ...(extSlug ? batchSeriesPrices[extSlug] || [] : []),
+                  ];
+                  return (
+                    <ExternalMangaResultCard
+                      key={item.id}
+                      item={item}
+                      region={region}
+                      isSaved={savedIds.includes(item.id)}
+                      preloadedSeriesPrices={extRows}
+                      seriesBatchReady={batchSeriesDoneSignature === visibleSeriesSignature}
+                      onToggleSaveExternalManga={onToggleSaveExternalManga}
+                      onOpenExternalDetail={onOpenExternalDetail}
+                      onTrackOfferClick={onTrackOfferClick}
+                    />
+                  );
+                })}
 
                 {externalResult.sources.length > 0 && (
                   <div className="rounded-xl border border-white/10 bg-[#0B0B14]/75 p-4">

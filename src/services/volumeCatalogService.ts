@@ -1,4 +1,9 @@
 import {
+  buildGoogleBooksVolumesUrl,
+  isGoogleBooksRateLimited,
+  markGoogleBooksRateLimited,
+} from '../lib/googleBooks';
+import {
   buildVolumePurchaseLinks,
   fetchLiveMangaPrices,
   LivePricesResult,
@@ -446,17 +451,22 @@ async function probeNextGoogleBooksVolume(
   const normSeries = normalizeKey(cleanTitle);
   const nextCandidate = currentMax + 1;
 
+  if (isGoogleBooksRateLimited()) return currentMax;
+
   try {
-    const params = new URLSearchParams({
-      q: `intitle:"${cleanTitle}" ${nextCandidate}`,
-      maxResults: '5',
-    });
     const res = await fetchWithTimeout(
-      `https://www.googleapis.com/books/v1/volumes?${params.toString()}`,
+      buildGoogleBooksVolumesUrl({
+        q: `intitle:"${cleanTitle}" ${nextCandidate}`,
+        maxResults: '5',
+      }),
       {},
       signal,
       3500
     );
+    if (res.status === 429 || res.status === 403) {
+      markGoogleBooksRateLimited();
+      return currentMax;
+    }
     if (!res.ok) return currentMax;
     const json = (await res.json()) as { items?: Array<any> };
     const items = json?.items || [];
@@ -662,6 +672,8 @@ export async function fetchSpecificVolumePurchaseOptions(options: {
   const [livePrices, storeLinks] = await Promise.all([
     fetchLiveMangaPrices({
       keys,
+      seriesId: slug,
+      volumeNumber,
       isbn,
       fallbackQuery: `${cleanTitle} Vol. ${volumeNumber} manga`,
       signal,

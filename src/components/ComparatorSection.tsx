@@ -20,7 +20,6 @@ import {
 } from '../data/mangaCatalog';
 import {
   fetchCatalogBookCover,
-  generateStaticFallbackCover,
   getCachedCatalogBookCover,
 } from '../services/coverService';
 import {
@@ -29,7 +28,9 @@ import {
   formatCurrencyPrice,
   formatRelativeHours,
   LivePricesResult,
+  prefetchMangaPricesBatch,
 } from '../services/priceService';
+import { isSupabaseConfigured } from '../lib/supabase.js';
 import { useSubtle3DTilt } from '../lib/useSubtle3DTilt';
 
 export type SortOption = 'discount' | 'popularity' | 'price';
@@ -102,13 +103,8 @@ function CatalogMangaCard({
     liftPx: 0,
     perspectivePx: 900,
   });
-  const fallbackCover = useMemo(
-    () => generateStaticFallbackCover(item.title, 1),
-    [item.title]
-  );
-
-  const [coverUrl, setCoverUrl] = useState<string>(
-    () => getCachedCatalogBookCover(item.id) || fallbackCover
+  const [coverUrl, setCoverUrl] = useState<string | null>(
+    () => getCachedCatalogBookCover(item.id) || null
   );
   const [hasRequestedCover, setHasRequestedCover] = useState<boolean>(() =>
     Boolean(getCachedCatalogBookCover(item.id))
@@ -155,13 +151,13 @@ function CatalogMangaCard({
     fetchCatalogBookCover(item, controller.signal)
       .then((resolved) => {
         if (!controller.signal.aborted) {
-          setCoverUrl(resolved || fallbackCover);
+          setCoverUrl(resolved && !resolved.startsWith('data:') ? resolved : null);
           setHasRequestedCover(true);
         }
       })
       .catch(() => {
         if (!controller.signal.aborted) {
-          setCoverUrl(fallbackCover);
+          setCoverUrl(null);
           setHasRequestedCover(true);
         }
       })
@@ -172,7 +168,7 @@ function CatalogMangaCard({
       });
 
     return () => controller.abort();
-  }, [isVisible, hasRequestedCover, item, fallbackCover]);
+  }, [isVisible, hasRequestedCover, item]);
 
   useEffect(() => {
     if (!isVisible) return;
@@ -203,16 +199,14 @@ function CatalogMangaCard({
 
   const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     const { naturalWidth, naturalHeight } = e.currentTarget;
-    if (coverUrl !== fallbackCover && (naturalWidth < 100 || naturalHeight < 100)) {
-      setCoverUrl(fallbackCover);
+    if (naturalWidth < 100 || naturalHeight < 100) {
+      setCoverUrl(null);
     }
     setIsLoadingCover(false);
   };
 
   const handleImageError = () => {
-    if (coverUrl !== fallbackCover) {
-      setCoverUrl(fallbackCover);
-    }
+    setCoverUrl(null);
     setIsLoadingCover(false);
   };
 
@@ -253,16 +247,24 @@ function CatalogMangaCard({
             />
           )}
 
-          <img
-            src={coverUrl}
-            alt={`Portada de ${item.title} Tomo 1`}
-            referrerPolicy="no-referrer"
-            loading="lazy"
-            decoding="async"
-            onLoad={handleImageLoad}
-            onError={handleImageError}
-            className="h-full w-full object-cover"
-          />
+          {coverUrl ? (
+            <img
+              src={coverUrl}
+              alt={`Portada de ${item.title} Tomo 1`}
+              referrerPolicy="no-referrer"
+              loading="lazy"
+              decoding="async"
+              onLoad={handleImageLoad}
+              onError={handleImageError}
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#1C1438] via-[#10101D] to-[#0B0B14] p-4 text-center">
+              <span className="font-display line-clamp-4 text-base font-extrabold uppercase leading-snug tracking-wide text-white sm:text-lg">
+                {item.title}
+              </span>
+            </div>
+          )}
 
           <div
             ref={glareRef}
@@ -303,7 +305,7 @@ function CatalogMangaCard({
             type="button"
             onClick={(e) => {
               e.stopPropagation();
-              onToggleSave(item, coverUrl);
+              onToggleSave(item, coverUrl || '');
             }}
             title={isSaved ? 'Quitar de Mi Vault' : 'Guardar en Mi Vault'}
             aria-label={
@@ -467,7 +469,7 @@ function CatalogMangaCard({
 
         <button
           type="button"
-          onClick={() => onToggleSave(item, coverUrl)}
+          onClick={() => onToggleSave(item, coverUrl || '')}
           className={`inline-flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors ${
             isSaved
               ? 'border-[#7C3AED]/60 bg-[#7C3AED]/20 text-violet-200'
@@ -519,7 +521,21 @@ export function ComparatorSection({
     });
   }, [activeCategory, searchQuery]);
 
-  const displayedItems = showAllMangas ? filteredItems : filteredItems.slice(0, 3);
+  const displayedItems = useMemo(
+    () => (showAllMangas ? filteredItems : filteredItems.slice(0, 3)),
+    [showAllMangas, filteredItems]
+  );
+
+  useEffect(() => {
+    if (!isSupabaseConfigured || displayedItems.length === 0) return;
+    const controller = new AbortController();
+    const batchKeys = displayedItems.flatMap((it) => [`catalog-${it.id}`, String(it.id)]);
+    void prefetchMangaPricesBatch(batchKeys, controller.signal).catch(() => {
+      // Silenciar cancelación al cambiar de filtro o desmontar
+    });
+    return () => controller.abort();
+  }, [displayedItems]);
+
   const hasMore = filteredItems.length > 3;
   const hasActiveFilters = activeCategory !== 'Todos' || searchQuery.trim() !== '';
 

@@ -46,14 +46,22 @@ import {
   StockAlertRecord,
 } from '../types/manga';
 import { MangaCoverArt } from './MangaCoverArt';
-import { fetchVolumeCover, VolumeCoverResult } from '../services/coverService';
+import {
+  buildProfessionalFallbackMessage,
+  fetchVolumeCover,
+  VolumeCoverResult,
+} from '../services/coverService';
 import {
   buildVolumePurchaseLinks,
   calculatePriceDrop,
   fetchLiveMangaPrices,
+  fetchMangaPricesBySeriesIds,
   formatCurrencyPrice,
   formatRelativeHours,
+  getSeriesTitleSlug,
   LivePricesResult,
+  MangaPriceRecord,
+  resolveVolumePricesFromSeriesRows,
 } from '../services/priceService';
 import {
   fetchLiveSeriesVolumes,
@@ -146,6 +154,8 @@ export function MangaDetailView({
   const [volumeCoverResult, setVolumeCoverResult] = useState<VolumeCoverResult | null>(null);
   const [coverLoading, setCoverLoading] = useState(false);
 
+  const [seriesSupabasePrices, setSeriesSupabasePrices] = useState<MangaPriceRecord[]>([]);
+  const [seriesBatchDoneKey, setSeriesBatchDoneKey] = useState<string | null>(null);
   const [livePricesResult, setLivePricesResult] = useState<LivePricesResult>({
     prices: [],
     source: 'none',
@@ -269,22 +279,88 @@ export function MangaDetailView({
     };
   }, [series.seriesId, series.seriesTitle, series.japaneseTitle, series.aliases, liveVolumesInfo?.alternateTitles, targetCoverVolume, activeItem?.id]);
 
+  const seriesLookupKeys = useMemo(
+    () =>
+      Array.from(
+        new Set([series.seriesId, getSeriesTitleSlug(series.seriesTitle)].filter(Boolean))
+      ),
+    [series.seriesId, series.seriesTitle]
+  );
+
+  // Única consulta en lote en Supabase por `series_id` para todos los tomos de la serie
+  useEffect(() => {
+    const controller = new AbortController();
+    const currentBatchKey = series.seriesId;
+    setSeriesSupabasePrices([]);
+    setSeriesBatchDoneKey(null);
+
+    fetchMangaPricesBySeriesIds(seriesLookupKeys, controller.signal)
+      .then((batchMap) => {
+        if (controller.signal.aborted) return;
+        const deduped = new Map<string, MangaPriceRecord>();
+        for (const key of seriesLookupKeys) {
+          for (const row of batchMap[key] || []) {
+            deduped.set(row.id, row);
+          }
+        }
+        setSeriesSupabasePrices(
+          Array.from(deduped.values()).sort((a, b) => a.current_price - b.current_price)
+        );
+        setSeriesBatchDoneKey(currentBatchKey);
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (!controller.signal.aborted) {
+          setSeriesSupabasePrices([]);
+          setSeriesBatchDoneKey(currentBatchKey);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+  }, [series.seriesId, seriesLookupKeys]);
+
   useEffect(() => {
     if (!activeItem) return;
+    const volNum = targetCoverVolume ?? activeItem.volumeNumber;
+    const titleSlug = getSeriesTitleSlug(series.seriesTitle);
+    const lookupKeys = Array.from(
+      new Set(
+        [
+          exactEditionItem?.id || '',
+          `${series.seriesId}-${volNum}`,
+          titleSlug ? `${titleSlug}-${volNum}` : '',
+          volumeCoverResult?.isbn || '',
+        ].filter(Boolean)
+      )
+    );
+
+    const matchedFromBatch = resolveVolumePricesFromSeriesRows(
+      seriesSupabasePrices,
+      lookupKeys,
+      volNum
+    );
+    if (matchedFromBatch.length > 0) {
+      setLivePricesResult({ prices: matchedFromBatch, source: 'supabase' });
+      setLivePricesLoading(false);
+      return;
+    }
+
+    if (seriesBatchDoneKey !== series.seriesId) {
+      setLivePricesLoading(true);
+      return;
+    }
+
     const controller = new AbortController();
     setLivePricesLoading(true);
 
-    const volNum = targetCoverVolume ?? activeItem.volumeNumber;
-    const lookupKeys = [
-      exactEditionItem?.id || '',
-      `${series.seriesId}-${volNum}`,
-      volumeCoverResult?.isbn || '',
-    ].filter(Boolean);
-
-    async function loadLivePrices() {
+    async function loadFallbackPrice() {
       try {
         const res = await fetchLiveMangaPrices({
           keys: lookupKeys,
+          seriesId: series.seriesId,
+          volumeNumber: volNum,
           isbn: volumeCoverResult?.isbn || null,
           fallbackQuery: `${series.seriesTitle.replace(/\([^)]*\)/g, '').trim()} Vol. ${volNum} manga`,
           signal: controller.signal,
@@ -304,11 +380,21 @@ export function MangaDetailView({
       }
     }
 
-    void loadLivePrices();
+    void loadFallbackPrice();
     return () => {
       controller.abort();
     };
-  }, [activeItem?.id, exactEditionItem?.id, activeItem?.volumeNumber, series.seriesId, series.seriesTitle, targetCoverVolume, volumeCoverResult?.isbn]);
+  }, [
+    activeItem?.id,
+    exactEditionItem?.id,
+    activeItem?.volumeNumber,
+    series.seriesId,
+    series.seriesTitle,
+    targetCoverVolume,
+    volumeCoverResult?.isbn,
+    seriesSupabasePrices,
+    seriesBatchDoneKey,
+  ]);
 
   const relatedRecommendations = useMemo(() => {
     const curated = RELATED_SERIES_GRAPH[series.seriesId] || [];
@@ -375,8 +461,11 @@ export function MangaDetailView({
         volSet.add(item.volumeNumber);
       }
     }
+    if (requestedVolume === 0 || selectedVolumeNum === 0) {
+      volSet.add(0);
+    }
     return Array.from(volSet).sort((a, b) => a - b);
-  }, [liveVolumesInfo?.availableVolumes, activeEdition, staticMeta]);
+  }, [liveVolumesInfo?.availableVolumes, activeEdition, staticMeta, requestedVolume, selectedVolumeNum]);
 
   const effectiveVolumeNumber = targetCoverVolume ?? selectedVolumeNum ?? activeItem?.volumeNumber ?? 1;
   const effectiveVolumeLabel = `Tomo #${effectiveVolumeNumber}`;
@@ -429,7 +518,7 @@ export function MangaDetailView({
 
   const meta: SeriesMetadata = {
     releaseYear: resolvedReleaseYear ?? 0,
-    publicationStatus: resolvedPublicationStatus === 'Desconocido' ? 'En emisión' : resolvedPublicationStatus,
+    publicationStatus: resolvedPublicationStatus,
     totalVolumesLabel: resolvedTotalLabel,
     communityScore: staticMeta?.communityScore ?? 9.1,
     starterGuide:
@@ -603,25 +692,61 @@ export function MangaDetailView({
         <div className="grid grid-cols-1 gap-6 border-b border-white/10 pb-7 md:grid-cols-[210px_1fr]">
           {/* Portada destacada + Guardar en Mi Vault */}
           <div className="mx-auto w-48 md:mx-0 md:w-full">
-            <MangaCoverArt
-              manga={activeItem}
-              coverUrl={
-                volumeCoverResult?.coverUrl ||
-                (targetCoverVolume === null || targetCoverVolume === activeItem.volumeNumber
-                  ? liveCovers[activeItem.malId] || activeItem.cover || liveVolumesInfo?.coverUrl || undefined
-                  : undefined)
-              }
-              fallbackUrls={[
-                ...(volumeCoverResult?.fallbackUrls || []),
-                ...(liveVolumesInfo?.coverUrl ? [liveVolumesInfo.coverUrl] : []),
-              ]}
-              isLoading={coverLoading}
-              isSeriesFallback={Boolean(volumeCoverResult?.isSeriesFallback)}
-              displayVolumeNumber={targetCoverVolume}
-              sizes="lg"
-              showBadge={false}
-              className="border border-white/15 shadow-[0_18px_40px_rgba(0,0,0,0.7)]"
-            />
+            {(() => {
+              const showingCoverFallback = Boolean(
+                !coverLoading &&
+                  (volumeCoverResult?.isSeriesFallback ||
+                    (!volumeCoverResult &&
+                      targetCoverVolume !== null &&
+                      targetCoverVolume !== activeItem.volumeNumber &&
+                      Boolean(
+                        liveCovers[activeItem.malId] ||
+                          activeItem.cover ||
+                          liveVolumesInfo?.coverUrl
+                      )))
+              );
+              const coverFallbackNotice =
+                volumeCoverResult?.fallbackMessage ||
+                buildProfessionalFallbackMessage(targetCoverVolume);
+
+              return (
+                <>
+                  <MangaCoverArt
+                    manga={activeItem}
+                    coverUrl={
+                      volumeCoverResult?.coverUrl ||
+                      (!coverLoading ||
+                      targetCoverVolume === null ||
+                      targetCoverVolume === activeItem.volumeNumber
+                        ? liveCovers[activeItem.malId] ||
+                          activeItem.cover ||
+                          liveVolumesInfo?.coverUrl ||
+                          undefined
+                        : undefined)
+                    }
+                    fallbackUrls={[
+                      ...(volumeCoverResult?.fallbackUrls || []),
+                      ...(liveVolumesInfo?.coverUrl ? [liveVolumesInfo.coverUrl] : []),
+                    ]}
+                    isLoading={coverLoading}
+                    isSeriesFallback={showingCoverFallback}
+                    fallbackMessage={coverFallbackNotice}
+                    displayVolumeNumber={targetCoverVolume}
+                    sizes="lg"
+                    showBadge={false}
+                    className="border border-white/15 shadow-[0_18px_40px_rgba(0,0,0,0.7)]"
+                  />
+                  {showingCoverFallback && coverFallbackNotice && (
+                    <p
+                      role="note"
+                      className="mt-2 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-2 text-[11px] leading-snug text-amber-100"
+                    >
+                      {coverFallbackNotice}
+                    </p>
+                  )}
+                </>
+              );
+            })()}
             <button
               type="button"
               onClick={() => onToggleSave(activeItem)}
@@ -983,6 +1108,16 @@ export function MangaDetailView({
                   curatedMatch && getBestOffer(curatedMatch, region).bestOffer.price > 0
                     ? getBestOffer(curatedMatch, region).bestOffer
                     : null;
+                const titleSlug = getSeriesTitleSlug(series.seriesTitle);
+                const batchVolBest = resolveVolumePricesFromSeriesRows(
+                  seriesSupabasePrices,
+                  [
+                    curatedMatch?.id || '',
+                    `${series.seriesId}-${volNum}`,
+                    titleSlug ? `${titleSlug}-${volNum}` : '',
+                  ].filter(Boolean),
+                  volNum
+                )[0];
 
                 return (
                   <button
@@ -1000,11 +1135,15 @@ export function MangaDetailView({
                     }`}
                   >
                     <span>Tomo #{volNum}</span>
-                    {curatedBest && (
+                    {batchVolBest ? (
+                      <span className="font-mono-nums text-[10px] text-emerald-300">
+                        · {formatCurrencyPrice(batchVolBest.current_price, batchVolBest.currency)}
+                      </span>
+                    ) : curatedBest ? (
                       <span className="font-mono-nums text-[10px] text-emerald-300">
                         · {formatPrice(curatedBest.price, region)}
                       </span>
-                    )}
+                    ) : null}
                   </button>
                 );
               })}
@@ -1291,7 +1430,7 @@ export function MangaDetailView({
                       <span className="rounded border border-violet-400/30 bg-[#7C3AED]/15 px-2 py-0.5 text-[11px] font-medium text-violet-200">
                         {priceRow.is_google_fallback
                           ? 'Google Books · Referencia oficial'
-                          : `${activeItem.volumeLabel} · Rastreado en vivo`}
+                          : `${effectiveVolumeLabel} · Rastreado en vivo`}
                       </span>
                       {drop.hasDrop && (
                         <span className="font-mono-nums inline-flex items-center gap-1 rounded border border-emerald-400/60 bg-gradient-to-r from-[#7C3AED] to-emerald-500 px-2 py-0.5 text-[11px] font-extrabold text-white shadow-[0_0_14px_rgba(16,185,129,0.35)]">

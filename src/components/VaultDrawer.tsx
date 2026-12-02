@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { Bookmark, Trash2, X, ExternalLink } from 'lucide-react';
 import { MANGAS, REGIONS, formatPrice, getBestOffer } from '../data/mangas.js';
@@ -32,6 +33,7 @@ export function VaultDrawer({
   onRemoveSaved,
 }: VaultDrawerProps) {
   useLockBodyScroll(open);
+  const [brokenThumbs, setBrokenThumbs] = useState<Record<string, boolean>>({});
   return (
     <AnimatePresence>
       {open && (
@@ -102,11 +104,15 @@ export function VaultDrawer({
                       ? MANGA_CATALOG.find((c) => `catalog-${c.id}` === record.manga_id)
                       : undefined;
 
-                    const coverSrc =
+                    const rawCoverSrc =
                       (catalogMatch && liveCovers[catalogMatch.malId]) ||
                       (catalog50Match && getCachedCatalogBookCover(catalog50Match.id)) ||
                       record.cover_url ||
                       catalogMatch?.cover;
+                    const coverSrc =
+                      rawCoverSrc && !rawCoverSrc.startsWith('data:') && !brokenThumbs[record.manga_id]
+                        ? rawCoverSrc
+                        : null;
                     const best = catalogMatch ? getBestOffer(catalogMatch, region).bestOffer : null;
 
                     return (
@@ -133,11 +139,14 @@ export function VaultDrawer({
                                   src={coverSrc}
                                   alt={record.manga_title}
                                   referrerPolicy="no-referrer"
+                                  onError={() =>
+                                    setBrokenThumbs((prev) => ({ ...prev, [record.manga_id]: true }))
+                                  }
                                   className="h-16 w-12 shrink-0 rounded-lg border border-white/10 object-cover"
                                 />
                               ) : (
-                                <div className="flex h-16 w-12 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#1B1333] text-[10px] font-bold text-violet-300">
-                                  MANGA
+                                <div className="flex h-16 w-12 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#1B1333] p-1 text-center text-[8px] font-bold uppercase leading-tight text-violet-200">
+                                  <span className="line-clamp-3">{record.manga_title}</span>
                                 </div>
                               )}
                               <div className="min-w-0">
@@ -166,11 +175,14 @@ export function VaultDrawer({
                                   src={coverSrc}
                                   alt={record.manga_title}
                                   referrerPolicy="no-referrer"
+                                  onError={() =>
+                                    setBrokenThumbs((prev) => ({ ...prev, [record.manga_id]: true }))
+                                  }
                                   className="h-16 w-12 shrink-0 rounded-lg border border-white/10 object-cover"
                                 />
                               ) : (
-                                <div className="flex h-16 w-12 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#1B1333] text-[10px] font-bold text-violet-300">
-                                  MANGA
+                                <div className="flex h-16 w-12 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#1B1333] p-1 text-center text-[8px] font-bold uppercase leading-tight text-violet-200">
+                                  <span className="line-clamp-3">{record.manga_title}</span>
                                 </div>
                               )}
                               <div className="min-w-0">
@@ -205,11 +217,14 @@ export function VaultDrawer({
                                 src={coverSrc}
                                 alt={record.manga_title}
                                 referrerPolicy="no-referrer"
+                                onError={() =>
+                                  setBrokenThumbs((prev) => ({ ...prev, [record.manga_id]: true }))
+                                }
                                 className="h-16 w-12 shrink-0 rounded-lg border border-white/10 object-cover"
                               />
                             ) : (
-                              <div className="flex h-16 w-12 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#1B1333] text-[10px] font-bold text-violet-300">
-                                MANGA
+                              <div className="flex h-16 w-12 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-[#1B1333] p-1 text-center text-[8px] font-bold uppercase leading-tight text-violet-200">
+                                <span className="line-clamp-3">{record.manga_title}</span>
                               </div>
                             )}
                             <div className="min-w-0">

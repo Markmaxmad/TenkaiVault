@@ -53,6 +53,7 @@ En tu archivo `.env` local (o en **Settings → Environment Variables** de Verce
 ```env
 VITE_SUPABASE_URL=https://tu-proyecto.supabase.co
 VITE_SUPABASE_ANON_KEY=tu_clave_anon_publica
+VITE_GOOGLE_BOOKS_API_KEY=tu_clave_opcional_google_books
 GEMINI_API_KEY=tu_clave_de_google_gemini
 ```
 
