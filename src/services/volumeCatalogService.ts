@@ -3,6 +3,7 @@ import {
   isGoogleBooksRateLimited,
   markGoogleBooksRateLimited,
 } from '../lib/googleBooks';
+import { fetchAniListGraphQL } from './coverService';
 import {
   buildVolumePurchaseLinks,
   fetchLiveMangaPrices,
@@ -152,22 +153,14 @@ async function fetchAniListSeriesInfo(
     const useMal = typeof malId === 'number' && malId > 0;
     const cleanSearch = seriesTitle.replace(/\([^)]*\)/g, '').replace(/×/g, 'x').trim();
 
-    const res = await fetchWithTimeout(
-      'https://graphql.anilist.co',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(
-          useMal
-            ? { query: queryByMal, variables: { idMal: malId } }
-            : { query: queryBySearch, variables: { search: cleanSearch } }
-        ),
-      },
-      signal
+    const json = await fetchAniListGraphQL<{ data?: { Media?: any; Page?: { media?: any[] } } }>(
+      useMal ? queryByMal : queryBySearch,
+      useMal ? { idMal: malId } : { search: cleanSearch },
+      signal,
+      REQUEST_TIMEOUT_MS
     );
 
-    if (!res.ok) return null;
-    const json = (await res.json()) as { data?: { Media?: any; Page?: { media?: any[] } } };
+    if (!json) return null;
 
     let media = useMal ? json?.data?.Media : null;
     if (!media && Array.isArray(json?.data?.Page?.media)) {

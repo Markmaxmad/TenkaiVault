@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
 import { ArrowUpRight, Search } from 'lucide-react';
 import { CatalogMangaItem, MANGA_CATALOG } from '../data/mangaCatalog';
 import { formatPrice, getBestOffer } from '../data/mangas.js';
 import {
+  appendImageProxyFallbacks,
   fetchCatalogBookCover,
   getCachedCatalogBookCover,
 } from '../services/coverService';
@@ -192,6 +193,16 @@ function HeroMarqueeCard({
   })();
 
   const [resolvedCover, setResolvedCover] = useState<string | null>(initialSrc);
+  const [attemptIdx, setAttemptIdx] = useState(0);
+  const coverCandidates = useMemo(
+    () => appendImageProxyFallbacks([resolvedCover]),
+    [resolvedCover]
+  );
+  const activeCover = coverCandidates[attemptIdx] || null;
+
+  useEffect(() => {
+    setAttemptIdx(0);
+  }, [coverCandidates]);
 
   useEffect(() => {
     if (entry.kind === 'local') {
@@ -277,9 +288,9 @@ function HeroMarqueeCard({
         style={{ willChange: 'transform' }}
         className="relative aspect-[3/4] overflow-hidden rounded-xl border border-white/15 bg-[#131324] shadow-[0_12px_28px_rgba(0,0,0,0.65)] group-hover:border-violet-400/80 group-hover:shadow-[0_20px_42px_rgba(124,58,237,0.45)]"
       >
-        {resolvedCover ? (
+        {activeCover ? (
           <img
-            src={resolvedCover}
+            src={activeCover}
             alt={`Portada de ${entry.title}`}
             referrerPolicy="no-referrer"
             loading="lazy"
@@ -287,10 +298,20 @@ function HeroMarqueeCard({
             onLoad={(e) => {
               const { naturalWidth, naturalHeight } = e.currentTarget;
               if (naturalWidth < 100 || naturalHeight < 100) {
+                if (attemptIdx + 1 < coverCandidates.length) {
+                  setAttemptIdx((prev) => prev + 1);
+                } else {
+                  setResolvedCover(null);
+                }
+              }
+            }}
+            onError={() => {
+              if (attemptIdx + 1 < coverCandidates.length) {
+                setAttemptIdx((prev) => prev + 1);
+              } else {
                 setResolvedCover(null);
               }
             }}
-            onError={() => setResolvedCover(null)}
             className="h-full w-full object-cover"
           />
         ) : (

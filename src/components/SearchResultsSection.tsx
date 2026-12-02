@@ -28,6 +28,7 @@ import {
 import { SeriesGroup, searchMangaCatalog, searchSeriesGroups } from '../lib/mangaSearch';
 import { buildSeriesGroupFromExternalTitle } from '../lib/catalogAdapter';
 import {
+  appendImageProxyFallbacks,
   buildProfessionalFallbackMessage,
   fetchVolumeCover,
   getCachedCatalogBookCover,
@@ -374,11 +375,7 @@ function ExternalMangaResultCard({
               item.fallbackCoverUrl,
               liveVolumes?.coverUrl,
             ];
-    return Array.from(
-      new Set(
-        raw.filter((u): u is string => Boolean(u && u.trim() && !u.trim().startsWith('data:')))
-      )
-    );
+    return appendImageProxyFallbacks(raw);
   }, [
     userChangedVol,
     item.volumeNumber,
@@ -397,6 +394,7 @@ function ExternalMangaResultCard({
 
   const activeCover = !imgFailed ? coverChain[attemptIdx] || '' : '';
   const showingSeriesFallback =
+    selectedVol !== 1 &&
     Boolean(activeCover) &&
     (volCoverRes
       ? Boolean(volCoverRes.isSeriesFallback)
@@ -816,9 +814,7 @@ function ResultSeriesCover({
       requestedVolume !== null && volCover
         ? [volCover.coverUrl, ...volCover.fallbackUrls, fallbackSeriesCover]
         : [fallbackSeriesCover];
-    return Array.from(
-      new Set(raw.filter((u): u is string => Boolean(u && u.trim() && !u.trim().startsWith('data:'))))
-    );
+    return appendImageProxyFallbacks(raw);
   }, [requestedVolume, volCover, fallbackSeriesCover]);
 
   useEffect(() => {
@@ -830,6 +826,7 @@ function ResultSeriesCover({
   const showSeriesFallbackNotice =
     Boolean(activeSrc) &&
     requestedVolume !== null &&
+    requestedVolume !== 1 &&
     (volCover ? volCover.isSeriesFallback : !loading && requestedVolume !== 1);
 
   return (

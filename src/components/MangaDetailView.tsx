@@ -49,6 +49,7 @@ import { MangaCoverArt } from './MangaCoverArt';
 import {
   buildProfessionalFallbackMessage,
   fetchVolumeCover,
+  getCachedCatalogBookCover,
   VolumeCoverResult,
 } from '../services/coverService';
 import {
@@ -710,17 +711,23 @@ export function MangaDetailView({
                 liveVolumesInfo?.coverUrl ||
                 '';
 
+              const hasRenderableCover = Boolean(
+                volumeCoverResult?.coverUrl || baseSeriesCover
+              );
               const showingCoverFallback = Boolean(
                 !coverLoading &&
+                  hasRenderableCover &&
+                  targetCoverVolume !== null &&
+                  targetCoverVolume !== 1 &&
                   (volumeCoverResult?.isSeriesFallback ||
                     (!volumeCoverResult &&
-                      targetCoverVolume !== null &&
                       targetCoverVolume !== activeItem.volumeNumber &&
                       Boolean(baseSeriesCover)))
               );
-              const coverFallbackNotice =
-                volumeCoverResult?.fallbackMessage ||
-                buildProfessionalFallbackMessage(targetCoverVolume);
+              const coverFallbackNotice = showingCoverFallback
+                ? volumeCoverResult?.fallbackMessage ||
+                  buildProfessionalFallbackMessage(targetCoverVolume)
+                : null;
 
               return (
                 <>
@@ -1806,7 +1813,20 @@ export function MangaDetailView({
                   <div>
                     <MangaCoverArt
                       manga={primaryItem}
-                      coverUrl={liveCovers[relSeries.malId] || primaryItem.cover || undefined}
+                      coverUrl={(() => {
+                        const relCatId = relSeries.seriesId.startsWith('catalog-')
+                          ? Number(relSeries.seriesId.replace('catalog-', ''))
+                          : 0;
+                        return (
+                          liveCovers[relSeries.malId] ||
+                          (relCatId
+                            ? liveCatalogCovers[relCatId] || getCachedCatalogBookCover(relCatId)
+                            : '') ||
+                          primaryItem.cover ||
+                          undefined
+                        );
+                      })()}
+                      displayVolumeNumber={1}
                       sizes="md"
                       showBadge={false}
                       className="w-full border border-white/10 shadow-md"

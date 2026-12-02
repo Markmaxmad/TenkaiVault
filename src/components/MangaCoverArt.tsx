@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo } from 'react';
 import { Loader2 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { MangaItem } from '../types/manga';
+import { appendImageProxyFallbacks } from '../services/coverService';
 
 interface MangaCoverArtProps {
   manga: MangaItem;
@@ -31,14 +32,7 @@ export function MangaCoverArt({
   sizes = 'md',
 }: MangaCoverArtProps) {
   const candidateChain = useMemo(() => {
-    const raw = [coverUrl, ...fallbackUrls, manga.cover];
-    return Array.from(
-      new Set(
-        raw.filter(
-          (u): u is string => Boolean(u && u.trim() && !u.trim().startsWith('data:'))
-        )
-      )
-    );
+    return appendImageProxyFallbacks([coverUrl, ...fallbackUrls, manga.cover]);
   }, [coverUrl, fallbackUrls, manga.cover]);
 
   const [attemptIdx, setAttemptIdx] = useState(0);
@@ -67,12 +61,18 @@ export function MangaCoverArt({
     }
   };
 
-  // aviso real de "portada de la serie": si la fuente activa es manga.cover
+  // Aviso real de portada de referencia: nunca se muestra para Tomo #1 ni si no hay imagen visible
+  const isNonFirstVolume = displayVolumeNumber !== null && displayVolumeNumber !== 1;
   const showingSeriesCover =
-    Boolean(manga.cover) &&
-    activeSrc === manga.cover &&
-    ((Boolean(coverUrl) && activeSrc !== coverUrl) ||
-      (displayVolumeNumber !== null && displayVolumeNumber !== manga.volumeNumber));
+    !isLoading &&
+    !imgFailed &&
+    Boolean(activeSrc) &&
+    isNonFirstVolume &&
+    (isSeriesFallback ||
+      (Boolean(manga.cover) &&
+        activeSrc === manga.cover &&
+        ((Boolean(coverUrl) && activeSrc !== coverUrl) ||
+          displayVolumeNumber !== manga.volumeNumber)));
 
   const badgeTone =
     manga.badge === 'Mejor Precio'
@@ -126,7 +126,7 @@ export function MangaCoverArt({
       )}
 
       {/* Aviso visual cuando se usa portada de referencia (Tomo #1 / serie) en lugar del tomo pedido */}
-      {!isLoading && (isSeriesFallback || showingSeriesCover) && (
+      {showingSeriesCover && (
         <span
           title={
             fallbackMessage ||

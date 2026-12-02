@@ -19,6 +19,7 @@ import {
   MANGA_CATALOG,
 } from '../data/mangaCatalog';
 import {
+  appendImageProxyFallbacks,
   fetchCatalogBookCover,
   getCachedCatalogBookCover,
 } from '../services/coverService';
@@ -114,12 +115,21 @@ function CatalogMangaCard({
     Boolean(initialCachedCover)
   );
   const [isLoadingCover, setIsLoadingCover] = useState<boolean>(() => !initialCachedCover);
+  const [healingAttempted, setHealingAttempted] = useState(false);
+  const [attemptIdx, setAttemptIdx] = useState(0);
   const [isVisible, setIsVisible] = useState<boolean>(false);
   const [livePrices, setLivePrices] = useState<LivePricesResult>({
     prices: [],
     source: 'none',
   });
   const [loadingPrices, setLoadingPrices] = useState<boolean>(false);
+
+  const coverChain = useMemo(() => appendImageProxyFallbacks([coverUrl]), [coverUrl]);
+  const activeCoverUrl = coverChain[attemptIdx] || null;
+
+  useEffect(() => {
+    setAttemptIdx(0);
+  }, [coverChain]);
 
   useEffect(() => {
     if (batchCoverUrl && !batchCoverUrl.startsWith('data:')) {
@@ -153,7 +163,7 @@ function CatalogMangaCard({
   }, [isVisible]);
 
   useEffect(() => {
-    if (!isVisible || hasRequestedCover || batchCoverUrl) return;
+    if (!isVisible || hasRequestedCover) return;
 
     const controller = new AbortController();
     setIsLoadingCover(true);
@@ -178,7 +188,7 @@ function CatalogMangaCard({
       });
 
     return () => controller.abort();
-  }, [isVisible, hasRequestedCover, batchCoverUrl, item]);
+  }, [isVisible, hasRequestedCover, item]);
 
   useEffect(() => {
     if (!isVisible) return;
@@ -207,17 +217,30 @@ function CatalogMangaCard({
     return () => controller.abort();
   }, [isVisible, item.id, item.googleBooksQuery]);
 
+  const advanceOrHealCover = () => {
+    if (attemptIdx + 1 < coverChain.length) {
+      setAttemptIdx((prev) => prev + 1);
+      return;
+    }
+    setCoverUrl(null);
+    setIsLoadingCover(false);
+    if (!healingAttempted) {
+      setHealingAttempted(true);
+      setHasRequestedCover(false);
+    }
+  };
+
   const handleImageLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     const { naturalWidth, naturalHeight } = e.currentTarget;
     if (naturalWidth < 100 || naturalHeight < 100) {
-      setCoverUrl(null);
+      advanceOrHealCover();
+      return;
     }
     setIsLoadingCover(false);
   };
 
   const handleImageError = () => {
-    setCoverUrl(null);
-    setIsLoadingCover(false);
+    advanceOrHealCover();
   };
 
   return (
@@ -257,9 +280,9 @@ function CatalogMangaCard({
             />
           )}
 
-          {coverUrl ? (
+          {activeCoverUrl ? (
             <img
-              src={coverUrl}
+              src={activeCoverUrl}
               alt={`Portada de ${item.title} Tomo 1`}
               referrerPolicy="no-referrer"
               loading="lazy"

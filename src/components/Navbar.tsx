@@ -16,6 +16,7 @@ import { REGIONS, SERIES_METADATA } from '../data/mangas.js';
 import { searchMangaCatalog } from '../lib/mangaSearch';
 import { TRENDING_SEARCHES } from '../lib/recentSearches';
 import {
+  appendImageProxyFallbacks,
   fetchVolumeCover,
   getCachedCatalogBookCover,
   VolumeCoverResult,
@@ -51,6 +52,7 @@ interface NavbarProps {
   onOpenVault: () => void;
   mangas: MangaItem[];
   liveCovers: Record<number, string>;
+  liveCatalogCovers?: Record<number, string>;
   searchQuery: string;
   onSearchChange: (q: string) => void;
   searchScope: SearchScope;
@@ -82,6 +84,7 @@ export function Navbar({
   onOpenVault,
   mangas,
   liveCovers,
+  liveCatalogCovers = {},
   searchQuery,
   onSearchChange,
   searchScope,
@@ -100,6 +103,7 @@ export function Navbar({
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
   const [brokenThumbs, setBrokenThumbs] = useState<Record<string, boolean>>({});
+  const [thumbAttempts, setThumbAttempts] = useState<Record<string, number>>({});
   const [previewCover, setPreviewCover] = useState<VolumeCoverResult | null>(null);
   const [previewAttemptIdx, setPreviewAttemptIdx] = useState(0);
   const [previewLoading, setPreviewLoading] = useState(false);
@@ -201,13 +205,10 @@ export function Navbar({
 
   const previewCoverChain = useMemo(() => {
     if (!previewCover) return [];
-    return Array.from(
-      new Set(
-        [previewCover.coverUrl, ...(previewCover.fallbackUrls || [])].filter(
-          (u): u is string => Boolean(u && u.trim() && !u.trim().startsWith('data:'))
-        )
-      )
-    );
+    return appendImageProxyFallbacks([
+      previewCover.coverUrl,
+      ...(previewCover.fallbackUrls || []),
+    ]);
   }, [previewCover]);
 
   useEffect(() => {
@@ -731,13 +732,28 @@ export function Navbar({
                 const resolvedPreviewSrc = useVolumePreview
                   ? previewCoverChain[previewAttemptIdx] || ''
                   : '';
-                const seriesFallbackSrc =
-                  liveCovers[item.malId] ||
-                  item.cover ||
-                  (catalogNumericId ? getCachedCatalogBookCover(catalogNumericId) : null) ||
-                  '';
+                const seriesFallbackList = appendImageProxyFallbacks([
+                  liveCovers[item.malId],
+                  catalogNumericId ? liveCatalogCovers[catalogNumericId] : null,
+                  item.cover,
+                  catalogNumericId ? getCachedCatalogBookCover(catalogNumericId) : null,
+                ]);
+                const seriesAttempt = thumbAttempts[item.seriesId] || 0;
+                const seriesFallbackSrc = seriesFallbackList[seriesAttempt] || '';
                 const coverSrc = resolvedPreviewSrc || seriesFallbackSrc;
                 const thumbBroken = brokenThumbs[item.seriesId];
+                const handleSuggestionImgFail = () => {
+                  if (useVolumePreview && previewAttemptIdx + 1 < previewCoverChain.length) {
+                    setPreviewAttemptIdx((prev) => prev + 1);
+                  } else if (seriesAttempt + 1 < seriesFallbackList.length) {
+                    setThumbAttempts((prev) => ({
+                      ...prev,
+                      [item.seriesId]: seriesAttempt + 1,
+                    }));
+                  } else {
+                    setBrokenThumbs((prev) => ({ ...prev, [item.seriesId]: true }));
+                  }
+                };
                 return (
                   <li
                     key={item.seriesId}
@@ -771,20 +787,10 @@ export function Navbar({
                           onLoad={(e) => {
                             const { naturalWidth, naturalHeight } = e.currentTarget;
                             if (naturalWidth < 80 || naturalHeight < 80) {
-                              if (useVolumePreview && previewAttemptIdx + 1 < previewCoverChain.length) {
-                                setPreviewAttemptIdx((prev) => prev + 1);
-                              } else {
-                                setBrokenThumbs((prev) => ({ ...prev, [item.seriesId]: true }));
-                              }
+                              handleSuggestionImgFail();
                             }
                           }}
-                          onError={() => {
-                            if (useVolumePreview && previewAttemptIdx + 1 < previewCoverChain.length) {
-                              setPreviewAttemptIdx((prev) => prev + 1);
-                            } else {
-                              setBrokenThumbs((prev) => ({ ...prev, [item.seriesId]: true }));
-                            }
-                          }}
+                          onError={handleSuggestionImgFail}
                           className="h-12 w-9 shrink-0 rounded border border-white/10 object-cover"
                         />
                       ) : (

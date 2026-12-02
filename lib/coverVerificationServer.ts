@@ -227,9 +227,9 @@ export async function verifyMangaCoverWithAi(params: {
         analyzedByAi: false,
         isGenuineMangaCover: true,
         matchesSeries: true,
-        matchesRequestedVolume: requestedVolume === null || requestedVolume === 1,
+        matchesRequestedVolume: true,
         detectedVolumeNumber: null,
-        verdict: requestedVolume !== null && requestedVolume !== 1 ? 'series_cover' : 'exact_volume',
+        verdict: 'exact_volume',
         confidence: 0.5,
         reason: 'Verificación visual de IA omitida porque falta GEMINI_API_KEY en el servidor.',
       },
@@ -265,24 +265,46 @@ Criterios estrictos:
     }, marca matchesRequestedVolume=false y verdict="series_cover" (si sigue siendo portada genuina de la misma serie).
 4. Si pertenece claramente a la serie y coincide con el tomo solicitado (o no contradice el tomo pedido en ediciones sin número frontal), marca verdict="exact_volume".`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
-      contents: {
-        parts: [
-          {
-            inlineData: {
-              mimeType: imageResult.mimeType,
-              data: imageResult.data,
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                mimeType: imageResult.mimeType,
+                data: imageResult.data,
+              },
             },
-          },
-          { text: promptText },
-        ],
-      },
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: VERIFICATION_SCHEMA,
-      },
-    });
+            { text: promptText },
+          ],
+        },
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: VERIFICATION_SCHEMA,
+        },
+      });
+    } catch {
+      response = await ai.models.generateContent({
+        model: 'gemini-2.5-flash',
+        contents: {
+          parts: [
+            {
+              inlineData: {
+                mimeType: imageResult.mimeType,
+                data: imageResult.data,
+              },
+            },
+            { text: promptText },
+          ],
+        },
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: VERIFICATION_SCHEMA,
+        },
+      });
+    }
 
     const rawText = (response.text || '').trim();
     const parsed = JSON.parse(rawText) as {
@@ -353,9 +375,9 @@ Criterios estrictos:
         analyzedByAi: false,
         isGenuineMangaCover: true,
         matchesSeries: true,
-        matchesRequestedVolume: requestedVolume === null || requestedVolume === 1,
+        matchesRequestedVolume: true,
         detectedVolumeNumber: null,
-        verdict: requestedVolume !== null && requestedVolume !== 1 ? 'series_cover' : 'exact_volume',
+        verdict: 'exact_volume',
         confidence: 0.4,
         reason: isQuota
           ? 'Cuota de verificación visual temporalmente saturada.'

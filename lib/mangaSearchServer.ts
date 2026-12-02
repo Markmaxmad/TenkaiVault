@@ -344,10 +344,14 @@ async function resolveMangaCover(
       requestedVolume: volumeNumber,
       alternateTitles: candidateTitles,
     });
-    if (check.body.verdict === 'random_or_invalid') {
+    if (check.body.analyzedByAi && check.body.verdict === 'random_or_invalid') {
       continue;
     }
-    if (check.body.verdict === 'exact_volume' || !hasSpecificVolumeRequest) {
+    if (
+      !check.body.analyzedByAi ||
+      check.body.verdict === 'exact_volume' ||
+      !hasSpecificVolumeRequest
+    ) {
       if (!verifiedExact) verifiedExact = url;
       else approvedFallbacks.push(url);
     } else {
@@ -365,7 +369,7 @@ async function resolveMangaCover(
         requestedVolume: volumeNumber,
         alternateTitles: candidateTitles,
       });
-      if (check.body.verdict === 'random_or_invalid') {
+      if (check.body.analyzedByAi && check.body.verdict === 'random_or_invalid') {
         continue;
       }
       if (!verifiedSeries) verifiedSeries = url;
@@ -400,6 +404,41 @@ async function resolveMangaDexCover(
 ): Promise<{ exactUrls: string[]; seriesUrls: string[] }> {
   const targetVol = volumeNumber !== null && volumeNumber >= 0 ? volumeNumber : 1;
   const isSpecificRequest = volumeNumber !== null && volumeNumber >= 0;
+  const targetStr = String(targetVol);
+  const paddedStr = targetVol < 10 ? `0${targetVol}` : targetStr;
+
+  const extractExactFromCoverList = (coverList: Array<any>, mangaId: string): string[] => {
+    const exactMatches = coverList.filter((c) => {
+      const rawVol = String(c?.attributes?.volume || '').trim();
+      const numVol = Number(rawVol);
+      return (
+        Boolean(c?.attributes?.fileName) &&
+        (rawVol === targetStr ||
+          rawVol === paddedStr ||
+          (rawVol !== '' && Number.isFinite(numVol) && numVol === targetVol))
+      );
+    });
+    if (exactMatches.length === 0) return [];
+    const prioritized = [
+      exactMatches.find((c) => c?.attributes?.locale === 'es'),
+      exactMatches.find((c) => c?.attributes?.locale === 'en'),
+      exactMatches.find((c) => c?.attributes?.locale === 'ja'),
+      ...exactMatches,
+    ].filter((c): c is NonNullable<typeof c> => Boolean(c));
+
+    return Array.from(
+      new Set(
+        prioritized.flatMap((c) => {
+          const fileName = c?.attributes?.fileName;
+          if (!fileName) return [];
+          return [
+            `https://uploads.mangadex.org/covers/${mangaId}/${fileName}.512.jpg`,
+            `https://uploads.mangadex.org/covers/${mangaId}/${fileName}.256.jpg`,
+          ];
+        })
+      )
+    );
+  };
 
   for (const title of candidateTitles.slice(0, 3)) {
     try {
@@ -432,55 +471,42 @@ async function resolveMangaDexCover(
       const bestMatch = sorted[0];
       const mangaId = bestMatch.id;
 
-      const targetStr = String(targetVol);
-      const paddedStr = targetVol < 10 ? `0${targetVol}` : targetStr;
-
-      const coversUrl =
-        `https://api.mangadex.org/cover?manga[]=${mangaId}` +
-        `&volume[]=${encodeURIComponent(targetStr)}` +
-        (paddedStr !== targetStr ? `&volume[]=${encodeURIComponent(paddedStr)}` : '') +
-        `&limit=100`;
-
-      const coversRes = await fetchWithTimeout(coversUrl);
       let exactUrls: string[] = [];
 
-      if (coversRes.ok) {
-        const coversJson = (await coversRes.json()) as {
-          data?: Array<{
-            attributes?: { volume?: string | null; locale?: string | null; fileName?: string };
-          }>;
-        };
-        const coverList = coversJson?.data || [];
+      const page0Res = await fetchWithTimeout(
+        `https://api.mangadex.org/cover?manga[]=${mangaId}&locales[]=es&locales[]=en&locales[]=ja&limit=100&offset=0&order[volume]=asc`
+      );
+      if (page0Res.ok) {
+        const page0Json = (await page0Res.json()) as { data?: Array<any>; total?: number };
+        exactUrls = extractExactFromCoverList(page0Json?.data || [], mangaId);
 
-        const exactMatches = coverList.filter((c) => {
-          const rawVol = (c.attributes?.volume || '').trim();
-          const numVol = Number(rawVol);
-          return (
-            Boolean(c.attributes?.fileName) &&
-            (rawVol === targetStr || (rawVol !== '' && Number.isFinite(numVol) && numVol === targetVol))
+        const total = typeof page0Json?.total === 'number' ? page0Json.total : 0;
+        if (exactUrls.length === 0 && total > 100) {
+          const estOffset = Math.min(
+            Math.floor((total - 1) / 100) * 100,
+            Math.max(100, Math.floor((targetVol - 1) / 100) * 100)
           );
-        });
+          for (const offset of Array.from(new Set([estOffset, 100, 200])).filter(
+            (o) => o > 0 && o < total
+          )) {
+            const nextRes = await fetchWithTimeout(
+              `https://api.mangadex.org/cover?manga[]=${mangaId}&locales[]=es&locales[]=en&locales[]=ja&limit=100&offset=${offset}&order[volume]=asc`
+            );
+            if (!nextRes.ok) continue;
+            const nextJson = (await nextRes.json()) as { data?: Array<any> };
+            exactUrls = extractExactFromCoverList(nextJson?.data || [], mangaId);
+            if (exactUrls.length > 0) break;
+          }
+        }
+      }
 
-        if (exactMatches.length > 0) {
-          const prioritized = [
-            exactMatches.find((c) => c.attributes?.locale === 'es'),
-            exactMatches.find((c) => c.attributes?.locale === 'en'),
-            exactMatches.find((c) => c.attributes?.locale === 'ja'),
-            ...exactMatches,
-          ].filter((c): c is NonNullable<typeof c> => Boolean(c));
-
-          exactUrls = Array.from(
-            new Set(
-              prioritized.flatMap((c) => {
-                const fileName = c.attributes?.fileName;
-                if (!fileName) return [];
-                return [
-                  `https://uploads.mangadex.org/covers/${mangaId}/${fileName}.512.jpg`,
-                  `https://uploads.mangadex.org/covers/${mangaId}/${fileName}.256.jpg`,
-                ];
-              })
-            )
-          );
+      if (exactUrls.length === 0) {
+        const allLangRes = await fetchWithTimeout(
+          `https://api.mangadex.org/cover?manga[]=${mangaId}&limit=100&offset=0&order[volume]=asc`
+        );
+        if (allLangRes.ok) {
+          const allLangJson = (await allLangRes.json()) as { data?: Array<any> };
+          exactUrls = extractExactFromCoverList(allLangJson?.data || [], mangaId);
         }
       }
 

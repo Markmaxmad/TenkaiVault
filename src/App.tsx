@@ -1261,6 +1261,7 @@ export default function App() {
         onOpenVault={() => setVaultOpen(true)}
         mangas={UNIFIED_MANGA_ITEMS}
         liveCovers={liveCovers}
+        liveCatalogCovers={liveCatalogCovers}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         searchScope={searchScope}
@@ -1476,6 +1477,7 @@ export default function App() {
             user={user}
             savedRecords={savedRecords}
             liveCovers={liveCovers}
+            liveCatalogCovers={liveCatalogCovers}
             region={region}
             onSelectManga={(manga) => {
               setVaultOpen(false);

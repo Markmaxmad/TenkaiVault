@@ -4,6 +4,11 @@
  * y respaldo escalonado a Jikan v4 / Tenrai API, con caché local de 24 horas.
  */
 
+import {
+  fetchAniListGraphQL,
+  fetchServerCatalogCoversOnce,
+} from './coverService';
+
 const TENRAI_BASE_URL = 'https://api.tenrai.org/v1';
 const CACHE_KEY = 'tenkai_tenrai_covers_v2';
 const CACHE_TTL_MS = 1000 * 60 * 60 * 24; // 24 horas
@@ -82,23 +87,7 @@ async function fetchAniListBatchCovers(
   if (malIds.length === 0) return resolved;
 
   try {
-    const res = await fetchWithTimeout(
-      'https://graphql.anilist.co',
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          query:
-            'query($ids:[Int]){Page(perPage:50){media(idMal_in:$ids,type:MANGA){idMal coverImage{extraLarge large}}}}',
-          variables: { ids: malIds.slice(0, 50) },
-        }),
-      },
-      signal,
-      5500
-    );
-    if (!res.ok) return resolved;
-
-    const json = (await res.json()) as {
+    const json = await fetchAniListGraphQL<{
       data?: {
         Page?: {
           media?: Array<{
@@ -107,7 +96,12 @@ async function fetchAniListBatchCovers(
           }>;
         };
       };
-    };
+    }>(
+      'query($ids:[Int]){Page(perPage:50){media(idMal_in:$ids,type:MANGA){idMal coverImage{extraLarge large}}}}',
+      { ids: malIds.slice(0, 50) },
+      signal,
+      5500
+    );
 
     const items = json?.data?.Page?.media || [];
     for (const item of items) {
@@ -185,12 +179,33 @@ export async function syncTenraiCovers(
 
   if (uniqueMissing.length === 0) return;
 
-  // 1) Consulta en lote (1 sola petición para todos los mangas verificados)
-  const batchHits = await fetchAniListBatchCovers(uniqueMissing, signal);
+  // 0) Plan B servidor: aprovechar caché compartida en /api/catalog-covers sin consumir cuota AniList del navegador
+  const serverPayload = await fetchServerCatalogCoversOnce(signal);
+  if (signal?.aborted) return;
+
+  const afterServerMissing: number[] = [];
+  let wroteFromServer = false;
+  for (const malId of uniqueMissing) {
+    const serverHit = serverPayload?.malCovers?.[malId];
+    if (serverHit) {
+      cache[malId] = { coverUrl: serverHit, updatedAt: Date.now() };
+      onCoverLoaded(malId, serverHit);
+      wroteFromServer = true;
+    } else {
+      afterServerMissing.push(malId);
+    }
+  }
+  if (wroteFromServer) {
+    writeCache(cache);
+  }
+  if (afterServerMissing.length === 0) return;
+
+  // 1) Consulta en lote (1 sola petición para los restantes)
+  const batchHits = await fetchAniListBatchCovers(afterServerMissing, signal);
   if (signal?.aborted) return;
 
   const stillMissing: number[] = [];
-  for (const malId of uniqueMissing) {
+  for (const malId of afterServerMissing) {
     const url = batchHits[malId];
     if (url) {
       cache[malId] = { coverUrl: url, updatedAt: Date.now() };

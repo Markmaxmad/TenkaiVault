@@ -5,6 +5,11 @@ import { fileURLToPath } from 'url';
 import type { Request, Response } from 'express';
 import { executeMangaSearch } from './lib/mangaSearchServer';
 import { verifyMangaCoverWithAi } from './lib/coverVerificationServer';
+import {
+  getCatalogCoversPayload,
+  proxySafeCoverImage,
+  resolveVolumeCoverServer,
+} from './lib/coverCatalogServer';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -40,6 +45,65 @@ async function createServer() {
       alternateTitles,
     });
     res.status(result.status).json(result.body);
+  });
+
+  app.get('/api/catalog-covers', async (_req: Request, res: Response) => {
+    try {
+      const payload = await getCatalogCoversPayload();
+      res.setHeader('Cache-Control', 'public, max-age=1800');
+      res.json(payload);
+    } catch {
+      res.status(502).json({ catalogCovers: {}, malCovers: {} });
+    }
+  });
+
+  app.get('/api/resolve-cover', async (req: Request, res: Response) => {
+    const series = typeof req.query?.series === 'string' ? req.query.series.trim() : '';
+    if (!series) {
+      res.status(400).json({ error: 'Parámetro series requerido.' });
+      return;
+    }
+    const rawVol = typeof req.query?.vol === 'string' ? Number(req.query.vol) : NaN;
+    const volumeNumber = Number.isFinite(rawVol) && rawVol >= 0 ? Math.floor(rawVol) : null;
+    const rawAlts = typeof req.query?.alts === 'string' ? req.query.alts : '';
+    const alternateTitles = rawAlts
+      .split('|')
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .slice(0, 6);
+
+    try {
+      const resolved = await resolveVolumeCoverServer({
+        seriesTitle: series,
+        volumeNumber,
+        alternateTitles,
+      });
+      res.setHeader('Cache-Control', 'public, max-age=1800');
+      res.json(resolved);
+    } catch {
+      res.status(502).json({
+        coverUrl: '',
+        fallbackUrls: [],
+        source: 'fallback',
+        isExactVolume: false,
+        isSeriesFallback: false,
+        isbn: null,
+        canonicalTitle: null,
+        synopsis: null,
+      });
+    }
+  });
+
+  app.get('/api/image-proxy', async (req: Request, res: Response) => {
+    const rawUrl = typeof req.query?.url === 'string' ? req.query.url : '';
+    const proxied = await proxySafeCoverImage(rawUrl);
+    if (proxied.status !== 200 || !proxied.buffer) {
+      res.status(proxied.status).send(proxied.error || 'Image unavailable');
+      return;
+    }
+    res.setHeader('Content-Type', proxied.contentType || 'image/jpeg');
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.send(proxied.buffer);
   });
 
   if (!isProduction) {
