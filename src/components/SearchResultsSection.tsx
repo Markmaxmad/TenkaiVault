@@ -392,9 +392,9 @@ function ExternalMangaResultCard({
       : 'En catálogo externo';
 
   return (
-    <article className="group relative grid grid-cols-1 gap-5 overflow-hidden rounded-2xl border border-white/10 bg-[#0B0B14]/85 p-4 transition-[border-color,background-color,box-shadow] duration-200 hover:border-violet-400/45 hover:bg-[#141326] hover:shadow-[0_14px_32px_-10px_rgba(124,58,237,0.3)] sm:p-5 lg:grid-cols-[175px_1fr]">
-      <div className="mx-auto w-40 lg:mx-0 lg:w-full">
-        <div className="relative aspect-[2/3] overflow-hidden rounded-xl border border-white/15 bg-[#131324] shadow-md">
+    <article className="group relative grid grid-cols-1 gap-5 rounded-2xl border border-white/10 bg-[#0B0B14]/85 p-4 transition-[border-color,background-color,box-shadow] duration-200 hover:border-violet-400/45 hover:bg-[#141326] hover:shadow-[0_14px_32px_-10px_rgba(124,58,237,0.3)] sm:p-5 lg:grid-cols-[175px_1fr]">
+      <div className="mx-auto flex w-full max-w-[260px] flex-col items-center lg:mx-0 lg:max-w-none lg:items-stretch">
+        <div className="relative aspect-[2/3] w-40 overflow-hidden rounded-xl border border-white/15 bg-[#131324] shadow-md lg:w-full">
           <ImageWithFallback
             key={`${item.id}-vol-${selectedVol}`}
             src={coverRawChain[0]}
@@ -478,17 +478,34 @@ function ExternalMangaResultCard({
                 selectedVol
               )
             }
-            className="mt-2 flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-xl border border-violet-400/35 bg-[#7C3AED]/15 px-2.5 py-1.5 text-xs font-semibold text-violet-100 transition-colors hover:bg-[#7C3AED]/30 hover:text-white"
+            className="mt-2 flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border border-violet-400/35 bg-[#7C3AED]/15 px-2.5 py-1.5 text-xs font-semibold text-violet-100 transition-colors hover:bg-[#7C3AED]/30 hover:text-white lg:min-h-[36px]"
           >
             <Layers className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>Ficha completa</span>
           </button>
         )}
+
+        {/* En móvil/tablet: selector de tomos debajo del botón de Guardar en Mi Vault */}
+        <div className="mt-2.5 flex w-full justify-center lg:hidden">
+          <VolumePickerButton
+            seriesTitle={displayTitle}
+            selectedVolume={selectedVol}
+            availableVolumes={availableVolumes}
+            loadingVolumes={loadingVolumes}
+            onSelectVolume={(vol) => {
+              setUserChangedVol(true);
+              setSelectedVol(vol);
+            }}
+            onRefreshVolumes={() => setRefreshNonce((n) => n + 1)}
+            compact
+            popoverAlign="center"
+          />
+        </div>
       </div>
 
       <div className="min-w-0 space-y-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-violet-300">
+        <div className="text-center lg:text-left">
+          <div className="flex flex-wrap items-center justify-center gap-2 text-xs font-medium text-violet-300 lg:justify-start">
             <span>{statusLabel}</span>
             <span>·</span>
             <span className="rounded border border-violet-400/35 bg-[#7C3AED]/20 px-2 py-0.5 text-[11px] font-bold text-violet-100">
@@ -499,14 +516,14 @@ function ExternalMangaResultCard({
                   } a la venta`}
             </span>
           </div>
-          <h3 className="font-display mt-1 text-2xl font-extrabold uppercase text-white">
+          <h3 className="font-display mt-1.5 text-xl font-extrabold uppercase text-white [text-wrap:balance] sm:text-2xl">
             {displayTitle} — <span className="text-violet-300">Tomo #{selectedVol}</span>
           </h3>
           <p className="mt-1 text-xs text-[#9CA3AF]">
             Mangaka: {displayAuthor}
             {liveVolumes?.releaseYear ? ` · Año ${liveVolumes.releaseYear}` : ''}
           </p>
-          <div className="mt-3">
+          <div className="mt-3 hidden lg:block">
             <VolumePickerButton
               seriesTitle={displayTitle}
               selectedVolume={selectedVol}
@@ -518,9 +535,10 @@ function ExternalMangaResultCard({
               }}
               onRefreshVolumes={() => setRefreshNonce((n) => n + 1)}
               compact
+              popoverAlign="left"
             />
           </div>
-          <p className="mt-3 text-sm leading-relaxed text-gray-200">{displaySynopsis}</p>
+          <p className="mt-3 text-left text-sm leading-relaxed text-gray-200">{displaySynopsis}</p>
         </div>
 
         {/* Comparativa vertical de tiendas para el tomo elegido (Físico / Digital) */}

@@ -331,7 +331,7 @@ function HeroMarqueeCard({
       type="button"
       onClick={handleClick}
       {...tiltHandlers}
-      className={`group relative flex w-[108px] shrink-0 flex-col rounded-xl text-left transition-opacity duration-300 hover:z-30 focus-visible:z-30 focus-visible:scale-[1.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] group-hover/row:opacity-65 hover:!opacity-100 focus-visible:!opacity-100 sm:w-[130px] md:w-[146px] ${focusTiltClass}`}
+      className={`group relative flex w-[96px] shrink-0 flex-col rounded-xl text-left transition-opacity duration-300 hover:z-30 focus-visible:z-30 focus-visible:scale-[1.06] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] group-hover/row:opacity-65 hover:!opacity-100 focus-visible:!opacity-100 sm:w-[130px] md:w-[146px] ${focusTiltClass}`}
     >
       <div
         ref={surfaceRef}
@@ -452,18 +452,18 @@ export function HeroSection({
       </motion.div>
 
       {/* Texto principal debajo de los mangas en movimiento */}
-      <div className="relative z-20 mx-auto mt-4 max-w-6xl px-4 text-center sm:mt-6 sm:px-6">
+      <div className="relative z-20 mx-auto mt-3 max-w-6xl px-4 text-center sm:mt-6 sm:px-6">
         <motion.h1
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
-          className="font-display mx-auto text-[clamp(1.45rem,3.05vw,2.85rem)] font-extrabold uppercase leading-[1.08] tracking-tight text-white"
+          className="font-display mx-auto w-full max-w-[360px] text-center text-[clamp(1.7rem,6.8vw,2.3rem)] font-extrabold uppercase leading-[1.08] tracking-tight text-white [text-wrap:balance] sm:max-w-3xl sm:text-[clamp(2.35rem,4.8vw,3.35rem)] md:max-w-5xl md:text-[clamp(2.9rem,4.6vw,4.15rem)] md:leading-[1.03] lg:max-w-6xl lg:text-[clamp(3.25rem,4.7vw,4.55rem)]"
         >
           <motion.span
             initial={{ opacity: 0, y: 14, filter: 'blur(6px)' }}
             animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
             transition={{ duration: 0.6, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
-            className="block md:whitespace-nowrap"
+            className="block [text-wrap:balance]"
           >
             Encuentra tu próximo manga, lee su historia
           </motion.span>
@@ -471,7 +471,7 @@ export function HeroSection({
             initial={{ opacity: 0, y: 14, filter: 'blur(6px)' }}
             animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
             transition={{ duration: 0.65, delay: 0.24, ease: [0.16, 1, 0.3, 1] }}
-            className="mt-1 block bg-gradient-to-r from-white via-violet-200 to-violet-400 bg-clip-text text-transparent md:whitespace-nowrap"
+            className="mt-1.5 block bg-gradient-to-r from-white via-violet-200 to-violet-400 bg-clip-text text-transparent [text-wrap:balance] md:mt-2"
           >
             y consíguelo al mejor precio.
           </motion.span>
@@ -481,7 +481,7 @@ export function HeroSection({
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.55, delay: 0.36, ease: [0.16, 1, 0.3, 1] }}
-          className="mx-auto mt-3.5 max-w-2xl text-sm leading-relaxed text-[#9CA3AF] sm:text-base"
+          className="mx-auto mt-3.5 max-w-[40ch] text-center text-[13.5px] leading-relaxed text-[#B4B9C7] [text-wrap:pretty] sm:mt-4 sm:max-w-2xl sm:text-base lg:text-lg"
         >
           Explora series de Deportes, Shonen, Comedia romántica y Seinen —consulta su sinopsis,
           ediciones y librerías disponibles al instante.
@@ -498,9 +498,9 @@ export function HeroSection({
             <button
               type="button"
               onClick={onFocusSearch}
-              className="inline-flex min-h-[38px] items-center gap-2 rounded-lg bg-[#7C3AED] px-4 py-2 text-xs font-semibold text-white shadow-[0_0_20px_rgba(124,58,237,0.45)] transition-all hover:bg-[#6D28D9] hover:shadow-[0_0_24px_rgba(124,58,237,0.65)] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+              className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-[#7C3AED] px-5 py-2 text-xs font-semibold text-white shadow-[0_0_20px_rgba(124,58,237,0.45)] transition-all hover:bg-[#6D28D9] hover:shadow-[0_0_24px_rgba(124,58,237,0.65)] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:min-h-[44px] sm:text-sm"
             >
-              <Search className="h-3.5 w-3.5" aria-hidden="true" />
+              <Search className="h-4 w-4" aria-hidden="true" />
               <span>Buscar un manga</span>
             </button>
           )}
@@ -522,7 +522,7 @@ export function HeroSection({
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.55, delay: 0.52, ease: [0.16, 1, 0.3, 1] }}
-          className="mt-6 flex flex-wrap items-center justify-center gap-2.5"
+          className="mt-5 flex flex-wrap items-center justify-center gap-2 sm:mt-6 sm:gap-2.5"
         >
           <button
             type="button"

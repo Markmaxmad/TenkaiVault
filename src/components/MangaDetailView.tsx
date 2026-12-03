@@ -697,6 +697,38 @@ export function MangaDetailView({
     }
   };
 
+  const getVolumePriceLabel = (volNum: number): string | null => {
+    const curatedMatch = activeEdition.items.find((i) => i.volumeNumber === volNum);
+    const curatedBest =
+      curatedMatch && getBestOffer(curatedMatch, region).bestOffer.price > 0
+        ? getBestOffer(curatedMatch, region).bestOffer
+        : null;
+    const titleSlug = getSeriesTitleSlug(series.seriesTitle);
+    const batchVolBest = resolveVolumePricesFromSeriesRows(
+      seriesSupabasePrices,
+      [
+        curatedMatch?.id || '',
+        `${series.seriesId}-${volNum}`,
+        titleSlug ? `${titleSlug}-${volNum}` : '',
+      ].filter(Boolean),
+      volNum
+    )[0];
+
+    if (batchVolBest) {
+      return formatCurrencyPrice(batchVolBest.current_price, batchVolBest.currency);
+    }
+    if (curatedBest) {
+      return formatPrice(curatedBest.price, region);
+    }
+    return null;
+  };
+
+  const handleSelectVolumeFromPicker = (volNum: number) => {
+    setUserPickedCatalogVol(true);
+    setSelectedVolumeNum(volNum);
+    onVolumeOrEditionChange?.(volNum, activeEdition.editionName);
+  };
+
   return (
     <motion.section
       initial={{ opacity: 0, y: 12 }}
@@ -754,88 +786,91 @@ export function MangaDetailView({
       <div className="space-y-8 rounded-2xl border border-white/12 bg-[#111120] p-5 shadow-[0_24px_60px_rgba(0,0,0,0.65)] sm:p-7">
 
         {/* 1. CABECERA (HERO DEL MANGA) */}
-        <div className="grid grid-cols-1 gap-6 border-b border-white/10 pb-7 md:grid-cols-[210px_1fr]">
-          {/* Portada destacada + Guardar en Mi Vault */}
-          <div className="mx-auto w-48 md:mx-0 md:w-full">
-            {(() => {
-              const catalogNumericId = series.seriesId.startsWith('catalog-')
-                ? Number(series.seriesId.replace('catalog-', ''))
-                : 0;
-              const catalogBatchCover = catalogNumericId
-                ? liveCatalogCovers[catalogNumericId] || ''
-                : '';
-              const baseSeriesCover =
-                liveCovers[activeItem.malId] ||
-                catalogBatchCover ||
-                activeItem.cover ||
-                liveVolumesInfo?.coverUrl ||
-                '';
+        <div className="grid grid-cols-1 gap-5 border-b border-white/10 pb-6 sm:gap-6 sm:pb-7 md:grid-cols-[210px_1fr]">
+          {/* Portada destacada + Guardar en Mi Vault + Selector móvil de tomo */}
+          <div className="mx-auto flex w-full max-w-[290px] flex-col items-center md:mx-0 md:max-w-none md:items-stretch">
+            <div className="w-44 sm:w-48 md:w-full">
+              {(() => {
+                const catalogNumericId = series.seriesId.startsWith('catalog-')
+                  ? Number(series.seriesId.replace('catalog-', ''))
+                  : 0;
+                const catalogBatchCover = catalogNumericId
+                  ? liveCatalogCovers[catalogNumericId] || ''
+                  : '';
+                const baseSeriesCover =
+                  liveCovers[activeItem.malId] ||
+                  catalogBatchCover ||
+                  activeItem.cover ||
+                  liveVolumesInfo?.coverUrl ||
+                  '';
 
-              const hasRenderableCover = Boolean(
-                volumeCoverResult?.coverUrl || baseSeriesCover
-              );
-              const showingCoverFallback = Boolean(
-                !coverLoading &&
-                  hasRenderableCover &&
-                  targetCoverVolume !== null &&
-                  targetCoverVolume !== 1 &&
-                  (volumeCoverResult?.isSeriesFallback ||
-                    (!volumeCoverResult &&
-                      targetCoverVolume !== activeItem.volumeNumber &&
-                      Boolean(baseSeriesCover)))
-              );
-              const coverFallbackNotice = showingCoverFallback
-                ? volumeCoverResult?.fallbackMessage ||
-                  buildProfessionalFallbackMessage(targetCoverVolume)
-                : null;
+                const hasRenderableCover = Boolean(
+                  volumeCoverResult?.coverUrl || baseSeriesCover
+                );
+                const showingCoverFallback = Boolean(
+                  !coverLoading &&
+                    hasRenderableCover &&
+                    targetCoverVolume !== null &&
+                    targetCoverVolume !== 1 &&
+                    (volumeCoverResult?.isSeriesFallback ||
+                      (!volumeCoverResult &&
+                        targetCoverVolume !== activeItem.volumeNumber &&
+                        Boolean(baseSeriesCover)))
+                );
+                const coverFallbackNotice = showingCoverFallback
+                  ? volumeCoverResult?.fallbackMessage ||
+                    buildProfessionalFallbackMessage(targetCoverVolume)
+                  : null;
 
-              return (
-                <>
-                  <MangaCoverArt
-                    key={`${series.seriesId}-vol-${targetCoverVolume ?? 'serie'}`}
-                    manga={activeItem}
-                    coverUrl={
-                      volumeCoverResult?.coverUrl ||
-                      (!coverLoading ||
-                      targetCoverVolume === null ||
-                      targetCoverVolume === 1 ||
-                      targetCoverVolume === activeItem.volumeNumber
-                        ? baseSeriesCover || undefined
-                        : undefined)
-                    }
-                    fallbackUrls={
-                      coverLoading && targetCoverVolume !== null && targetCoverVolume !== 1
-                        ? []
-                        : [
-                            ...(volumeCoverResult?.fallbackUrls || []),
-                            ...(catalogBatchCover ? [catalogBatchCover] : []),
-                            ...(liveVolumesInfo?.coverUrl ? [liveVolumesInfo.coverUrl] : []),
-                          ]
-                    }
-                    isLoading={coverLoading}
-                    isSeriesFallback={showingCoverFallback}
-                    fallbackMessage={coverFallbackNotice}
-                    displayVolumeNumber={targetCoverVolume}
-                    sizes="lg"
-                    showBadge={false}
-                    className="border border-white/15 shadow-[0_18px_40px_rgba(0,0,0,0.7)]"
-                  />
-                  {showingCoverFallback && coverFallbackNotice && (
-                    <p
-                      role="note"
-                      className="mt-2 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-2 text-[11px] leading-snug text-amber-100"
-                    >
-                      {coverFallbackNotice}
-                    </p>
-                  )}
-                </>
-              );
-            })()}
+                return (
+                  <>
+                    <MangaCoverArt
+                      key={`${series.seriesId}-vol-${targetCoverVolume ?? 'serie'}`}
+                      manga={activeItem}
+                      coverUrl={
+                        volumeCoverResult?.coverUrl ||
+                        (!coverLoading ||
+                        targetCoverVolume === null ||
+                        targetCoverVolume === 1 ||
+                        targetCoverVolume === activeItem.volumeNumber
+                          ? baseSeriesCover || undefined
+                          : undefined)
+                      }
+                      fallbackUrls={
+                        coverLoading && targetCoverVolume !== null && targetCoverVolume !== 1
+                          ? []
+                          : [
+                              ...(volumeCoverResult?.fallbackUrls || []),
+                              ...(catalogBatchCover ? [catalogBatchCover] : []),
+                              ...(liveVolumesInfo?.coverUrl ? [liveVolumesInfo.coverUrl] : []),
+                            ]
+                      }
+                      isLoading={coverLoading}
+                      isSeriesFallback={showingCoverFallback}
+                      fallbackMessage={coverFallbackNotice}
+                      displayVolumeNumber={targetCoverVolume}
+                      sizes="lg"
+                      showBadge={false}
+                      className="border border-white/15 shadow-[0_18px_40px_rgba(0,0,0,0.7)]"
+                    />
+                    {showingCoverFallback && coverFallbackNotice && (
+                      <p
+                        role="note"
+                        className="mt-2 rounded-lg border border-amber-400/30 bg-amber-500/10 px-2.5 py-2 text-[11px] leading-snug text-amber-100"
+                      >
+                        {coverFallbackNotice}
+                      </p>
+                    )}
+                  </>
+                );
+              })()}
+            </div>
+
             <button
               type="button"
               onClick={() => onToggleSave(activeItem)}
               aria-pressed={isSaved}
-              className={`mt-3.5 flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+              className={`mt-3.5 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] md:min-h-[42px] ${
                 isSaved
                   ? 'border-violet-400/50 bg-[#7C3AED]/25 text-white'
                   : 'border-white/15 bg-white/5 text-gray-200 hover:border-violet-400/50 hover:text-white'
@@ -847,6 +882,61 @@ export function MangaDetailView({
               />
               <span>{isSaved ? 'Guardado en Mi Vault' : 'Guardar en mi Vault'}</span>
             </button>
+
+            {/* En móvil: selector de tomos (y edición) justo debajo de Guardar en mi Vault */}
+            <div className="mt-2.5 flex w-full flex-col items-center gap-2 md:hidden">
+              <div className="flex w-full justify-center">
+                <VolumePickerButton
+                  seriesTitle={series.seriesTitle}
+                  selectedVolume={effectiveVolumeNumber}
+                  availableVolumes={allAvailableVolumes}
+                  loadingVolumes={liveVolumesLoading}
+                  onSelectVolume={handleSelectVolumeFromPicker}
+                  onRefreshVolumes={() => setRefreshVolumesNonce((n) => n + 1)}
+                  getVolumePriceLabel={getVolumePriceLabel}
+                  popoverAlign="center"
+                />
+              </div>
+
+              {series.editions.length > 1 && (
+                <div
+                  role="tablist"
+                  aria-label={`Ediciones de ${series.seriesTitle}`}
+                  className="flex w-full flex-wrap items-center justify-center gap-1.5"
+                >
+                  {series.editions.map((ed) => {
+                    const active = ed.editionName === activeEdition.editionName;
+                    return (
+                      <button
+                        key={ed.editionName}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => {
+                          setSelectedEditionName(ed.editionName);
+                          const matchVol =
+                            selectedVolumeNum !== null
+                              ? ed.items.find((i) => i.volumeNumber === selectedVolumeNum)
+                              : undefined;
+                          const nextVol = matchVol ? matchVol.volumeNumber : selectedVolumeNum;
+                          if (matchVol) {
+                            setSelectedVolumeNum(matchVol.volumeNumber);
+                          }
+                          onVolumeOrEditionChange?.(nextVol, ed.editionName);
+                        }}
+                        className={`min-h-[36px] rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+                          active
+                            ? 'border-[#7C3AED] bg-[#7C3AED]/25 text-white'
+                            : 'border-white/10 bg-white/[0.04] text-gray-300 hover:border-white/25 hover:text-white'
+                        }`}
+                      >
+                        {ed.editionName}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
 
             {!hasAnyStock && (
               <button
@@ -873,9 +963,9 @@ export function MangaDetailView({
           {/* Info principal, etiquetas moradas y puntuación */}
           <div className="min-w-0 space-y-5">
             <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
-              <div className="min-w-0">
+              <div className="min-w-0 text-center md:text-left">
                 {/* Etiquetas de género en tonos morados */}
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center justify-center gap-2 md:justify-start">
                   <span className="rounded-md border border-violet-400/40 bg-[#7C3AED]/25 px-2.5 py-1 text-xs font-semibold text-violet-100">
                     {series.genre}
                   </span>
@@ -889,10 +979,10 @@ export function MangaDetailView({
 
                 <h1
                   id="manga-detail-title"
-                  className="font-display mt-3 text-3xl font-extrabold uppercase tracking-tight text-white sm:text-4xl"
+                  className="font-display mt-3 text-2xl font-extrabold uppercase tracking-tight text-white [text-wrap:balance] sm:text-3xl lg:text-4xl"
                 >
                   {series.seriesTitle}
-                  <span className="ml-2.5 text-xl font-bold text-violet-300 sm:text-2xl">
+                  <span className="ml-2 text-lg font-bold text-violet-300 sm:ml-2.5 sm:text-2xl">
                     · {effectiveVolumeLabel}
                   </span>
                 </h1>
@@ -905,7 +995,7 @@ export function MangaDetailView({
               </div>
 
               {/* Puntuación y mejor precio / disponibilidad */}
-              <div className="flex flex-col items-start gap-2 rounded-xl border border-violet-400/25 bg-[#16152B] px-4 py-3 lg:items-end lg:shrink-0">
+              <div className="flex flex-col items-center gap-2 rounded-xl border border-violet-400/25 bg-[#16152B] px-4 py-3 text-center md:items-start md:text-left lg:items-end lg:text-right lg:shrink-0">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-violet-200">
                   <Star
                     className="h-4 w-4 fill-amber-400 text-amber-400"
@@ -989,44 +1079,17 @@ export function MangaDetailView({
               </div>
             </div>
 
-            {/* Selector de tomo específico y edición al lado de la portada */}
-            <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-[#7C3AED]/25 bg-[#0B0B14]/70 p-3">
+            {/* Selector de tomo específico y edición al lado de la portada (solo escritorio) */}
+            <div className="hidden flex-wrap items-center gap-2.5 rounded-xl border border-[#7C3AED]/25 bg-[#0B0B14]/70 p-3 md:flex">
               <VolumePickerButton
                 seriesTitle={series.seriesTitle}
                 selectedVolume={effectiveVolumeNumber}
                 availableVolumes={allAvailableVolumes}
                 loadingVolumes={liveVolumesLoading}
-                onSelectVolume={(volNum) => {
-                  setUserPickedCatalogVol(true);
-                  setSelectedVolumeNum(volNum);
-                  onVolumeOrEditionChange?.(volNum, activeEdition.editionName);
-                }}
+                onSelectVolume={handleSelectVolumeFromPicker}
                 onRefreshVolumes={() => setRefreshVolumesNonce((n) => n + 1)}
-                getVolumePriceLabel={(volNum) => {
-                  const curatedMatch = activeEdition.items.find((i) => i.volumeNumber === volNum);
-                  const curatedBest =
-                    curatedMatch && getBestOffer(curatedMatch, region).bestOffer.price > 0
-                      ? getBestOffer(curatedMatch, region).bestOffer
-                      : null;
-                  const titleSlug = getSeriesTitleSlug(series.seriesTitle);
-                  const batchVolBest = resolveVolumePricesFromSeriesRows(
-                    seriesSupabasePrices,
-                    [
-                      curatedMatch?.id || '',
-                      `${series.seriesId}-${volNum}`,
-                      titleSlug ? `${titleSlug}-${volNum}` : '',
-                    ].filter(Boolean),
-                    volNum
-                  )[0];
-
-                  if (batchVolBest) {
-                    return formatCurrencyPrice(batchVolBest.current_price, batchVolBest.currency);
-                  }
-                  if (curatedBest) {
-                    return formatPrice(curatedBest.price, region);
-                  }
-                  return null;
-                }}
+                getVolumePriceLabel={getVolumePriceLabel}
+                popoverAlign="left"
               />
 
               {series.editions.length > 1 && (

@@ -607,8 +607,12 @@ export function ComparatorSection({
       </div>
 
       {/* Filtros por categoría: Todos (50), Shōnen (20), Deportes (15), Comedia Romántica (15) */}
-      <div className="mb-7 flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/5 p-3.5 backdrop-blur-md sm:mb-8 sm:flex-row sm:items-center sm:justify-between sm:p-4">
-        <div className="flex flex-wrap items-center gap-2" role="tablist" aria-label="Filtrar catálogo por categoría">
+      <div className="mb-6 flex flex-col gap-3 rounded-2xl border border-white/10 bg-white/5 p-3 backdrop-blur-md sm:mb-8 sm:flex-row sm:items-center sm:justify-between sm:p-4">
+        <div
+          className="flex flex-nowrap items-center gap-2 overflow-x-auto pb-1 sm:flex-wrap sm:overflow-visible sm:pb-0"
+          role="tablist"
+          aria-label="Filtrar catálogo por categoría"
+        >
           {CATEGORY_FILTERS.map((cat) => {
             const active = activeCategory === cat.value;
             return (

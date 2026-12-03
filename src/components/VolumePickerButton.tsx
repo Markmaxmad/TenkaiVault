@@ -19,6 +19,7 @@ interface VolumePickerButtonProps {
   onRefreshVolumes?: () => void;
   getVolumePriceLabel?: (volNum: number) => string | null;
   compact?: boolean;
+  popoverAlign?: 'auto' | 'center' | 'left';
 }
 
 const PAGE_SIZE = 24;
@@ -32,6 +33,7 @@ export function VolumePickerButton({
   onRefreshVolumes,
   getVolumePriceLabel,
   compact = false,
+  popoverAlign = 'auto',
 }: VolumePickerButtonProps) {
   const [open, setOpen] = useState(false);
   const [searchText, setSearchText] = useState('');
@@ -137,6 +139,13 @@ export function VolumePickerButton({
     setSearchText('');
   };
 
+  const popoverPositionClass =
+    popoverAlign === 'center'
+      ? 'left-1/2 -translate-x-1/2'
+      : popoverAlign === 'left'
+        ? 'left-0'
+        : 'left-1/2 -translate-x-1/2 md:left-0 md:translate-x-0';
+
   return (
     <div ref={containerRef} className="relative inline-flex max-w-full flex-wrap items-center gap-1.5">
       <div className="inline-flex max-w-full items-center gap-1 rounded-xl border border-[#7C3AED]/55 bg-[#16142C] p-1 shadow-[0_8px_24px_rgba(124,58,237,0.18)]">
@@ -146,7 +155,7 @@ export function VolumePickerButton({
           onClick={() => prevVol !== null && onSelectVolume(prevVol)}
           aria-label="Tomo anterior"
           title={prevVol !== null ? `Ir al Tomo #${prevVol}` : 'Primer tomo'}
-          className="inline-flex h-9 w-8 shrink-0 items-center justify-center rounded-lg text-gray-300 transition-colors hover:bg-[#7C3AED]/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+          className="inline-flex h-10 w-8 shrink-0 items-center justify-center rounded-lg text-gray-300 transition-colors hover:bg-[#7C3AED]/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] sm:h-9"
         >
           <ChevronLeft className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -157,7 +166,7 @@ export function VolumePickerButton({
           aria-expanded={open}
           aria-haspopup="dialog"
           onClick={() => setOpen((prev) => !prev)}
-          className={`inline-flex min-h-[36px] items-center gap-2 rounded-lg bg-[#7C3AED] px-3.5 py-1.5 text-xs font-semibold text-white shadow-[0_0_16px_rgba(124,58,237,0.4)] transition-colors hover:bg-[#9333EA] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
+          className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#7C3AED] px-3 py-1.5 text-xs font-semibold text-white shadow-[0_0_16px_rgba(124,58,237,0.4)] transition-colors hover:bg-[#9333EA] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:min-h-[36px] ${
             compact ? 'sm:px-3' : 'sm:px-4 sm:text-[13px]'
           }`}
         >
@@ -182,7 +191,7 @@ export function VolumePickerButton({
           onClick={() => nextVol !== null && onSelectVolume(nextVol)}
           aria-label="Siguiente tomo"
           title={nextVol !== null ? `Ir al Tomo #${nextVol}` : 'Último tomo listado'}
-          className="inline-flex h-9 w-8 shrink-0 items-center justify-center rounded-lg text-gray-300 transition-colors hover:bg-[#7C3AED]/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+          className="inline-flex h-10 w-8 shrink-0 items-center justify-center rounded-lg text-gray-300 transition-colors hover:bg-[#7C3AED]/25 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] sm:h-9"
         >
           <ChevronRight className="h-4 w-4" aria-hidden="true" />
         </button>
@@ -192,7 +201,7 @@ export function VolumePickerButton({
         <div
           role="dialog"
           aria-label={`Seleccionar tomo específico de ${seriesTitle}`}
-          className="absolute left-0 top-full z-40 mt-2 w-[min(92vw,420px)] rounded-2xl border border-[#7C3AED]/50 bg-[#121124] p-3.5 shadow-[0_22px_54px_rgba(0,0,0,0.8)] backdrop-blur-md"
+          className={`absolute top-full z-40 mt-2 w-[min(92vw,420px)] rounded-2xl border border-[#7C3AED]/50 bg-[#121124] p-3.5 shadow-[0_22px_54px_rgba(0,0,0,0.8)] backdrop-blur-md ${popoverPositionClass}`}
         >
           <div className="mb-2.5 flex items-center justify-between gap-2">
             <div className="min-w-0">
