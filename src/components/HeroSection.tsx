@@ -452,18 +452,18 @@ export function HeroSection({
       </motion.div>
 
       {/* Texto principal debajo de los mangas en movimiento */}
-      <div className="relative z-20 mx-auto mt-3 max-w-6xl px-4 text-center sm:mt-6 sm:px-6">
+      <div className="relative z-20 mx-auto mt-3 max-w-[1600px] px-2 text-center sm:mt-6 sm:px-6">
         <motion.h1
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
-          className="font-display mx-auto w-full max-w-[360px] text-center text-[clamp(1.7rem,6.8vw,2.3rem)] font-extrabold uppercase leading-[1.08] tracking-tight text-white [text-wrap:balance] sm:max-w-3xl sm:text-[clamp(2.35rem,4.8vw,3.35rem)] md:max-w-5xl md:text-[clamp(2.9rem,4.6vw,4.15rem)] md:leading-[1.03] lg:max-w-6xl lg:text-[clamp(3.25rem,4.7vw,4.55rem)]"
+          className="font-display mx-auto w-full text-center text-[clamp(1rem,4.95vw,5.25rem)] font-extrabold uppercase leading-[1.04] tracking-[-0.025em] text-white"
         >
           <motion.span
             initial={{ opacity: 0, y: 14, filter: 'blur(6px)' }}
             animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
             transition={{ duration: 0.6, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
-            className="block [text-wrap:balance]"
+            className="block whitespace-nowrap"
           >
             Encuentra tu próximo manga, lee su historia
           </motion.span>
@@ -471,7 +471,7 @@ export function HeroSection({
             initial={{ opacity: 0, y: 14, filter: 'blur(6px)' }}
             animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
             transition={{ duration: 0.65, delay: 0.24, ease: [0.16, 1, 0.3, 1] }}
-            className="mt-1.5 block bg-gradient-to-r from-white via-violet-200 to-violet-400 bg-clip-text text-transparent [text-wrap:balance] md:mt-2"
+            className="mt-1 block whitespace-nowrap bg-gradient-to-r from-white via-violet-200 to-violet-400 bg-clip-text text-transparent sm:mt-2"
           >
             y consíguelo al mejor precio.
           </motion.span>
