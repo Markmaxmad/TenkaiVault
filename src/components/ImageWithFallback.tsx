@@ -13,6 +13,7 @@ export interface ImageWithFallbackProps {
   minWidth?: number;
   minHeight?: number;
   compact?: boolean;
+  hideErrorTitle?: boolean;
   loadingLabel?: string;
   className?: string;
   imgClassName?: string;
@@ -35,6 +36,7 @@ export function ImageWithFallback({
   minWidth = 80,
   minHeight = 80,
   compact = false,
+  hideErrorTitle = false,
   className = '',
   imgClassName = '',
   loading = 'lazy',
@@ -207,7 +209,7 @@ export function ImageWithFallback({
         )}
 
         {/* Solo muestra el nombre del manga si todas las portadas fallaron definitivamente */}
-        {hasError && (
+        {hasError && !hideErrorTitle && (
           <div
             className={`relative z-10 flex w-full flex-col items-center text-center ${
               compact ? 'px-1.5 py-2' : 'px-3.5 py-4'

@@ -8,6 +8,7 @@ import {
   fetchAniListGraphQL,
   fetchServerCatalogCoversOnce,
 } from './coverService';
+import { STATIC_MAL_COVERS } from '../data/verifiedSeriesCovers';
 
 const TENRAI_BASE_URL = 'https://api.tenrai.org/v1';
 const CACHE_KEY = 'tenkai_tenrai_covers_v2';
@@ -50,8 +51,9 @@ export function getCachedTenraiCovers(malIds: number[]): Record<number, string> 
   const cache = readCache();
   const result: Record<number, string> = {};
   for (const id of malIds) {
-    if (cache[id]?.coverUrl) {
-      result[id] = cache[id].coverUrl;
+    const resolved = cache[id]?.coverUrl || STATIC_MAL_COVERS[id];
+    if (resolved) {
+      result[id] = resolved;
     }
   }
   return result;
@@ -174,7 +176,15 @@ export async function syncTenraiCovers(
 ): Promise<void> {
   const cache = readCache();
   const uniqueMissing = Array.from(
-    new Set(malIds.filter((id) => typeof id === 'number' && id > 0 && !cache[id]?.coverUrl))
+    new Set(
+      malIds.filter(
+        (id) =>
+          typeof id === 'number' &&
+          id > 0 &&
+          !cache[id]?.coverUrl &&
+          !STATIC_MAL_COVERS[id]
+      )
+    )
   );
 
   if (uniqueMissing.length === 0) return;

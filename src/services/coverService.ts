@@ -3,6 +3,7 @@ import {
   isGoogleBooksRateLimited,
   markGoogleBooksRateLimited,
 } from '../lib/googleBooks';
+import { STATIC_CATALOG_COVERS } from '../data/verifiedSeriesCovers';
 
 export interface ParsedMangaQuery {
   serie: string;
@@ -2475,20 +2476,21 @@ function runWithCatalogQueue<T>(task: () => Promise<T>): Promise<T> {
 export function getCachedCatalogBookCover(catalogId: number): string | null {
   try {
     const raw = localStorage.getItem(`${CATALOG50_CACHE_PREFIX}${catalogId}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { coverUrl?: string; timestamp?: number };
-    if (
-      parsed?.coverUrl &&
-      !parsed.coverUrl.startsWith('data:') &&
-      parsed.timestamp &&
-      Date.now() - parsed.timestamp < CACHE_TTL_MS
-    ) {
-      return parsed.coverUrl;
+    if (raw) {
+      const parsed = JSON.parse(raw) as { coverUrl?: string; timestamp?: number };
+      if (
+        parsed?.coverUrl &&
+        !parsed.coverUrl.startsWith('data:') &&
+        parsed.timestamp &&
+        Date.now() - parsed.timestamp < CACHE_TTL_MS
+      ) {
+        return parsed.coverUrl;
+      }
     }
   } catch {
     // Ignorar errores de localStorage
   }
-  return null;
+  return STATIC_CATALOG_COVERS[catalogId] || null;
 }
 
 export function getCachedCatalog50Covers(catalogIds: number[]): Record<number, string> {

@@ -1,8 +1,7 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { ArrowUpRight, Search } from 'lucide-react';
+import { Search } from 'lucide-react';
 import { CatalogMangaItem, MANGA_CATALOG } from '../data/mangaCatalog';
-import { formatPrice, getBestOffer } from '../data/mangas.js';
 import {
   fetchCatalogBookCover,
   getCachedCatalogBookCover,
@@ -218,7 +217,6 @@ interface HeroMarqueeCardProps {
   entry: MarqueePoolEntry;
   liveCovers: Record<number, string>;
   liveCatalogCovers?: Record<number, string>;
-  region: RegionCode;
   tiltDirection: 'left' | 'right';
   onSelectManga: (manga: MangaItem) => void;
   onSelectCatalogItem?: (item: CatalogMangaItem) => void;
@@ -229,7 +227,6 @@ function HeroMarqueeCard({
   entry,
   liveCovers,
   liveCatalogCovers = {},
-  region,
   tiltDirection,
   onSelectManga,
   onSelectCatalogItem,
@@ -324,14 +321,6 @@ function HeroMarqueeCard({
     }
   };
 
-  const localBestPrice =
-    entry.kind === 'local' ? getBestOffer(entry.manga, region).bestOffer.price : 0;
-  const priceHint =
-    entry.kind === 'local'
-      ? localBestPrice > 0
-        ? formatPrice(localBestPrice, region)
-        : entry.catalogMatch?.salesBadge || 'Ver tomos'
-      : entry.catalogItem.salesBadge;
   const editorialPhrase = getMarqueeEditorialPhrase(entry);
 
   const focusTiltClass =
@@ -354,6 +343,7 @@ function HeroMarqueeCard({
           alt={`Portada de ${entry.title}`}
           title={entry.title}
           subtitle={entry.categoryLabel}
+          hideErrorTitle
           externalLoading={fetchingCatalogCover && !resolvedCover}
           loading="eager"
           minWidth={100}
@@ -367,26 +357,15 @@ function HeroMarqueeCard({
           className="pointer-events-none absolute inset-0 z-10 opacity-0 transition-opacity duration-200"
         />
 
-        {/* Overlay sutil al hacer hover con categoría y precio */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col justify-end bg-gradient-to-t from-[#080712]/95 via-[#080712]/70 to-transparent px-2.5 pb-2 pt-8 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
-          <span className="truncate text-[9px] font-bold uppercase tracking-wider text-violet-300">
-            {entry.categoryLabel}
-          </span>
-          <span className="mt-0.5 inline-flex items-center gap-0.5 text-[10px] font-semibold text-emerald-300">
-            <span className="truncate">{priceHint}</span>
-            <ArrowUpRight className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
-          </span>
+        {/* Nombre de la obra y frase destacada dentro de la portada, visibles solo al pasar el cursor */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col justify-end bg-gradient-to-t from-[#070610]/95 via-[#070610]/80 to-transparent px-2.5 pb-2.5 pt-10 opacity-0 transition-opacity duration-200 group-hover:opacity-100 group-focus-visible:opacity-100">
+          <p className="font-display line-clamp-2 text-[11px] font-extrabold uppercase leading-tight tracking-wide text-white drop-shadow-[0_1px_4px_rgba(0,0,0,0.9)] sm:text-xs">
+            {entry.title}
+          </p>
+          <p className="mt-0.5 truncate text-[9px] font-semibold text-violet-300/95 drop-shadow-[0_1px_3px_rgba(0,0,0,0.9)] sm:text-[10px]">
+            {editorialPhrase}
+          </p>
         </div>
-      </div>
-
-      {/* Nombre del manga y frase destacada siempre visibles debajo de la portada */}
-      <div className="mt-2 w-full px-0.5">
-        <p className="font-display truncate text-xs font-extrabold uppercase leading-tight tracking-wide text-white transition-colors group-hover:text-violet-200 sm:text-[13px]">
-          {entry.title}
-        </p>
-        <p className="mt-0.5 truncate text-[10px] font-semibold text-violet-300/95 sm:text-[11px]">
-          {editorialPhrase}
-        </p>
       </div>
 
       <span className="sr-only">
@@ -400,7 +379,6 @@ export function HeroSection({
   mangas,
   liveCovers,
   liveCatalogCovers = {},
-  region,
   onSelectManga,
   onSelectCatalogItem,
   onQuickFilter,
@@ -436,8 +414,8 @@ export function HeroSection({
           className="pointer-events-none absolute inset-y-0 right-0 z-20 w-8 bg-gradient-to-l from-[#0B0B14] to-transparent sm:w-20 lg:w-28"
         />
 
-        <div className="marquee-container space-y-1 py-2 sm:space-y-2 sm:py-3">
-          <div className="marquee-row group/row overflow-x-clip overflow-y-visible py-3 hover:z-20 sm:py-4">
+        <div className="marquee-container space-y-1 py-1 sm:space-y-1.5 sm:py-1.5">
+          <div className="marquee-row group/row overflow-x-clip overflow-y-visible pt-2 pb-1.5 hover:z-20 sm:pt-2.5 sm:pb-2">
             <div className="animate-marquee-left items-start gap-3.5 sm:gap-4">
               {[...rowOne, ...rowOne].map((entry, idx) => (
                 <HeroMarqueeCard
@@ -445,7 +423,6 @@ export function HeroSection({
                   entry={entry}
                   liveCovers={liveCovers}
                   liveCatalogCovers={liveCatalogCovers}
-                  region={region}
                   tiltDirection="left"
                   onSelectManga={onSelectManga}
                   onSelectCatalogItem={onSelectCatalogItem}
@@ -455,7 +432,7 @@ export function HeroSection({
             </div>
           </div>
 
-          <div className="marquee-row group/row relative overflow-x-clip overflow-y-visible py-3 hover:z-20 sm:py-4">
+          <div className="marquee-row group/row relative overflow-x-clip overflow-y-visible pt-1.5 pb-2.5 hover:z-20 sm:pt-2 sm:pb-3">
             <div className="animate-marquee-right items-start gap-3.5 sm:gap-4">
               {[...rowTwo, ...rowTwo].map((entry, idx) => (
                 <HeroMarqueeCard
@@ -463,7 +440,6 @@ export function HeroSection({
                   entry={entry}
                   liveCovers={liveCovers}
                   liveCatalogCovers={liveCatalogCovers}
-                  region={region}
                   tiltDirection="right"
                   onSelectManga={onSelectManga}
                   onSelectCatalogItem={onSelectCatalogItem}
