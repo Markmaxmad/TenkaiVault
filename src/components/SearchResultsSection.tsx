@@ -510,10 +510,10 @@ function ExternalMangaResultCard({
             <span>·</span>
             <span className="rounded border border-violet-400/35 bg-[#7C3AED]/20 px-2 py-0.5 text-[11px] font-bold text-violet-100">
               {loadingVolumes
-                ? 'Contando tomos publicados...'
+                ? 'Cargando tomos...'
                 : `${availableVolumes.length} ${
                     availableVolumes.length === 1 ? 'tomo' : 'tomos'
-                  } a la venta`}
+                  }`}
             </span>
           </div>
           <h3 className="font-display mt-1.5 text-xl font-extrabold uppercase text-white [text-wrap:balance] sm:text-2xl">
@@ -997,18 +997,18 @@ export function SearchResultsSection({
         <div className="flex flex-col gap-3 border-b border-white/10 pb-5 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <p className="text-xs font-medium text-violet-300">
-              Catálogo de mangas · {regionCfg.flag} {regionCfg.label} ({regionCfg.currency})
+              {regionCfg.flag} {regionCfg.label} ({regionCfg.currency})
             </p>
             <div className="mt-1 flex flex-wrap items-center gap-2.5">
               <h1
                 id="search-results-heading"
                 className="font-display text-2xl font-extrabold uppercase tracking-tight text-white sm:text-3xl"
               >
-                Resultados de manga para “{outcome.parsed.rawQuery}”
+                Resultados: “{outcome.parsed.rawQuery}”
               </h1>
               {outcome.parsed.requestedVolume !== null && (
                 <span className="rounded-lg border border-violet-400/45 bg-[#7C3AED]/25 px-2.5 py-1 text-xs font-bold text-violet-100">
-                  Tomo #{outcome.parsed.requestedVolume} detectado
+                  Tomo #{outcome.parsed.requestedVolume}
                 </span>
               )}
             </div>
@@ -1089,7 +1089,7 @@ export function SearchResultsSection({
                     }
                     className="bg-[#121222] text-white disabled:text-gray-500"
                   >
-                    Menor precio{!hasAnyVerifiedPrices ? ' (sin precios verificados)' : ''}
+                    Menor precio
                   </option>
                   <option
                     value="discount"
@@ -1101,7 +1101,7 @@ export function SearchResultsSection({
                     }
                     className="bg-[#121222] text-white disabled:text-gray-500"
                   >
-                    Mayor descuento{!hasAnyVerifiedDiscounts ? ' (sin descuentos)' : ''}
+                    Mayor descuento
                   </option>
                 </select>
               </label>

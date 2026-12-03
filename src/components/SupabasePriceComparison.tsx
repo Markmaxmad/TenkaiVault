@@ -177,13 +177,11 @@ export function SupabasePriceComparison({
       )}
 
       {showEmptyFallback && (
-        <div className="rounded-xl border border-white/10 bg-[#0B0B14]/80 p-4">
-          <p className="text-xs leading-relaxed text-gray-200 sm:text-sm">
-            Todavía no hay precios en vivo registrados en Supabase para{' '}
-            <strong className="text-white">{itemLabel}</strong>. Puedes comprobar su precio y
-            disponibilidad directamente en tienda:
+        <div className="rounded-xl border border-white/10 bg-[#0B0B14]/80 p-3.5">
+          <p className="text-xs text-gray-300">
+            Sin precios en vivo aún para <strong className="text-white">{itemLabel}</strong>.
           </p>
-          <div className="mt-3 flex flex-wrap gap-2.5">
+          <div className="mt-2.5 flex flex-wrap gap-2">
             <a
               href={amazonFallbackUrl}
               target="_blank"

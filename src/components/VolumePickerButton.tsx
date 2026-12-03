@@ -72,9 +72,16 @@ export function VolumePickerButton({
 
   useEffect(() => {
     if (!open) return;
-    const focusTimer = window.setTimeout(() => {
-      searchInputRef.current?.focus();
-    }, 20);
+
+    const isTouchOrMobile =
+      typeof window !== 'undefined' &&
+      (window.matchMedia('(pointer: coarse)').matches || window.innerWidth < 768);
+
+    const focusTimer = !isTouchOrMobile
+      ? window.setTimeout(() => {
+          searchInputRef.current?.focus();
+        }, 20)
+      : null;
 
     const handlePointerDown = (e: MouseEvent) => {
       if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
@@ -92,7 +99,9 @@ export function VolumePickerButton({
     document.addEventListener('mousedown', handlePointerDown);
     window.addEventListener('keydown', handleKeyDown);
     return () => {
-      window.clearTimeout(focusTimer);
+      if (focusTimer !== null) {
+        window.clearTimeout(focusTimer);
+      }
       document.removeEventListener('mousedown', handlePointerDown);
       window.removeEventListener('keydown', handleKeyDown);
     };
@@ -205,14 +214,12 @@ export function VolumePickerButton({
         >
           <div className="mb-2.5 flex items-center justify-between gap-2">
             <div className="min-w-0">
-              <p className="truncate text-xs font-bold text-white">
-                Elegir tomo específico
-              </p>
+              <p className="truncate text-xs font-bold text-white">Elegir tomo</p>
               <p className="text-[11px] text-[#9CA3AF]">
                 {loadingVolumes
-                  ? 'Comprobando tomos publicados...'
+                  ? 'Cargando tomos...'
                   : `${normalizedVolumes.length} ${
-                      normalizedVolumes.length === 1 ? 'tomo disponible' : 'tomos disponibles'
+                      normalizedVolumes.length === 1 ? 'tomo' : 'tomos'
                     }`}
               </p>
             </div>
@@ -267,7 +274,7 @@ export function VolumePickerButton({
                 inputMode="numeric"
                 value={searchText}
                 onChange={(e) => setSearchText(e.target.value)}
-                placeholder="Buscar tomo por número (ej. 12, 45)..."
+                placeholder="Buscar número (ej. 12)..."
                 aria-label="Buscar tomo por número"
                 className="h-9 w-full rounded-xl border border-white/15 bg-[#0B0B14] pl-8 pr-8 text-xs text-white placeholder-[#9CA3AF] focus:border-[#7C3AED] focus:outline-none focus:ring-2 focus:ring-[#7C3AED]/40"
               />
@@ -351,23 +358,19 @@ export function VolumePickerButton({
 
           {visibleVolumes.length === 0 && parsedSearchNumber !== null && (
             <div className="rounded-xl border border-white/10 bg-[#0B0B14]/85 p-3 text-center">
-              <p className="text-xs text-gray-300">
-                El Tomo #{parsedSearchNumber} no aparece aún en la lista rápida, pero puedes
-                consultarlo directamente:
-              </p>
               <button
                 type="button"
                 onClick={() => chooseVolume(parsedSearchNumber)}
-                className="mt-2 inline-flex min-h-[34px] items-center justify-center rounded-lg bg-[#7C3AED] px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-[#9333EA]"
+                className="inline-flex min-h-[36px] items-center justify-center rounded-lg bg-[#7C3AED] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#9333EA]"
               >
-                Seleccionar Tomo #{parsedSearchNumber}
+                Ir al Tomo #{parsedSearchNumber}
               </button>
             </div>
           )}
 
           {visibleVolumes.length === 0 && parsedSearchNumber === null && (
             <p className="py-4 text-center text-xs text-[#9CA3AF]">
-              Escribe un número de tomo válido para filtrarlo.
+              Escribe un número válido.
             </p>
           )}
         </div>

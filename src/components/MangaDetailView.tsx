@@ -737,30 +737,32 @@ export function MangaDetailView({
       aria-labelledby="manga-detail-title"
       className="relative mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8"
     >
-      {/* Barra superior: Volver al catálogo + Selector de región */}
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
+      {/* Barra superior: Volver al catálogo (izq.) + Selector de región (der.) en una fila */}
+      <div className="mb-5 flex flex-nowrap items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={onBackToCatalog}
-            className="inline-flex min-h-[38px] items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:border-violet-400/50 hover:bg-[#7C3AED]/20 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-semibold text-white transition-colors hover:border-violet-400/50 hover:bg-[#7C3AED]/20 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] sm:gap-2 sm:px-3.5"
           >
             <ArrowLeft className="h-3.5 w-3.5 text-violet-300" aria-hidden="true" />
-            <span>Volver al catálogo</span>
+            <span className="sm:hidden">Volver</span>
+            <span className="hidden sm:inline">Volver al catálogo</span>
           </button>
 
           {cameFromResults && onBackToResults && (
             <button
               type="button"
               onClick={onBackToResults}
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/10 bg-transparent px-3 py-2 text-xs font-medium text-gray-300 transition-colors hover:border-white/25 hover:text-white whitespace-nowrap shrink-0"
+              className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-white/10 bg-transparent px-2.5 py-2 text-xs font-medium text-gray-300 transition-colors hover:border-white/25 hover:text-white whitespace-nowrap shrink-0 sm:px-3"
             >
-              <span>Volver a resultados</span>
+              <span className="sm:hidden">Resultados</span>
+              <span className="hidden sm:inline">Volver a resultados</span>
             </button>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-[#121222] p-1">
+        <div className="flex shrink-0 items-center gap-1 rounded-xl border border-white/10 bg-[#121222] p-1 sm:gap-1.5">
           {(['ES', 'MX', 'LATAM'] as RegionCode[]).map((code) => {
             const r = REGION_MAP[code];
             const active = code === region;
@@ -769,7 +771,7 @@ export function MangaDetailView({
                 key={code}
                 type="button"
                 onClick={() => onRegionChange(code)}
-                className={`rounded-lg px-2.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 sm:px-2.5 sm:text-xs ${
                   active
                     ? 'bg-[#7C3AED] text-white'
                     : 'text-[#9CA3AF] hover:bg-white/5 hover:text-white'
@@ -1185,11 +1187,11 @@ export function MangaDetailView({
                 </p>
               </div>
 
-              {/* Datos clave en línea: Mangaka, Editorial, Formato, Extensión */}
+              {/* Datos clave en línea: Mangaka, Editorial, Formato, Páginas */}
               <dl className="grid grid-cols-2 gap-3 rounded-xl border border-white/10 bg-[#0B0B14]/75 p-4 sm:grid-cols-4">
                 <div>
                   <dt className="text-[11px] uppercase tracking-wider text-[#9CA3AF]">
-                    Mangaka (Autor)
+                    Mangaka
                   </dt>
                   <dd className="mt-0.5 text-xs font-bold text-white sm:text-sm">
                     {activeItem.author || liveVolumesInfo?.author || series.author}
@@ -1213,10 +1215,10 @@ export function MangaDetailView({
                 </div>
                 <div>
                   <dt className="text-[11px] uppercase tracking-wider text-[#9CA3AF]">
-                    Extensión
+                    Páginas
                   </dt>
                   <dd className="mt-0.5 text-xs font-bold text-white sm:text-sm">
-                    {activeItem.pages} páginas · {effectiveVolumeLabel}
+                    {activeItem.pages} págs.
                   </dd>
                 </div>
               </dl>
@@ -1232,32 +1234,19 @@ export function MangaDetailView({
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="flex items-center gap-2 text-base font-bold text-white sm:text-lg">
-                  <ShoppingBag className="h-4 w-4 text-violet-400" aria-hidden="true" />
-                  <span>
-                    Dónde comprar {series.seriesTitle} ({effectiveVolumeLabel})
-                  </span>
-                </h2>
-                {livePricesResult.source === 'supabase' && (
-                  <span className="rounded-md border border-emerald-400/35 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-200">
-                    Precios en vivo · Supabase
-                  </span>
-                )}
-                {livePricesResult.source === 'google-books-fallback' && (
-                  <span className="rounded-md border border-violet-400/35 bg-[#7C3AED]/15 px-2 py-0.5 text-[11px] font-semibold text-violet-200">
-                    Referencia Google Books API
-                  </span>
-                )}
-              </div>
+              <h2 className="flex items-center gap-2 text-base font-bold text-white sm:text-lg">
+                <ShoppingBag className="h-4 w-4 text-violet-400" aria-hidden="true" />
+                <span>
+                  Dónde comprar · {effectiveVolumeLabel}
+                </span>
+              </h2>
               <p className="mt-0.5 flex items-center gap-1.5 text-xs text-[#9CA3AF]">
                 <Clock className="h-3.5 w-3.5 text-violet-400" aria-hidden="true" />
                 <span>
-                  {regionCfg.storesNote} · Verificado el{' '}
+                  {regionCfg.flag} {regionCfg.label} · Actualizado el{' '}
                   <strong className="text-gray-200">
                     {formatVerifiedDate(activeItem.verifiedAt)}
                   </strong>
-                  .
                 </span>
               </p>
             </div>
@@ -1270,7 +1259,7 @@ export function MangaDetailView({
               >
                 <Bell className="h-4 w-4" aria-hidden="true" />
                 <span>
-                  {activeAlert ? 'Gestionar alerta de stock' : 'Recibir alerta de stock'}
+                  {activeAlert ? 'Gestionar alerta' : 'Alerta de stock'}
                 </span>
               </button>
             )}
@@ -1281,11 +1270,10 @@ export function MangaDetailView({
             <div className="flex flex-col gap-3 rounded-xl border border-amber-400/35 bg-amber-500/10 p-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <p className="text-sm font-bold text-amber-100">
-                  Sin existencias actualmente en tiendas registradas de {regionCfg.label}
+                  Agotado temporalmente en {regionCfg.label}
                 </p>
                 <p className="mt-0.5 text-xs text-amber-100/85">
-                  Este tomo está agotado o pendiente de reimpresión. Registra tu email para recibir
-                  aviso en cuanto vuelva a estar disponible en alguna tienda.
+                  Activa un aviso por correo para enterarte cuando vuelva a estar disponible.
                 </p>
               </div>
               {!alertFormOpen && !activeAlert && (
@@ -1445,7 +1433,7 @@ export function MangaDetailView({
           />
         </div>
 
-        {/* 4. GUÍA RÁPIDA DE COMPRA / POR DÓNDE EMPEZAR */}
+        {/* 4. GUÍA RÁPIDA DE COMPRA */}
         <aside className="rounded-2xl border border-violet-400/35 bg-gradient-to-br from-[#7C3AED]/15 via-[#181433] to-[#111120] p-5">
           <div className="flex items-start gap-3.5">
             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-violet-400/35 bg-[#7C3AED]/25 text-violet-200">
@@ -1454,7 +1442,7 @@ export function MangaDetailView({
             <div>
               <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-violet-300">
                 <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Guía rápida de compra · Por dónde empezar</span>
+                <span>Por dónde empezar</span>
               </p>
               <p className="mt-1.5 text-sm leading-relaxed text-gray-100">{meta.starterGuide}</p>
             </div>
@@ -1474,7 +1462,7 @@ export function MangaDetailView({
         </div>
       </div>
 
-      {/* 5. APARTADO DE "MANGAS RELACIONADOS Y RECOMENDACIONES" (ANTES DEL FOOTER) */}
+      {/* 5. APARTADO DE "MANGAS RELACIONADOS" */}
       {relatedRecommendations.length > 0 && (
         <section
           aria-labelledby="related-mangas-heading"
@@ -1483,18 +1471,15 @@ export function MangaDetailView({
           <div className="mb-5 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-violet-300">
-                Mangas relacionados para tu colección
+                Recomendados
               </p>
               <h2
                 id="related-mangas-heading"
                 className="font-display mt-1 text-2xl font-extrabold uppercase tracking-tight text-white sm:text-3xl"
               >
-                Si te gusta {series.seriesTitle}, también te recomendamos
+                Si te gusta {series.seriesTitle}
               </h2>
             </div>
-            <span className="text-xs text-[#9CA3AF]">
-              Precios orientativos desde en {regionCfg.flag} {regionCfg.label}
-            </span>
           </div>
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">

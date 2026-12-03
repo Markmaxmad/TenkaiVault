@@ -16,15 +16,11 @@ export function GuidesSection({ onSelectGuide }: GuidesSectionProps) {
     >
       <div className="mb-8 max-w-2xl sm:mb-10">
         <p className="text-xs font-semibold uppercase tracking-widest text-violet-400">
-          Guías de Compra Rápidas
+          Guías rápidas
         </p>
         <h2 className="font-display mt-1.5 text-2xl font-extrabold uppercase tracking-tight text-white sm:text-4xl">
-          Compra con criterio, ahorra en cada colección
+          Compra con criterio
         </h2>
-        <p className="mt-2 text-xs leading-relaxed text-[#9CA3AF] sm:text-sm">
-          Consejos prácticos sobre formatos japoneses, editoriales hispanas y cómo evitar ediciones
-          piratas al mejor precio.
-        </p>
       </div>
 
       <div className="grid grid-cols-1 gap-5 md:grid-cols-2 lg:grid-cols-3 lg:gap-6">
@@ -55,7 +51,7 @@ export function GuidesSection({ onSelectGuide }: GuidesSectionProps) {
             <div className="mt-5 flex items-center justify-between border-t border-white/10 pt-4 text-xs font-semibold text-violet-300 transition-colors group-hover:text-white sm:mt-6">
               <span className="flex items-center gap-1.5">
                 <BookOpen className="h-3.5 w-3.5" />
-                Leer guía completa
+                Leer guía
               </span>
               <ArrowRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-1" />
             </div>

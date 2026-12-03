@@ -481,10 +481,9 @@ export function HeroSection({
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.55, delay: 0.36, ease: [0.16, 1, 0.3, 1] }}
-          className="mx-auto mt-3.5 max-w-[40ch] text-center text-[13.5px] leading-relaxed text-[#B4B9C7] [text-wrap:pretty] sm:mt-4 sm:max-w-2xl sm:text-base lg:text-lg"
+          className="mx-auto mt-3.5 max-w-[38ch] text-center text-[13.5px] leading-relaxed text-[#B4B9C7] [text-wrap:pretty] sm:mt-4 sm:max-w-xl sm:text-base lg:text-lg"
         >
-          Explora series de Deportes, Shonen, Comedia romántica y Seinen —consulta su sinopsis,
-          ediciones y librerías disponibles al instante.
+          Sinopsis, ediciones oficiales y precios comparados al instante.
         </motion.p>
 
         {/* Botón morado "Buscar un manga" que abre el buscador + búsquedas populares */}

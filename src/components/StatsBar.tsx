@@ -99,15 +99,15 @@ export function StatsBar() {
           target={1200}
           prefix="+"
           label="Tomos rastreados"
-          detail="Deportes, Shonen, Comedia romántica y Seinen"
+          detail="En todo el catálogo"
           delay={0}
           inView={inView}
         />
         <StatCard
           icon={<Globe2 className="h-5 w-5" />}
           target={3}
-          label="Regiones con precios locales"
-          detail="España (€), México (MXN) y Latam (USD)"
+          label="Regiones activas"
+          detail="ES (€) · MX (MXN) · Latam (USD)"
           delay={0.08}
           inView={inView}
         />
@@ -115,8 +115,8 @@ export function StatsBar() {
           icon={<ShieldCheck className="h-5 w-5" />}
           target={100}
           suffix="%"
-          label="Tiendas oficiales verificadas"
-          detail="Ediciones originales de Planeta, Ivrea, Norma y Panini"
+          label="Tiendas oficiales"
+          detail="Ediciones originales"
           delay={0.16}
           inView={inView}
         />
@@ -136,10 +136,10 @@ export function StatsBar() {
           </div>
           <div className="mt-3 sm:mt-4">
             <p className="text-xs font-semibold leading-snug text-white sm:text-sm">
-              Alertas con tecnología Google
+              Búsqueda en vivo
             </p>
             <p className="mt-0.5 text-[11px] leading-snug text-violet-200/80 sm:text-xs">
-              Búsqueda en vivo con Google Search Grounding
+              Precios y tomos al instante
             </p>
           </div>
         </motion.div>

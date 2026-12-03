@@ -5,7 +5,6 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
-  Info,
   Store,
   Tablet,
 } from 'lucide-react';
@@ -277,7 +276,6 @@ export function StoreOfferList({
   curatedOffers = [],
   livePrices = [],
   liveLoading = false,
-  isEmptyCatalogFallback = false,
   medium: controlledMedium,
   onMediumChange,
   onTrackOfferClick,
@@ -298,7 +296,7 @@ export function StoreOfferList({
       ? `${title} (Tomo #${volumeNumber})`
       : title;
 
-  const { primaryRows, otherRegionRows, hasVerifiedPriceInActiveMedium, hasAffiliateLinks } =
+  const { primaryRows, otherRegionRows, hasAffiliateLinks } =
     useMemo(() => {
       const regionStores = getStoresForRegion(region, activeMedium);
       const otherStores = getOtherRegionStores(region, activeMedium);
@@ -491,13 +489,11 @@ export function StoreOfferList({
       });
 
       const allRows = [...sortedPrimary, ...sortedOther];
-      const hasVerified = allRows.some((r) => r.verifiedPrice !== null && r.verifiedPrice > 0);
       const anyAffiliate = allRows.some((r) => r.isAffiliate);
 
       return {
         primaryRows: sortedPrimary,
         otherRegionRows: sortedOther,
-        hasVerifiedPriceInActiveMedium: hasVerified,
         hasAffiliateLinks: anyAffiliate,
       };
     }, [
@@ -550,27 +546,16 @@ export function StoreOfferList({
 
         <span className="text-[11px] text-[#9CA3AF]">
           {activeMedium === 'digital'
-            ? 'Lectura digital en plataformas oficiales'
-            : `Tiendas de ${regionCfg.flag} ${regionCfg.label}`}
+            ? 'Plataformas digitales'
+            : `${regionCfg.flag} ${regionCfg.label}`}
         </span>
       </div>
-
-      {/* Estado vacío útil cuando no hay precio verificado */}
-      {(isEmptyCatalogFallback || (!liveLoading && !hasVerifiedPriceInActiveMedium)) && (
-        <div className="flex items-start gap-2 rounded-xl border border-violet-400/25 bg-[#7C3AED]/10 px-3.5 py-2.5 text-xs text-violet-100">
-          <Info className="mt-0.5 h-4 w-4 shrink-0 text-violet-300" aria-hidden="true" />
-          <span>
-            Aún no tenemos precio verificado para este título. Usa los enlaces directos para
-            comprobar el precio y la disponibilidad actual en cada tienda.
-          </span>
-        </div>
-      )}
 
       {/* Lista vertical semántica de tiendas de la región elegida */}
       <div className="overflow-hidden rounded-xl border border-white/10 bg-[#0B0B14]/90">
         {liveLoading && primaryRows.every((r) => r.verifiedPrice === null) && (
           <div className="border-b border-white/[0.08] px-4 py-3 text-xs text-[#9CA3AF]">
-            Comprobando precios verificados en tienda...
+            Comprobando precios...
           </div>
         )}
 
@@ -628,8 +613,8 @@ export function StoreOfferList({
 
       {/* Transparencia de afiliados (solo visible si al menos un enlace lleva parámetro de afiliado) */}
       {hasAffiliateLinks && (
-        <p className="text-[11px] leading-relaxed text-[#9CA3AF]">
-          Algunos enlaces son de afiliado; no pagas más y nos ayudas a mantener la página.
+        <p className="text-[11px] text-[#9CA3AF]">
+          Enlaces de afiliado sin coste adicional para ti.
         </p>
       )}
     </div>

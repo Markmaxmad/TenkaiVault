@@ -5,23 +5,23 @@ const STEPS = [
   {
     number: '01',
     icon: Globe2,
-    title: 'Comparación real por país sin aduanas sorpresa',
+    title: 'Precios en tu moneda',
     description:
-      'Selecciona España, México o Latinoamérica para ver solo tiendas oficiales que operan en tu moneda local (€, MXN o USD) y con envío claro.',
+      'Elige España (€), México (MXN) o Latam (USD) para ver tiendas oficiales con envío claro.',
   },
   {
     number: '02',
     icon: Sparkles,
-    title: 'Búsqueda inteligente impulsada por Google',
+    title: 'Cualquier tomo al instante',
     description:
-      'Pregunta por cualquier tomo o pide recomendaciones como "mangas parecidos a Blue Lock" y obtén sinopsis, editoriales en español y precios actuales en tiempo real.',
+      'Consulta sinopsis, editoriales y ofertas en tiempo real para el tomo exacto que buscas.',
   },
   {
     number: '03',
     icon: Cloud,
-    title: 'Tu bóveda personal sincronizada en la nube',
+    title: 'Tu bóveda sincronizada',
     description:
-      'Crea tu cuenta gratis en segundos para guardar tus colecciones favoritas en Mi Vault y acceder a ellas desde cualquier dispositivo.',
+      'Guarda tus colecciones favoritas en Mi Vault y accede desde cualquier dispositivo.',
   },
 ];
 
@@ -33,15 +33,11 @@ export function HowItWorksSection() {
     >
       <div className="mb-8 max-w-2xl sm:mb-10">
         <p className="text-xs font-semibold uppercase tracking-widest text-violet-400">
-          Cómo funciona Tenkai Vault
+          Cómo funciona
         </p>
         <h2 className="font-display mt-1.5 text-2xl font-extrabold uppercase tracking-tight text-white sm:text-4xl">
-          Diseñado para coleccionistas hispanohablantes
+          En 3 simples pasos
         </h2>
-        <p className="mt-2 text-xs leading-relaxed text-[#9CA3AF] sm:text-sm">
-          Ahorra tiempo y dinero en cada tomo combinando precios verificados por región, búsquedas
-          en vivo con Google y tu lista personal en la nube.
-        </p>
       </div>
 
       <div className="grid grid-cols-1 gap-5 md:grid-cols-3 lg:gap-6">

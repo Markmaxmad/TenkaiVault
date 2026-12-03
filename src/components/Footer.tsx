@@ -94,12 +94,12 @@ export function Footer({
       <div className="relative z-10 mx-auto max-w-7xl px-4 py-12 sm:px-6 sm:py-16 lg:px-8">
         {/* Tarjeta de invitación a iniciar sesión estilo panel limpio */}
         {!user && (
-          <div className="mb-12 rounded-2xl border border-white/12 bg-white/[0.03] p-6 text-center backdrop-blur-md sm:p-8">
+          <div className="mb-10 rounded-2xl border border-white/12 bg-white/[0.03] p-6 text-center backdrop-blur-md sm:p-7">
             <h3 className="font-display text-xl font-extrabold uppercase tracking-tight text-white sm:text-2xl">
-              Inicia sesión para desbloquear todas las funciones
+              Guarda tu colección en Mi Vault
             </h3>
-            <p className="mx-auto mt-2 max-w-xl text-xs leading-relaxed text-[#9CA3AF] sm:text-sm">
-              Únete a Tenkai Vault para guardar tus mangas favoritos en Mi Vault, sincronizar tu colección en la nube y recibir alertas de stock exclusivas.
+            <p className="mx-auto mt-1.5 max-w-md text-xs text-[#9CA3AF] sm:text-sm">
+              Sincroniza tus mangas favoritos y alertas de stock en la nube.
             </p>
             <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
               <button
@@ -136,8 +136,8 @@ export function Footer({
               </span>
             </div>
 
-            <p className="mt-3.5 text-xs leading-relaxed text-[#9CA3AF] sm:text-sm">
-              Buscador y comparador especializado en tomos de manga físicos y digitales. Encuentra ediciones oficiales, sinopsis y precios actualizados en España, México y Latinoamérica.
+            <p className="mt-3 text-xs leading-relaxed text-[#9CA3AF] sm:text-sm">
+              Comparador de manga físico y digital para España, México y Latinoamérica.
             </p>
           </div>
 
@@ -214,8 +214,8 @@ export function Footer({
         </div>
 
         <div className="mt-10 flex flex-col items-center justify-between gap-3 border-t border-white/10 pt-6 text-xs text-gray-500 sm:flex-row">
-          <p>© {new Date().getFullYear()} Tenkai Vault. Todos los derechos reservados.</p>
-          <p>Buscador especializado en manga · España · México · Latinoamérica</p>
+          <p>© {new Date().getFullYear()} Tenkai Vault.</p>
+          <p>ES · MX · LATAM</p>
         </div>
       </div>
     </footer>

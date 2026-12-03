@@ -457,7 +457,7 @@ function CatalogMangaCard({
             className="inline-flex min-h-[36px] w-full items-center justify-center gap-1.5 rounded-xl border border-violet-400/40 bg-[#7C3AED]/15 px-3 py-1.5 text-xs font-bold text-violet-100 transition-colors hover:border-violet-400 hover:bg-[#7C3AED]/30 hover:text-white"
           >
             <Layers className="h-3.5 w-3.5 shrink-0 text-violet-300" aria-hidden="true" />
-            <span>Elegir tomo y tiendas</span>
+            <span>Ver tomos y tiendas</span>
           </button>
         )}
 
@@ -471,7 +471,7 @@ function CatalogMangaCard({
           }`}
         >
           <Bookmark className={`h-3.5 w-3.5 ${isSaved ? 'fill-violet-300' : ''}`} aria-hidden="true" />
-          <span>{isSaved ? 'Guardado en Mi Vault' : 'Guardar en Mi Vault'}</span>
+          <span>{isSaved ? 'En Mi Vault' : 'Guardar'}</span>
         </button>
       </div>
     </motion.article>
@@ -557,22 +557,17 @@ export function ComparatorSection({
       <div className="mb-6 flex flex-col gap-4 md:mb-8 md:flex-row md:items-end md:justify-between">
         <div>
           <p className="text-xs font-semibold uppercase tracking-widest text-violet-400">
-            Catálogo Coleccionista · 50 Mangas Esenciales
+            Catálogo · 50 Esenciales
           </p>
           <h2 className="font-display mt-1.5 text-2xl font-extrabold uppercase tracking-tight text-white sm:text-4xl">
-            Compra y colecciona tus mangas favoritos
+            Mangas destacados
           </h2>
-          <p className="mt-1.5 text-xs text-[#9CA3AF] sm:text-sm">
-            Explora los 50 tomos #1 más vendidos en{' '}
-            <span className="font-semibold text-violet-200">Shōnen</span>,{' '}
-            <span className="font-semibold text-violet-200">Deportes</span> y{' '}
-            <span className="font-semibold text-violet-200">Comedia Romántica</span>. Mostrando{' '}
+          <p className="mt-1 text-xs text-[#9CA3AF] sm:text-sm">
+            Mostrando{' '}
             <span className="font-mono-nums font-semibold text-white">
               {displayedItems.length}
             </span>{' '}
-            de <span className="font-mono-nums font-semibold text-white">{filteredItems.length}</span>{' '}
-            {filteredItems.length === 1 ? 'manga' : 'mangas'}
-            {activeCategory === 'Todos' && !searchQuery.trim() ? ' del catálogo' : ' en este filtro'}.
+            de <span className="font-mono-nums font-semibold text-white">{filteredItems.length}</span>
           </p>
         </div>
 
