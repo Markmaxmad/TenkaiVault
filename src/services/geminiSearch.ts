@@ -1,4 +1,5 @@
 import { REGIONS } from '../data/mangas.js';
+import { buildStoreSearchUrl, getStoresForRegion } from '../data/stores';
 import {
   GroundedMangaResult,
   GroundedStoreOffer,
@@ -20,92 +21,31 @@ const REGION_MAP = REGIONS as Record<
 function buildStoreSearchLinks(
   seriesTitle: string,
   volumeNumber: number | null,
-  region: RegionCode
+  region: RegionCode,
+  isbn?: string | null
 ): GroundedStoreOffer[] {
-  const hasVol = volumeNumber !== null && volumeNumber >= 0;
-  const q = encodeURIComponent(`${seriesTitle}${hasVol ? ` vol ${volumeNumber}` : ''} manga`);
-  if (region === 'ES') {
-    return [
-      {
-        store: 'Amazon ES',
-        priceText: 'Precio no verificado — consultar en tienda',
-        priceVerified: false,
-        shipping: 'Envío según tienda',
-        inStock: null,
-        buyUrl: `https://www.amazon.es/s?k=${q}&i=stripbooks`,
-        isDirectGrounded: false,
-      },
-      {
-        store: 'Casa del Libro',
-        priceText: 'Precio no verificado — consultar en tienda',
-        priceVerified: false,
-        shipping: 'Envío o recogida según tienda',
-        inStock: null,
-        buyUrl: `https://www.casadellibro.com/busqueda-libros?busqueda=${q}`,
-        isDirectGrounded: false,
-      },
-      {
-        store: 'Norma Comics',
-        priceText: 'Precio no verificado — consultar en tienda',
-        priceVerified: false,
-        shipping: 'Envío según tienda',
-        inStock: null,
-        buyUrl: `https://www.normacomics.com/catalogsearch/result/?q=${q}`,
-        isDirectGrounded: false,
-      },
-    ];
-  }
-  if (region === 'MX') {
-    return [
-      {
-        store: 'Amazon MX',
-        priceText: 'Precio no verificado — consultar en tienda',
-        priceVerified: false,
-        shipping: 'Envío según tienda',
-        inStock: null,
-        buyUrl: `https://www.amazon.com.mx/s?k=${q}&i=stripbooks`,
-        isDirectGrounded: false,
-      },
-      {
-        store: 'Panini México',
-        priceText: 'Precio no verificado — consultar en tienda',
-        priceVerified: false,
-        shipping: 'Envío según tienda',
-        inStock: null,
-        buyUrl: `https://tiendapanini.com.mx/catalogsearch/result/?q=${q}`,
-        isDirectGrounded: false,
-      },
-      {
-        store: 'Buscalibre MX',
-        priceText: 'Precio no verificado — consultar en tienda',
-        priceVerified: false,
-        shipping: 'Envío según tienda',
-        inStock: null,
-        buyUrl: `https://www.buscalibre.com.mx/libros/search?q=${q}`,
-        isDirectGrounded: false,
-      },
-    ];
-  }
-  return [
-    {
-      store: 'Buscalibre',
-      priceText: 'Precio no verificado — consultar en tienda',
+  const physicalStores = getStoresForRegion(region, 'physical');
+  const digitalStores = getStoresForRegion(region, 'digital');
+
+  return [...physicalStores, ...digitalStores].map((storeDef) => {
+    const resolved = buildStoreSearchUrl({
+      storeIdOrName: storeDef.id,
+      title: seriesTitle,
+      volumeNumber,
+      isbn,
+      region,
+    });
+    return {
+      store: storeDef.name,
+      priceText: 'Ver precio en tienda',
       priceVerified: false,
-      shipping: 'Envío internacional según país',
+      shipping: storeDef.shippingHint || '',
       inStock: null,
-      buyUrl: `https://www.buscalibre.com/libros/search?q=${q}`,
+      buyUrl: resolved.url,
       isDirectGrounded: false,
-    },
-    {
-      store: 'Amazon Global',
-      priceText: 'Precio no verificado — consultar en tienda',
-      priceVerified: false,
-      shipping: 'Importación según país',
-      inStock: null,
-      buyUrl: `https://www.amazon.com/s?k=${q}`,
-      isDirectGrounded: false,
-    },
-  ];
+      medium: storeDef.medium,
+    };
+  });
 }
 
 async function fetchWithTimeout(
@@ -262,7 +202,12 @@ async function buildExternalFallback(
       coverUrl.includes('jikan'));
 
   const displayTitle = volCoverRes.canonicalTitle || formattedTitle;
-  const stores = buildStoreSearchLinks(formattedTitle, requestedVolume, region);
+  const stores = buildStoreSearchLinks(
+    displayTitle,
+    requestedVolume,
+    region,
+    volCoverRes.isbn || null
+  );
 
   const rawSynopsis = volCoverRes.synopsis || meta.synopsis;
   const briefDescription = rawSynopsis
@@ -283,8 +228,8 @@ async function buildExternalFallback(
     totalVolumes: 'Comprobar en librería',
     editionType: 'Comprobar formato en tienda',
     synopsis: briefDescription,
-    updatedPriceSummary: 'Precio no verificado',
-    bestPriceText: 'Consultar en tienda',
+    updatedPriceSummary: 'Ver precio en tienda',
+    bestPriceText: 'Ver precio en tienda',
     coverUrl,
     fallbackCoverUrl,
     fallbackCoverUrls,

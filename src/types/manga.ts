@@ -28,6 +28,7 @@ export interface StoreOffer {
   inStock: boolean;
   verifiedAt: string;
   url: string;
+  medium?: 'physical' | 'digital';
 }
 
 export interface MangaItem {
@@ -115,6 +116,7 @@ export interface GroundedStoreOffer {
   inStock: boolean | null;
   buyUrl: string;
   isDirectGrounded: boolean;
+  medium?: 'physical' | 'digital';
 }
 
 export interface GroundedMangaResult {

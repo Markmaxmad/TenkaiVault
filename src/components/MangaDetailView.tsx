@@ -7,10 +7,8 @@ import {
   BellRing,
   Bookmark,
   BookOpen,
-  Check,
   Clock,
   Compass,
-  Globe,
   Layers,
   Loader2,
   Mail,
@@ -18,7 +16,6 @@ import {
   ShoppingBag,
   Sparkles,
   Star,
-  Tablet,
   TrendingDown,
   X,
 } from 'lucide-react';
@@ -47,6 +44,7 @@ import {
 } from '../types/manga';
 import { MangaCoverArt } from './MangaCoverArt';
 import { ImageWithFallback } from './ImageWithFallback';
+import { StoreOfferList } from './StoreOfferList';
 import {
   buildProfessionalFallbackMessage,
   fetchVolumeCover,
@@ -630,17 +628,6 @@ export function MangaDetailView({
     setAlertFormOpen(false);
     onNotifyToast?.('Alerta de stock cancelada.');
   };
-
-  const requestedVolExistsAnywhere =
-    requestedVolume !== null
-      ? series.items.some((i) => i.volumeNumber === requestedVolume)
-      : true;
-
-  const kindleDomain =
-    region === 'ES' ? 'amazon.es' : region === 'MX' ? 'amazon.com.mx' : 'amazon.com';
-  const kindleUrl = `https://www.${kindleDomain}/s?k=${encodeURIComponent(
-    `${series.seriesTitle.replace(/\([^)]*\)/g, '').trim()} ${effectiveVolumeLabel} manga`
-  )}&i=digital-text`;
 
   const handleLookupMissingVolume = async () => {
     if (requestedVolume === null) return;
@@ -1437,320 +1424,16 @@ export function MangaDetailView({
             </div>
           )}
 
-          <div className="divide-y divide-white/[0.08] overflow-hidden rounded-xl border border-white/10 bg-[#0B0B14]/85">
-            {livePricesLoading && livePrices.length === 0 && (
-              <div className="px-4 py-4">
-                <div className="h-12 animate-pulse rounded-xl border border-white/10 bg-white/[0.03]" />
-              </div>
-            )}
-
-            {livePrices.map((priceRow, idx) => {
-              const drop = calculatePriceDrop(priceRow.current_price, priceRow.previous_price);
-              const isBestLive = idx === 0 && priceRow.in_stock;
-
-              return (
-                <div
-                  key={priceRow.id}
-                  className={`flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between ${
-                    isBestLive ? 'bg-[#7C3AED]/12' : ''
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      {isBestLive && (
-                        <Check
-                          className="h-4 w-4 shrink-0 text-emerald-400"
-                          aria-hidden="true"
-                        />
-                      )}
-                      <span className="text-sm font-bold text-white">{priceRow.store_name}</span>
-                      <span className="rounded border border-violet-400/30 bg-[#7C3AED]/15 px-2 py-0.5 text-[11px] font-medium text-violet-200">
-                        {priceRow.is_google_fallback
-                          ? 'Google Books · Referencia oficial'
-                          : `${effectiveVolumeLabel} · Rastreado en vivo`}
-                      </span>
-                      {drop.hasDrop && (
-                        <span className="font-mono-nums inline-flex items-center gap-1 rounded border border-emerald-400/60 bg-gradient-to-r from-[#7C3AED] to-emerald-500 px-2 py-0.5 text-[11px] font-extrabold text-white shadow-[0_0_14px_rgba(16,185,129,0.35)]">
-                          <TrendingDown className="h-3 w-3 shrink-0" aria-hidden="true" />
-                          <span>¡Bajó de precio! -{drop.discountPct}%</span>
-                        </span>
-                      )}
-                      {!priceRow.in_stock && (
-                        <span className="rounded border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200">
-                          Sin existencias
-                        </span>
-                      )}
-                    </div>
-                    <p className="mt-1 flex items-center gap-1.5 text-xs text-[#9CA3AF]">
-                      <Clock className="h-3 w-3 shrink-0 text-violet-300" aria-hidden="true" />
-                      <span>
-                        {priceRow.in_stock ? 'En stock' : 'Sin stock'} ·{' '}
-                        {formatRelativeHours(priceRow.last_updated)}
-                      </span>
-                    </p>
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
-                    <div className="text-left sm:text-right">
-                      <div className="flex items-baseline gap-2 sm:justify-end">
-                        {drop.hasDrop && priceRow.previous_price !== null && (
-                          <span className="font-mono-nums text-xs text-gray-500 line-through">
-                            {formatCurrencyPrice(priceRow.previous_price, priceRow.currency)}
-                          </span>
-                        )}
-                        <span
-                          className={`font-mono-nums text-base font-extrabold ${
-                            priceRow.in_stock ? 'text-emerald-300' : 'text-gray-400'
-                          }`}
-                        >
-                          {formatCurrencyPrice(priceRow.current_price, priceRow.currency)}
-                        </span>
-                      </div>
-                      <p className="font-mono-nums text-[11px] text-[#9CA3AF]">
-                        {priceRow.is_google_fallback
-                          ? 'Precio oficial de referencia'
-                          : 'Precio verificado en tienda'}
-                      </p>
-                    </div>
-
-                    <a
-                      href={priceRow.product_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={`Comprar ${series.seriesTitle} (${activeItem.volumeLabel}) en ${priceRow.store_name}`}
-                      onClick={() =>
-                        onTrackOfferClick(
-                          `${series.seriesTitle} (${activeItem.volumeLabel})`,
-                          priceRow.store_name
-                        )
-                      }
-                      className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
-                        isBestLive
-                          ? 'bg-[#7C3AED] text-white shadow-[0_0_16px_rgba(124,58,237,0.4)] hover:bg-[#6D28D9]'
-                          : 'border border-violet-400/35 bg-[#7C3AED]/20 text-white hover:bg-[#7C3AED]/35'
-                      }`}
-                    >
-                      <span>Comprar en {priceRow.store_name}</span>
-                      <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                    </a>
-                  </div>
-                </div>
-              );
-            })}
-
-            {livePricesResult.source !== 'supabase' &&
-              hasCuratedPricedOffers &&
-              sortedOffers.map((offer, idx) => {
-                const breakdown = getOfferBreakdown(offer);
-                const isBest = livePrices.length === 0 && idx === 0 && offer.inStock;
-                const offerDiscountPct =
-                  offer.originalPrice && offer.originalPrice > offer.price
-                    ? Math.round(((offer.originalPrice - offer.price) / offer.originalPrice) * 100)
-                    : 0;
-
-                return (
-                  <div
-                    key={offer.store}
-                    className={`flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between ${
-                      isBest ? 'bg-[#7C3AED]/10' : ''
-                    }`}
-                  >
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        {isBest && (
-                          <Check
-                            className="h-4 w-4 shrink-0 text-emerald-400"
-                            aria-hidden="true"
-                          />
-                        )}
-                        <span className="text-sm font-bold text-white">{offer.store}</span>
-                        <span className="rounded border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] font-medium text-gray-200">
-                          {effectiveVolumeLabel} Físico · {activeEdition.editionName}
-                        </span>
-                        {!offer.inStock && (
-                          <span className="rounded border border-amber-400/35 bg-amber-500/15 px-2 py-0.5 text-[11px] font-semibold text-amber-200">
-                            Sin existencias
-                          </span>
-                        )}
-                        {offer.inStock && offerDiscountPct > 0 && (
-                          <span className="font-mono-nums rounded bg-emerald-500/20 px-2 py-0.5 text-[11px] font-bold text-emerald-300">
-                            Oferta -{offerDiscountPct}%
-                          </span>
-                        )}
-                      </div>
-                      <p className="mt-1 text-xs text-[#9CA3AF]">
-                        {offer.inStock ? 'En stock' : 'Sin stock'} · {offer.shipping} · Verif.{' '}
-                        {formatVerifiedDate(offer.verifiedAt)}
-                      </p>
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-3 sm:justify-end">
-                      <div className="text-left sm:text-right">
-                        <div className="flex items-baseline gap-2 sm:justify-end">
-                          {offer.originalPrice && offer.originalPrice > offer.price && (
-                            <span className="font-mono-nums text-xs text-gray-500 line-through">
-                              {formatPrice(offer.originalPrice, region)}
-                            </span>
-                          )}
-                          <span
-                            className={`font-mono-nums text-base font-extrabold ${
-                              offer.inStock ? 'text-white' : 'text-gray-400'
-                            }`}
-                          >
-                            {formatPrice(breakdown.productPrice, region)}
-                          </span>
-                        </div>
-                        <p
-                          className={`font-mono-nums text-[11px] ${
-                            !offer.inStock
-                              ? 'text-amber-300/90'
-                              : breakdown.hasKnownTotal
-                              ? 'text-emerald-300'
-                              : 'text-amber-200/90'
-                          }`}
-                        >
-                          {!offer.inStock
-                            ? 'Reposición pendiente'
-                            : breakdown.hasKnownTotal && breakdown.totalPrice !== null
-                            ? `Total estimado: ${formatPrice(breakdown.totalPrice, region)}`
-                            : 'Envío aparte según carrito'}
-                        </p>
-                      </div>
-
-                      {offer.inStock ? (
-                        <a
-                          href={getVolumeSpecificOfferUrl(offer.url, effectiveVolumeNumber)}
-                          target="_blank"
-                          rel="sponsored noopener noreferrer"
-                          aria-label={`Comprar en ${offer.store} ${series.seriesTitle} (${effectiveVolumeLabel})`}
-                          onClick={() =>
-                            onTrackOfferClick(
-                              `${series.seriesTitle} (${effectiveVolumeLabel})`,
-                              offer.store
-                            )
-                          }
-                          className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
-                            isBest
-                              ? 'bg-[#7C3AED] text-white shadow-[0_0_16px_rgba(124,58,237,0.4)] hover:bg-[#6D28D9]'
-                              : 'border border-violet-400/35 bg-[#7C3AED]/20 text-white hover:bg-[#7C3AED]/35'
-                          }`}
-                        >
-                          <span>Comprar en {offer.store}</span>
-                          <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                        </a>
-                      ) : (
-                        <div className="flex items-center gap-2">
-                          {!activeAlert && (
-                            <button
-                              type="button"
-                              onClick={handleOpenStockAlertForm}
-                              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#7C3AED] px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#6D28D9] whitespace-nowrap shrink-0"
-                            >
-                              <Bell className="h-3.5 w-3.5" aria-hidden="true" />
-                              <span>Recibir alerta de stock</span>
-                            </button>
-                          )}
-                          <a
-                            href={getVolumeSpecificOfferUrl(offer.url, effectiveVolumeNumber)}
-                            target="_blank"
-                            rel="sponsored noopener noreferrer"
-                            aria-label={`Consultar disponibilidad de ${series.seriesTitle} en ${offer.store}`}
-                            className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-medium text-gray-300 transition-colors hover:border-white/30 hover:text-white whitespace-nowrap shrink-0"
-                          >
-                            <span>Consultar</span>
-                            <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                          </a>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-
-            {livePricesResult.source !== 'supabase' &&
-              !hasCuratedPricedOffers &&
-              dynamicStoreLinks.map((storeLink, idx) => (
-                <div
-                  key={storeLink.store}
-                  className={`flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between ${
-                    idx === 0 && livePrices.length === 0 ? 'bg-[#7C3AED]/10' : ''
-                  }`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-bold text-white">{storeLink.store}</span>
-                      <span className="rounded border border-violet-400/30 bg-[#7C3AED]/15 px-2 py-0.5 text-[11px] font-medium text-violet-200">
-                        {effectiveVolumeLabel} específico
-                      </span>
-                    </div>
-                    <p className="mt-1 text-xs text-[#9CA3AF]">
-                      Búsqueda directa para {series.seriesTitle} {effectiveVolumeLabel} · {storeLink.shippingNote}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-3 sm:justify-end">
-                    <span className="text-xs font-medium text-gray-300">
-                      Precio en tienda
-                    </span>
-                    <a
-                      href={storeLink.buyUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      aria-label={`Comprar ${series.seriesTitle} ${effectiveVolumeLabel} en ${storeLink.store}`}
-                      onClick={() =>
-                        onTrackOfferClick(
-                          `${series.seriesTitle} (${effectiveVolumeLabel})`,
-                          storeLink.store
-                        )
-                      }
-                      className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
-                        idx === 0 && livePrices.length === 0
-                          ? 'bg-[#7C3AED] text-white shadow-[0_0_16px_rgba(124,58,237,0.4)] hover:bg-[#6D28D9]'
-                          : 'border border-violet-400/35 bg-[#7C3AED]/20 text-white hover:bg-[#7C3AED]/35'
-                      }`}
-                    >
-                      <span>Comprar en {storeLink.store}</span>
-                      <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                    </a>
-                  </div>
-                </div>
-              ))}
-
-            {/* Opción Digital Kindle (transparente sin inventar precios) */}
-            <div className="flex flex-col gap-3 bg-[#0E0E1A] px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <Tablet className="h-4 w-4 shrink-0 text-violet-300" aria-hidden="true" />
-                  <span className="text-sm font-bold text-white">Edición Digital Kindle</span>
-                  <span className="rounded border border-violet-400/25 bg-[#7C3AED]/10 px-2 py-0.5 text-[11px] font-medium text-violet-200">
-                    Digital · Lectura inmediata
-                  </span>
-                </div>
-                <p className="mt-1 text-xs text-[#9CA3AF]">
-                  Disponible en catálogo digital de Amazon ({kindleDomain}) · Precio sujeto a tienda
-                </p>
-              </div>
-
-              <div className="flex items-center justify-between gap-4 sm:justify-end">
-                <span className="text-xs font-medium text-[#9CA3AF]">Precio en tienda</span>
-                <a
-                  href={kindleUrl}
-                  target="_blank"
-                  rel="sponsored noopener noreferrer"
-                  onClick={() =>
-                    onTrackOfferClick(
-                      `${series.seriesTitle} (${activeItem.volumeLabel} Digital)`,
-                      'Kindle'
-                    )
-                  }
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-white transition-colors hover:border-violet-400/50 hover:bg-[#7C3AED]/20 whitespace-nowrap shrink-0"
-                >
-                  <span>Consultar digital</span>
-                  <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                </a>
-              </div>
-            </div>
-          </div>
+          <StoreOfferList
+            title={series.seriesTitle}
+            volumeNumber={effectiveVolumeNumber}
+            isbn={volumeCoverResult?.isbn || null}
+            region={region}
+            curatedOffers={exactEditionItem ? exactEditionItem.offers[region] : []}
+            livePrices={livePrices}
+            liveLoading={livePricesLoading}
+            onTrackOfferClick={onTrackOfferClick}
+          />
         </div>
 
         {/* 4. GUÍA RÁPIDA DE COMPRA / POR DÓNDE EMPEZAR */}
@@ -1843,6 +1526,7 @@ export function MangaDetailView({
                       })()}
                       displayVolumeNumber={1}
                       sizes="md"
+                      loading="lazy"
                       showBadge={false}
                       className="w-full border border-white/10 shadow-md"
                     />
@@ -1875,28 +1559,5 @@ export function MangaDetailView({
       )}
     </motion.section>
   );
-}
-
-function getVolumeSpecificOfferUrl(url: string, volumeNumber: number): string {
-  try {
-    const parsed = new URL(url);
-    for (const param of ['k', 'busqueda', 'q']) {
-      const val = parsed.searchParams.get(param);
-      if (val) {
-        let updated = val;
-        if (/\b(vol|tomo|volume|#)\s*\d+/i.test(updated)) {
-          updated = updated.replace(/\b(vol|tomo|volume|#)\s*\d+/i, `$1 ${volumeNumber}`);
-        } else if (/\b\d+\b/.test(updated)) {
-          updated = updated.replace(/\b\d+\b/, String(volumeNumber));
-        } else {
-          updated = `${updated} ${volumeNumber}`;
-        }
-        parsed.searchParams.set(param, updated);
-      }
-    }
-    return parsed.toString();
-  } catch {
-    return url;
-  }
 }
 

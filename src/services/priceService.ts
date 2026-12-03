@@ -1,4 +1,5 @@
-import { isSupabaseConfigured, supabase } from '../lib/supabase.js';
+import { isSupabaseConfigured, supabaseConfig } from '../lib/supabase.js';
+import { buildStoreSearchUrl, getStoresForRegion } from '../data/stores';
 import {
   buildGoogleBooksVolumesUrl,
   isGoogleBooksRateLimited,
@@ -151,6 +152,19 @@ function isSupabaseBucketFresh(key: string): boolean {
   return Boolean(bucket && Date.now() - bucket.fetchedAt < SUPABASE_PRICE_CACHE_TTL_MS);
 }
 
+function getSupabaseRestHeaders(): Record<string, string> {
+  return {
+    apikey: supabaseConfig.anonKey,
+    Authorization: `Bearer ${supabaseConfig.anonKey}`,
+    'Content-Type': 'application/json',
+  };
+}
+
+function encodePostgrestInList(values: string[]): string {
+  const escaped = values.map((v) => `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`);
+  return `(${escaped.join(',')})`;
+}
+
 async function flushSupabaseBatch(): Promise<void> {
   const keysToFetch = Array.from(pendingBatchKeys);
   const waiters = pendingBatchWaiters;
@@ -158,7 +172,7 @@ async function flushSupabaseBatch(): Promise<void> {
   pendingBatchWaiters = [];
   batchFlushTimer = null;
 
-  if (!isSupabaseConfigured || !supabase || keysToFetch.length === 0) {
+  if (!isSupabaseConfigured || !supabaseConfig.url || keysToFetch.length === 0) {
     for (const resolve of waiters) resolve();
     return;
   }
@@ -168,22 +182,27 @@ async function flushSupabaseBatch(): Promise<void> {
     try {
       for (let i = 0; i < keysToFetch.length; i += SUPABASE_BATCH_CHUNK_SIZE) {
         const chunk = keysToFetch.slice(i, i + SUPABASE_BATCH_CHUNK_SIZE);
-        const { data, error } = await supabase
-          .from('manga_prices')
-          .select(
-            'id, manga_id, store_name, product_url, current_price, previous_price, currency, in_stock, last_updated'
-          )
-          .in('manga_id', chunk)
-          .order('current_price', { ascending: true });
+        const params = new URLSearchParams({
+          select:
+            'id,manga_id,store_name,product_url,current_price,previous_price,currency,in_stock,last_updated',
+          manga_id: `in.${encodePostgrestInList(chunk)}`,
+          order: 'current_price.asc',
+        });
+        const res = await fetch(`${supabaseConfig.url}/rest/v1/manga_prices?${params.toString()}`, {
+          headers: getSupabaseRestHeaders(),
+        });
+        if (!res.ok) continue;
 
-        if (error) continue;
+        const data = (await res.json()) as Array<Record<string, unknown>>;
 
         const grouped = new Map<string, MangaPriceRecord[]>();
         for (const k of chunk) grouped.set(k, []);
 
         if (Array.isArray(data)) {
           for (const row of data) {
-            const safeUrl = sanitizeHttpUrl(row.product_url);
+            const safeUrl = sanitizeHttpUrl(
+              typeof row.product_url === 'string' ? row.product_url : null
+            );
             const currentPrice = Number(row.current_price);
             const prevRaw =
               row.previous_price !== null && row.previous_price !== undefined
@@ -344,7 +363,7 @@ export async function fetchMangaPricesBySeriesIds(
     }
   }
 
-  if (!isSupabaseConfigured || !supabase || missingIds.length === 0) {
+  if (!isSupabaseConfigured || !supabaseConfig.url || missingIds.length === 0) {
     return result;
   }
 
@@ -356,12 +375,20 @@ export async function fetchMangaPricesBySeriesIds(
       try {
         let rows: Array<Record<string, unknown>> = [];
 
-        const rpcRes = await supabase.rpc('get_manga_prices_by_series_ids', {
-          p_series_ids: missingIds,
-        });
+        const rpcRes = await fetch(
+          `${supabaseConfig.url}/rest/v1/rpc/get_manga_prices_by_series_ids`,
+          {
+            method: 'POST',
+            headers: getSupabaseRestHeaders(),
+            body: JSON.stringify({ p_series_ids: missingIds }),
+          }
+        );
 
-        if (!rpcRes.error && Array.isArray(rpcRes.data)) {
-          rows = rpcRes.data as Array<Record<string, unknown>>;
+        if (rpcRes.ok) {
+          const rpcData = await rpcRes.json().catch(() => null);
+          if (Array.isArray(rpcData)) {
+            rows = rpcData as Array<Record<string, unknown>>;
+          }
         } else {
           const safeFilters = missingIds
             .map((sid) => sid.replace(/[^a-zA-Z0-9_-]/g, ''))
@@ -371,16 +398,21 @@ export async function fetchMangaPricesBySeriesIds(
             const orClause = safeFilters
               .flatMap((sid) => [`manga_id.eq.${sid}`, `manga_id.like.${sid}-%`])
               .join(',');
-            const fallbackRes = await supabase
-              .from('manga_prices')
-              .select(
-                'id, manga_id, store_name, product_url, current_price, previous_price, currency, in_stock, last_updated'
-              )
-              .or(orClause)
-              .order('current_price', { ascending: true });
-
-            if (!fallbackRes.error && Array.isArray(fallbackRes.data)) {
-              rows = fallbackRes.data as Array<Record<string, unknown>>;
+            const params = new URLSearchParams({
+              select:
+                'id,manga_id,store_name,product_url,current_price,previous_price,currency,in_stock,last_updated',
+              or: `(${orClause})`,
+              order: 'current_price.asc',
+            });
+            const fallbackRes = await fetch(
+              `${supabaseConfig.url}/rest/v1/manga_prices?${params.toString()}`,
+              { headers: getSupabaseRestHeaders() }
+            );
+            if (fallbackRes.ok) {
+              const fbData = await fallbackRes.json().catch(() => null);
+              if (Array.isArray(fbData)) {
+                rows = fbData as Array<Record<string, unknown>>;
+              }
             }
           }
         }
@@ -457,7 +489,7 @@ export async function prefetchMangaPricesBatch(
   keys: string[],
   signal?: AbortSignal
 ): Promise<void> {
-  if (!isSupabaseConfigured || !supabase || keys.length === 0) return;
+  if (!isSupabaseConfigured || keys.length === 0) return;
 
   const missingKeys = Array.from(
     new Set(keys.map((k) => (k || '').trim()).filter((k) => k && !isSupabaseBucketFresh(k)))
@@ -632,7 +664,7 @@ export async function fetchLiveMangaPrices(options: {
     )
   );
 
-  if (isSupabaseConfigured && supabase && (cleanKeys.length > 0 || seriesId)) {
+  if (isSupabaseConfigured && (cleanKeys.length > 0 || seriesId)) {
     if (seriesId && isSeriesBucketFresh(seriesId)) {
       const seriesRows = supabasePricesBySeriesId.get(seriesId)?.rows || [];
       const matched = resolveVolumePricesFromSeriesRows(seriesRows, cleanKeys, volumeNumber);
@@ -682,99 +714,40 @@ export async function fetchLiveMangaPrices(options: {
 }
 
 export interface VolumePurchaseLink {
+  storeId: string;
   store: string;
   buyUrl: string;
+  isAffiliate: boolean;
   shippingNote: string;
   isPrimary?: boolean;
 }
 
 /**
- * Genera enlaces directos de búsqueda/compra por tienda y región para un tomo específico.
+ * Genera enlaces directos de búsqueda/compra por tienda y región usando el registro centralizado.
  */
 export function buildVolumePurchaseLinks(
   seriesTitle: string,
   volumeNumber: number | null,
-  region: 'ES' | 'MX' | 'LATAM'
+  region: 'ES' | 'MX' | 'LATAM',
+  isbn?: string | null
 ): VolumePurchaseLink[] {
-  const cleanTitle = seriesTitle.replace(/\([^)]*\)/g, '').replace(/×/g, 'x').trim();
-  const volTerm = volumeNumber !== null ? ` Vol ${volumeNumber}` : '';
-  const queryEs = encodeURIComponent(`${cleanTitle}${volumeNumber !== null ? ` Tomo ${volumeNumber}` : ''} manga`);
-  const queryVol = encodeURIComponent(`${cleanTitle}${volTerm} manga`);
-
-  if (region === 'ES') {
-    return [
-      {
-        store: 'Amazon ES',
-        buyUrl: `https://www.amazon.es/s?k=${queryVol}&i=stripbooks`,
-        shippingNote: 'Envío Prime o gratuito en pedidos elegibles',
-        isPrimary: true,
-      },
-      {
-        store: 'Casa del Libro',
-        buyUrl: `https://www.casadellibro.com/busqueda-libros?busqueda=${queryEs}`,
-        shippingNote: 'Envío nacional o recogida en librería',
-      },
-      {
-        store: 'Norma Comics',
-        buyUrl: `https://www.normacomics.com/catalogsearch/result/?q=${queryEs}`,
-        shippingNote: 'Tienda especializada en manga en España',
-      },
-      {
-        store: 'Fnac España',
-        buyUrl: `https://www.fnac.es/SearchResult/ResultList.aspx?Search=${queryEs}`,
-        shippingNote: 'Envío a domicilio o recogida en tienda',
-      },
-      {
-        store: 'Panini España',
-        buyUrl: `https://www.panini.es/shp_esp_es/catalogsearch/result/?q=${queryEs}`,
-        shippingNote: 'Tienda oficial editorial Panini',
-      },
-    ];
-  }
-
-  if (region === 'MX') {
-    return [
-      {
-        store: 'Amazon MX',
-        buyUrl: `https://www.amazon.com.mx/s?k=${queryVol}&i=stripbooks`,
-        shippingNote: 'Envío nacional en México con Prime',
-        isPrimary: true,
-      },
-      {
-        store: 'Panini México',
-        buyUrl: `https://tiendapanini.com.mx/catalogsearch/result/?q=${queryEs}`,
-        shippingNote: 'Editorial oficial Panini México',
-      },
-      {
-        store: 'Buscalibre MX',
-        buyUrl: `https://www.buscalibre.com.mx/libros/search?q=${queryEs}`,
-        shippingNote: 'Envío asegurado en México',
-      },
-      {
-        store: 'Mercado Libre MX',
-        buyUrl: `https://listado.mercadolibre.com.mx/${encodeURIComponent(`${cleanTitle}${volumeNumber !== null ? ` tomo ${volumeNumber}` : ''} manga`)}`,
-        shippingNote: 'Vendedores verificados y envío Full',
-      },
-    ];
-  }
-
-  return [
-    {
-      store: 'Buscalibre',
-      buyUrl: `https://www.buscalibre.com/libros/search?q=${queryEs}`,
-      shippingNote: 'Envío internacional con seguimiento a Latinoamérica',
-      isPrimary: true,
-    },
-    {
-      store: 'Amazon Global',
-      buyUrl: `https://www.amazon.com/s?k=${queryVol}`,
-      shippingNote: 'Importación internacional directa',
-    },
-    {
-      store: 'Mercado Libre',
-      buyUrl: `https://listado.mercadolibre.com.ar/${encodeURIComponent(`${cleanTitle}${volumeNumber !== null ? ` tomo ${volumeNumber}` : ''} manga`)}`,
-      shippingNote: 'Disponibilidad regional en Latinoamérica',
-    },
-  ];
+  const regionalStores = getStoresForRegion(region, 'physical');
+  return regionalStores.map((storeDef, idx) => {
+    const resolved = buildStoreSearchUrl({
+      storeIdOrName: storeDef.id,
+      title: seriesTitle,
+      volumeNumber,
+      isbn,
+      region,
+    });
+    return {
+      storeId: storeDef.id,
+      store: storeDef.name,
+      buyUrl: resolved.url,
+      isAffiliate: resolved.isAffiliate,
+      shippingNote: storeDef.shippingHint || 'Consultar envío en tienda',
+      isPrimary: idx === 0,
+    };
+  });
 }
 

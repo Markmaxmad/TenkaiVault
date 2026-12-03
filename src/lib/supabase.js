@@ -1,7 +1,7 @@
-import { createClient } from '@supabase/supabase-js';
-
 /**
- * Cliente oficial de Supabase para Tenkai Vault.
+ * Cliente oficial de Supabase para Tenkai Vault con carga diferida (lazy).
+ * `@supabase/supabase-js` se importa dinámicamente solo cuando se abre login,
+ * registro, Mi Vault o existe una sesión activa.
  * Si VITE_SUPABASE_URL o VITE_SUPABASE_ANON_KEY aún no están configuradas,
  * el módulo activa un Modo Demostración seguro sin pantallas en blanco.
  */
@@ -44,30 +44,90 @@ function normalizeValidHttpUrl(raw) {
 const supabaseUrl = normalizeValidHttpUrl(import.meta.env.VITE_SUPABASE_URL);
 const supabaseAnonKey = sanitizeEnvValue(import.meta.env.VITE_SUPABASE_ANON_KEY);
 
-function initSupabaseClient() {
-  if (!supabaseUrl || !supabaseAnonKey) return null;
-  try {
-    return createClient(supabaseUrl, supabaseAnonKey, {
-      auth: {
-        persistSession: true,
-        autoRefreshToken: true,
-      },
-    });
-  } catch {
-    return null;
-  }
-}
+export const supabaseConfig = {
+  url: supabaseUrl,
+  anonKey: supabaseAnonKey,
+};
 
-export const supabase = initSupabaseClient();
-export const isSupabaseConfigured = Boolean(supabase);
+export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 
 const DEMO_USER_KEY = 'tenkai_demo_user_v1';
 const DEMO_SAVED_KEY = 'tenkai_demo_saved_v1';
+
+let supabaseClientPromise = null;
+let resolvedSupabaseClient = null;
+
+/**
+ * Comprueba de forma síncrona y sin cargar el SDK si existe una sesión guardada en el navegador.
+ */
+export function hasPersistedSessionHint() {
+  try {
+    if (localStorage.getItem(DEMO_USER_KEY)) return true;
+    for (let i = 0; i < localStorage.length; i += 1) {
+      const k = localStorage.key(i);
+      if (k && /^sb-.*-auth-token$/i.test(k) && localStorage.getItem(k)) {
+        return true;
+      }
+    }
+  } catch {
+    // Ignorar errores de almacenamiento
+  }
+  return false;
+}
+
+/**
+ * Carga e inicializa bajo demanda el cliente de Supabase.
+ */
+export async function getSupabaseClient() {
+  if (!isSupabaseConfigured) return null;
+  if (resolvedSupabaseClient) return resolvedSupabaseClient;
+
+  if (!supabaseClientPromise) {
+    supabaseClientPromise = import('@supabase/supabase-js')
+      .then(({ createClient }) => {
+        const client = createClient(supabaseUrl, supabaseAnonKey, {
+          auth: {
+            persistSession: true,
+            autoRefreshToken: true,
+          },
+        });
+        resolvedSupabaseClient = client;
+        return client;
+      })
+      .catch(() => {
+        supabaseClientPromise = null;
+        return null;
+      });
+  }
+
+  return supabaseClientPromise;
+}
+
+/**
+ * Suscribe un callback a los cambios de sesión de Supabase Auth cargando el SDK bajo demanda.
+ */
+export function subscribeToAuthStateChange(callback) {
+  if (!isSupabaseConfigured) return () => {};
+  let unsubscribed = false;
+  let subscription = null;
+
+  void getSupabaseClient().then((client) => {
+    if (unsubscribed || !client) return;
+    const { data } = client.auth.onAuthStateChange(callback);
+    subscription = data.subscription;
+  });
+
+  return () => {
+    unsubscribed = true;
+    subscription?.unsubscribe?.();
+  };
+}
 
 /**
  * Obtiene la sesión actual (Supabase o Demo).
  */
 export async function getCurrentUser() {
+  const supabase = await getSupabaseClient();
   if (supabase) {
     const { data, error } = await supabase.auth.getUser();
     if (error || !data?.user) return null;
@@ -95,6 +155,7 @@ export async function getCurrentUser() {
  * Conexión rápida con Google mediante Supabase OAuth (o Modo Demo si no hay claves).
  */
 export async function signInWithGoogle() {
+  const supabase = await getSupabaseClient();
   if (supabase) {
     const redirectTo = `${window.location.origin}${window.location.pathname}`;
     const { data, error } = await supabase.auth.signInWithOAuth({
@@ -129,6 +190,7 @@ export async function signInWithGoogle() {
  * Registra una nueva cuenta con correo y contraseña.
  */
 export async function signUpUser({ name, email, password }) {
+  const supabase = await getSupabaseClient();
   if (supabase) {
     const { data, error } = await supabase.auth.signUp({
       email,
@@ -173,6 +235,7 @@ export async function signUpUser({ name, email, password }) {
  * Inicia sesión con correo y contraseña.
  */
 export async function signInUser({ email, password }) {
+  const supabase = await getSupabaseClient();
   if (supabase) {
     const { data, error } = await supabase.auth.signInWithPassword({
       email,
@@ -209,6 +272,7 @@ export async function signInUser({ email, password }) {
  * Envía un correo de recuperación de contraseña (Supabase) o confirma en modo demo.
  */
 export async function resetUserPassword(email) {
+  const supabase = await getSupabaseClient();
   if (supabase) {
     const redirectTo = `${window.location.origin}${window.location.pathname}`;
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
@@ -224,6 +288,7 @@ export async function resetUserPassword(email) {
  * Cierra la sesión activa.
  */
 export async function signOutUser() {
+  const supabase = await getSupabaseClient();
   if (supabase) {
     await supabase.auth.signOut();
     return;
@@ -241,6 +306,7 @@ export async function signOutUser() {
 export async function fetchSavedMangas(userId) {
   if (!userId) return [];
 
+  const supabase = await getSupabaseClient();
   if (supabase) {
     const { data, error } = await supabase
       .from('saved_mangas')
@@ -266,6 +332,7 @@ export async function fetchSavedMangas(userId) {
  * Guarda un manga en la tabla `saved_mangas`.
  */
 export async function saveMangaToVault({ userId, mangaId, mangaTitle, coverUrl, region }) {
+  const supabase = await getSupabaseClient();
   if (supabase) {
     const { data, error } = await supabase
       .from('saved_mangas')
@@ -312,6 +379,7 @@ export async function saveMangaToVault({ userId, mangaId, mangaTitle, coverUrl, 
  * Elimina un manga de `saved_mangas`.
  */
 export async function removeMangaFromVault({ userId, mangaId }) {
+  const supabase = await getSupabaseClient();
   if (supabase) {
     const { error } = await supabase
       .from('saved_mangas')
@@ -387,6 +455,7 @@ export async function saveStockAlert({
     created_at: new Date().toISOString(),
   };
 
+  const supabase = await getSupabaseClient();
   if (supabase) {
     try {
       const { data, error } = await supabase
@@ -428,6 +497,7 @@ export async function saveStockAlert({
  */
 export async function removeStockAlert({ mangaId, region, email }) {
   const cleanEmail = (email || '').trim().toLowerCase();
+  const supabase = await getSupabaseClient();
   if (supabase && cleanEmail) {
     try {
       await supabase

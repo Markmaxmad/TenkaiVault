@@ -17,6 +17,7 @@ interface MangaCoverArtProps {
   showBadge?: boolean;
   showTitleOverlay?: boolean;
   sizes?: 'sm' | 'md' | 'lg';
+  loading?: 'lazy' | 'eager';
 }
 
 export function MangaCoverArt({
@@ -31,6 +32,7 @@ export function MangaCoverArt({
   showBadge = true,
   showTitleOverlay = false,
   sizes = 'md',
+  loading = 'eager',
 }: MangaCoverArtProps) {
   const [imageStatus, setImageStatus] = useState<{
     phase: CoverLoadPhase;
@@ -85,7 +87,7 @@ export function MangaCoverArt({
         volumeNumber={displayVolumeNumber ?? manga.volumeNumber}
         accentColor={manga.accentColor}
         externalLoading={isLoading}
-        loading="eager"
+        loading={loading}
         minWidth={100}
         minHeight={100}
         imgClassName="group-hover:scale-[1.04]"

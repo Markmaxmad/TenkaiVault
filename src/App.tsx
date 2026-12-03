@@ -2,12 +2,13 @@ import { Suspense, lazy, useState, useMemo, useEffect, useCallback, useRef } fro
 import { MANGAS, REGIONS } from './data/mangas.js';
 import { CatalogMangaItem, MANGA_CATALOG } from './data/mangaCatalog';
 import {
-  supabase,
+  hasPersistedSessionHint,
   getCurrentUser,
   signOutUser,
   fetchSavedMangas,
   saveMangaToVault,
   removeMangaFromVault,
+  subscribeToAuthStateChange,
 } from './lib/supabase.js';
 import {
   groupCatalogBySeries,
@@ -48,7 +49,9 @@ import { CatalogFilterCategory, ComparatorSection } from './components/Comparato
 import { GuidesSection } from './components/GuidesSection';
 import { Footer, LegalTopic } from './components/Footer';
 
-import { AuthPage } from './components/AuthPage';
+const AuthPage = lazy(() =>
+  import('./components/AuthPage').then((m) => ({ default: m.AuthPage }))
+);
 
 const VaultDrawer = lazy(() =>
   import('./components/VaultDrawer').then((m) => ({ default: m.VaultDrawer }))
@@ -513,7 +516,22 @@ export default function App() {
     }
   }, []);
 
+  const [authActivated, setAuthActivated] = useState<boolean>(() => {
+    const hash = typeof window !== 'undefined' ? window.location.hash : '';
+    return (
+      initialRoute.authOpen ||
+      initialRoute.vaultRequested ||
+      isSupabaseOAuthHash(hash) ||
+      hasPersistedSessionHint()
+    );
+  });
+
   useEffect(() => {
+    if (!authActivated) {
+      setAuthReady(true);
+      return;
+    }
+
     let active = true;
     getCurrentUser().then((u) => {
       if (!active) return;
@@ -522,42 +540,36 @@ export default function App() {
       void loadVaultForUser(u);
     });
 
-    if (supabase) {
-      const { data } = supabase.auth.onAuthStateChange((_event, session) => {
-        if (!active) return;
-        const supaUser = session?.user;
-        if (supaUser) {
-          const profile: UserProfile = {
-            id: supaUser.id,
-            email: supaUser.email || '',
-            name:
-              supaUser.user_metadata?.full_name ||
-              supaUser.user_metadata?.name ||
-              supaUser.user_metadata?.display_name ||
-              (supaUser.email ? supaUser.email.split('@')[0] : 'Lector'),
-            isDemo: false,
-          };
-          setUser(profile);
-          setAuthReady(true);
-          setAuthModal((prev) => (prev.open ? { ...prev, open: false } : prev));
-          void loadVaultForUser(profile);
-        } else {
-          setUser(null);
-          setAuthReady(true);
-          setSavedRecords([]);
-        }
-      });
-
-      return () => {
-        active = false;
-        data.subscription.unsubscribe();
-      };
-    }
+    const unsubscribe = subscribeToAuthStateChange((_event: string, session: any) => {
+      if (!active) return;
+      const supaUser = session?.user;
+      if (supaUser) {
+        const profile: UserProfile = {
+          id: supaUser.id,
+          email: supaUser.email || '',
+          name:
+            supaUser.user_metadata?.full_name ||
+            supaUser.user_metadata?.name ||
+            supaUser.user_metadata?.display_name ||
+            (supaUser.email ? supaUser.email.split('@')[0] : 'Lector'),
+          isDemo: false,
+        };
+        setUser(profile);
+        setAuthReady(true);
+        setAuthModal((prev) => (prev.open ? { ...prev, open: false } : prev));
+        void loadVaultForUser(profile);
+      } else {
+        setUser(null);
+        setAuthReady(true);
+        setSavedRecords([]);
+      }
+    });
 
     return () => {
       active = false;
+      unsubscribe();
     };
-  }, [loadVaultForUser]);
+  }, [authActivated, loadVaultForUser]);
 
   const [activeNav, setActiveNav] = useState<NavSectionKey>(initialRoute.activeNav);
   const [catalogCategory, setCatalogCategory] = useState<CatalogFilterCategory>(
@@ -595,6 +607,12 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const lastMajorRouteRef = useRef<string>('');
   const suppressHashSyncRef = useRef(false);
+
+  useEffect(() => {
+    if ((authModal.open || vaultOpen) && !authActivated) {
+      setAuthActivated(true);
+    }
+  }, [authModal.open, vaultOpen, authActivated]);
 
   // Al recargar dentro de un apartado específico del catálogo o Mi Vault, restaurar scroll / cajón
   useEffect(() => {
@@ -1221,26 +1239,28 @@ export default function App() {
 
   if (authModal.open) {
     return (
-      <AuthPage
-        mode={authModal.mode}
-        reasonMessage={authModal.reasonMessage}
-        onModeChange={(mode) => setAuthModal((prev) => ({ ...prev, mode }))}
-        onBack={() => {
-          try {
-            sessionStorage.removeItem('tenkai_pending_save_id');
-          } catch {
-            // Ignore
-          }
-          setAuthModal({
-            open: false,
-            mode: 'login',
-            reasonMessage: null,
-            pendingSaveManga: null,
-            pendingSaveCatalog: null,
-          });
-        }}
-        onAuthSuccess={handleAuthSuccess}
-      />
+      <Suspense fallback={<LazyViewFallback />}>
+        <AuthPage
+          mode={authModal.mode}
+          reasonMessage={authModal.reasonMessage}
+          onModeChange={(mode) => setAuthModal((prev) => ({ ...prev, mode }))}
+          onBack={() => {
+            try {
+              sessionStorage.removeItem('tenkai_pending_save_id');
+            } catch {
+              // Ignore
+            }
+            setAuthModal({
+              open: false,
+              mode: 'login',
+              reasonMessage: null,
+              pendingSaveManga: null,
+              pendingSaveCatalog: null,
+            });
+          }}
+          onAuthSuccess={handleAuthSuccess}
+        />
+      </Suspense>
     );
   }
 
