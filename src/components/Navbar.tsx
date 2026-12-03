@@ -304,6 +304,7 @@ export function Navbar({
       const picked = suggestions[activeIndex];
       const reqVol = catalogSearch.parsed.requestedVolume;
       setDropdownOpen(false);
+      inputRef.current?.blur();
       onSelectSuggestion(
         reqVol !== null ? `${picked.seriesTitle} tomo ${reqVol}` : picked.seriesTitle
       );
@@ -316,6 +317,7 @@ export function Navbar({
     }
 
     setDropdownOpen(false);
+    inputRef.current?.blur();
     onSubmitSearch(clean);
   };
 
@@ -655,6 +657,7 @@ export function Navbar({
                             onMouseDown={(e) => {
                               e.preventDefault();
                               setDropdownOpen(false);
+                              inputRef.current?.blur();
                               onSubmitSearch(term);
                             }}
                             className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/[0.06] px-2.5 py-1 text-xs font-medium text-gray-200 transition-colors hover:border-violet-400/50 hover:bg-[#7C3AED]/25 hover:text-white"
@@ -679,6 +682,7 @@ export function Navbar({
                           onMouseDown={(e) => {
                             e.preventDefault();
                             setDropdownOpen(false);
+                            inputRef.current?.blur();
                             onSelectSuggestion(trend);
                           }}
                           className="inline-flex items-center gap-1 rounded-full border border-violet-400/35 bg-[#7C3AED]/15 px-2.5 py-1 text-xs font-semibold text-violet-100 transition-colors hover:border-violet-400 hover:bg-[#7C3AED]/35 hover:text-white"
@@ -731,6 +735,7 @@ export function Navbar({
                     onMouseDown={(e) => {
                       e.preventDefault();
                       setDropdownOpen(false);
+                      inputRef.current?.blur();
                       onSelectSuggestion(
                         reqVol !== null ? `${item.seriesTitle} tomo ${reqVol}` : item.seriesTitle
                       );
@@ -837,6 +842,7 @@ export function Navbar({
                   onMouseDown={(e) => {
                     e.preventDefault();
                     setDropdownOpen(false);
+                    inputRef.current?.blur();
                     onSubmitSearch(searchQuery.trim());
                   }}
                   className={`flex cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-xs transition-colors ${

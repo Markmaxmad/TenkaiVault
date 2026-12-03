@@ -607,6 +607,8 @@ export default function App() {
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const lastMajorRouteRef = useRef<string>('');
   const suppressHashSyncRef = useRef(false);
+  const activeSearchQueryRef = useRef(activeSearchQuery);
+  activeSearchQueryRef.current = activeSearchQuery;
 
   useEffect(() => {
     if ((authModal.open || vaultOpen) && !authActivated) {
@@ -712,6 +714,14 @@ export default function App() {
       const parsed = parseAppRouteFromHash(window.location.hash);
       suppressHashSyncRef.current = true;
 
+      if (
+        parsed.viewMode === 'catalog' &&
+        !parsed.activeSearchQuery &&
+        activeSearchQueryRef.current.trim()
+      ) {
+        setRecentSearches(addRecentSearch(activeSearchQueryRef.current.trim()));
+      }
+
       setActiveNav(parsed.activeNav);
       setCatalogCategory(parsed.catalogCategory);
       setCatalogShowAll(parsed.catalogShowAll);
@@ -781,6 +791,16 @@ export default function App() {
   };
 
   const handleNavSelect = (section: NavSectionKey) => {
+    const termToArchive =
+      activeSearchQuery.trim() || (viewMode !== 'catalog' ? searchQuery.trim() : '');
+    if (termToArchive) {
+      setRecentSearches(addRecentSearch(termToArchive));
+    }
+    if (section === 'inicio' || viewMode !== 'catalog') {
+      setSearchQuery('');
+      setActiveSearchQuery('');
+      setDetailTarget(null);
+    }
     setActiveNav(section);
     setViewMode('catalog');
     if (section === 'inicio') {
@@ -885,12 +905,16 @@ export default function App() {
         showToast('No se pudo eliminar de Mi Vault.');
       }
     } else {
+      const safeCover =
+        (manga.cover && !manga.cover.startsWith('data:') ? manga.cover : '') ||
+        liveCovers[manga.malId] ||
+        '';
       try {
         const created = await saveMangaToVault({
           userId: user.id,
           mangaId: manga.id,
           mangaTitle: manga.title,
-          coverUrl: liveCovers[manga.malId] || manga.cover,
+          coverUrl: safeCover,
           region,
         });
         setSavedRecords((prev) => [created, ...prev.filter((r) => r.manga_id !== manga.id)]);
@@ -966,6 +990,7 @@ export default function App() {
   const runIntegratedSearch = (queryText: string, triggerExternalIfMissing = true) => {
     const clean = queryText.trim();
     if (!clean) return;
+    headerSearchInputRef.current?.blur();
     setSearchQuery(clean);
     setActiveSearchQuery(clean);
     setRecentSearches(addRecentSearch(clean));
@@ -1005,14 +1030,17 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const openMangaDetailFromCatalogItem = (catalogItem: CatalogMangaItem) => {
+  const openMangaDetailFromCatalogItem = (
+    catalogItem: CatalogMangaItem,
+    volumeNumber = 1
+  ) => {
     const matched = findMatchingSeriesGroup(catalogItem, ALL_SERIES_GROUPS);
     const targetSeries = matched || buildSeriesGroupFromCatalogItem(catalogItem);
     setDetailTarget({
       seriesId: targetSeries.seriesId,
       editionName: null,
-      volumeNumber: 1,
-      requestedVolume: null,
+      volumeNumber,
+      requestedVolume: volumeNumber > 1 ? volumeNumber : null,
       cameFromResults: false,
       externalSeries: matched ? null : targetSeries,
     });
@@ -1035,7 +1063,13 @@ export default function App() {
   };
 
   const handleBackToCatalog = () => {
+    const termToArchive =
+      activeSearchQuery.trim() || (viewMode !== 'catalog' ? searchQuery.trim() : '');
+    if (termToArchive) {
+      setRecentSearches(addRecentSearch(termToArchive));
+    }
     setViewMode('catalog');
+    setSearchQuery('');
     setActiveSearchQuery('');
     setDetailTarget(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1055,7 +1089,9 @@ export default function App() {
     }
 
     const exists = savedRecords.some((r) => r.manga_id === item.id);
-    const fullTitle = `${item.seriesTitle} — ${item.volumeLabel}`;
+    const volNum =
+      item.volumeNumber !== null && item.volumeNumber >= 0 ? item.volumeNumber : 1;
+    const fullTitle = `${item.seriesTitle} Tomo #${volNum}`;
 
     if (exists) {
       try {
@@ -1337,15 +1373,6 @@ export default function App() {
                     );
                   }}
                   onToggleSave={(manga) => {
-                    if (manga.seriesId.startsWith('catalog-')) {
-                      const catItem = MANGA_CATALOG.find(
-                        (c) => `catalog-${c.id}` === manga.seriesId
-                      );
-                      if (catItem) {
-                        void handleToggleSaveCatalog(catItem, manga.cover || '');
-                        return;
-                      }
-                    }
                     void handleToggleSave(manga);
                   }}
                   onSelectRelatedSeries={(nextSeries) => {
@@ -1503,9 +1530,9 @@ export default function App() {
               setVaultOpen(false);
               openMangaDetailFromItem(manga);
             }}
-            onSelectCatalogManga={(catItem) => {
+            onSelectCatalogManga={(catItem, volumeNumber) => {
               setVaultOpen(false);
-              openMangaDetailFromCatalogItem(catItem);
+              openMangaDetailFromCatalogItem(catItem, volumeNumber ?? 1);
             }}
             onSearchSavedTitle={(title) => {
               setVaultOpen(false);

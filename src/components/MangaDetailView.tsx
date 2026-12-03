@@ -620,7 +620,28 @@ export function MangaDetailView({
     ? calculatePriceDrop(bestLivePrice.current_price, bestLivePrice.previous_price)
     : { hasDrop: false, discountPct: 0 };
   const hasAnyLiveStock = livePrices.some((priceRow) => priceRow.in_stock !== false);
-  const isSaved = savedIds.includes(activeItem.id) || savedIds.includes(series.seriesId);
+  const currentSaveId =
+    exactEditionItem && exactEditionItem.volumeNumber === effectiveVolumeNumber
+      ? exactEditionItem.id
+      : effectiveVolumeNumber === 1 && series.seriesId.startsWith('catalog-')
+        ? series.seriesId
+        : `${series.seriesId}-vol-${effectiveVolumeNumber}`;
+  const isSaved =
+    savedIds.includes(currentSaveId) ||
+    (effectiveVolumeNumber === 1 && savedIds.includes(series.seriesId));
+  const catalogNumericId = series.seriesId.startsWith('catalog-')
+    ? Number(series.seriesId.replace('catalog-', ''))
+    : 0;
+  const catalogBatchCover = catalogNumericId
+    ? liveCatalogCovers[catalogNumericId] || ''
+    : '';
+  const baseSeriesCover =
+    liveCovers[activeItem.malId] ||
+    catalogBatchCover ||
+    activeItem.cover ||
+    liveVolumesInfo?.coverUrl ||
+    '';
+  const activeDisplayCoverUrl = volumeCoverResult?.coverUrl || baseSeriesCover || '';
   const hasAnyStock = hasCuratedPricedOffers
     ? livePrices.length > 0
       ? hasAnyLiveStock || sortedOffers.some((offer) => offer.inStock)
@@ -793,19 +814,6 @@ export function MangaDetailView({
           <div className="mx-auto flex w-full max-w-[290px] flex-col items-center md:mx-0 md:max-w-none md:items-stretch">
             <div className="w-44 sm:w-48 md:w-full">
               {(() => {
-                const catalogNumericId = series.seriesId.startsWith('catalog-')
-                  ? Number(series.seriesId.replace('catalog-', ''))
-                  : 0;
-                const catalogBatchCover = catalogNumericId
-                  ? liveCatalogCovers[catalogNumericId] || ''
-                  : '';
-                const baseSeriesCover =
-                  liveCovers[activeItem.malId] ||
-                  catalogBatchCover ||
-                  activeItem.cover ||
-                  liveVolumesInfo?.coverUrl ||
-                  '';
-
                 const hasRenderableCover = Boolean(
                   volumeCoverResult?.coverUrl || baseSeriesCover
                 );
@@ -870,7 +878,18 @@ export function MangaDetailView({
 
             <button
               type="button"
-              onClick={() => onToggleSave(activeItem)}
+              onClick={() =>
+                onToggleSave({
+                  ...activeItem,
+                  id: currentSaveId,
+                  seriesId: series.seriesId,
+                  seriesTitle: series.seriesTitle,
+                  volumeNumber: effectiveVolumeNumber,
+                  volumeLabel: `Tomo #${effectiveVolumeNumber}`,
+                  title: `${series.seriesTitle} Tomo #${effectiveVolumeNumber}`,
+                  cover: activeDisplayCoverUrl || activeItem.cover,
+                })
+              }
               aria-pressed={isSaved}
               className={`mt-3.5 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] md:min-h-[42px] ${
                 isSaved

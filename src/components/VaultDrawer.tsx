@@ -1,5 +1,15 @@
+import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Bookmark, Trash2, X, ExternalLink } from 'lucide-react';
+import {
+  Bookmark,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  Folder,
+  FolderOpen,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { MANGAS, REGIONS, formatPrice, getBestOffer } from '../data/mangas.js';
 import { CatalogMangaItem, MANGA_CATALOG } from '../data/mangaCatalog';
 import { getCachedCatalogBookCover } from '../services/coverService';
@@ -16,9 +26,37 @@ interface VaultDrawerProps {
   liveCatalogCovers?: Record<number, string>;
   region: RegionCode;
   onSelectManga: (manga: MangaItem) => void;
-  onSelectCatalogManga?: (item: CatalogMangaItem) => void;
+  onSelectCatalogManga?: (item: CatalogMangaItem, volumeNumber?: number) => void;
   onSearchSavedTitle: (title: string) => void;
   onRemoveSaved: (mangaId: string) => void;
+}
+
+interface NormalizedVaultEntry {
+  record: SavedMangaRecord;
+  catalogMatch?: MangaItem;
+  fallbackSeriesMangaMatch?: MangaItem;
+  catalog50Match?: CatalogMangaItem;
+  seriesName: string;
+  seriesKey: string;
+  volumeNumber: number | null;
+  displayTitle: string;
+  coverSrc: string | null;
+  fallbackUrls: Array<string | null | undefined>;
+  best: ReturnType<typeof getBestOffer>['bestOffer'];
+}
+
+interface SeriesVaultGroup {
+  seriesKey: string;
+  seriesName: string;
+  items: NormalizedVaultEntry[];
+}
+
+function normalizeSeriesKey(name: string): string {
+  return name
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
 }
 
 export function VaultDrawer({
@@ -35,6 +73,185 @@ export function VaultDrawer({
   onRemoveSaved,
 }: VaultDrawerProps) {
   useLockBodyScroll(open);
+  const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({});
+
+  const seriesGroups = useMemo<SeriesVaultGroup[]>(() => {
+    const groupsMap = new Map<string, SeriesVaultGroup>();
+
+    for (const record of savedRecords) {
+      const catalogMatch = MANGAS.find((m) => m.id === record.manga_id) as MangaItem | undefined;
+      const baseId = record.manga_id.replace(/-vol-\d+$/, '');
+      const fallbackSeriesMangaMatch =
+        catalogMatch || (MANGAS.find((m) => m.seriesId === baseId) as MangaItem | undefined);
+
+      const catalogIdMatch = record.manga_id.match(/^catalog-(\d+)(?:-vol-(\d+))?$/);
+      const catalog50Match = catalogIdMatch
+        ? MANGA_CATALOG.find((c) => String(c.id) === catalogIdMatch[1])
+        : undefined;
+
+      const volFromIdMatch = record.manga_id.match(/-vol-(\d+)$/);
+      const volFromTitleMatch = record.manga_title.match(/(?:Tomo|Vol\.?)\s*#?(\d+)/i);
+      const volumeNumber: number | null = volFromIdMatch
+        ? Number(volFromIdMatch[1])
+        : catalogMatch?.volumeNumber ??
+          (volFromTitleMatch ? Number(volFromTitleMatch[1]) : catalog50Match ? 1 : null);
+
+      const strippedTitle = record.manga_title
+        .replace(/\s*(?:[—\-·]\s*)?(?:Tomo|Vol\.?)\s*#?\d+.*$/i, '')
+        .trim();
+
+      const seriesName =
+        catalog50Match?.title ||
+        catalogMatch?.seriesTitle ||
+        fallbackSeriesMangaMatch?.seriesTitle ||
+        strippedTitle ||
+        record.manga_title;
+
+      const displayTitle =
+        volumeNumber !== null && volumeNumber > 0
+          ? `${seriesName} Tomo #${volumeNumber}`
+          : seriesName;
+
+      const savedCover =
+        record.cover_url && !record.cover_url.startsWith('data:') ? record.cover_url : null;
+      const seriesFallbackCover =
+        (catalogMatch && (liveCovers[catalogMatch.malId] || catalogMatch.cover)) ||
+        (fallbackSeriesMangaMatch &&
+          (liveCovers[fallbackSeriesMangaMatch.malId] || fallbackSeriesMangaMatch.cover)) ||
+        (catalog50Match &&
+          (liveCatalogCovers[catalog50Match.id] || getCachedCatalogBookCover(catalog50Match.id))) ||
+        null;
+
+      const coverSrc = savedCover || seriesFallbackCover;
+      const best = catalogMatch ? getBestOffer(catalogMatch, region).bestOffer : null;
+      const seriesKey = normalizeSeriesKey(seriesName);
+
+      const entry: NormalizedVaultEntry = {
+        record,
+        catalogMatch,
+        fallbackSeriesMangaMatch,
+        catalog50Match,
+        seriesName,
+        seriesKey,
+        volumeNumber,
+        displayTitle,
+        coverSrc,
+        fallbackUrls: [
+          seriesFallbackCover,
+          catalogMatch?.cover,
+          fallbackSeriesMangaMatch?.cover,
+        ],
+        best,
+      };
+
+      const existingGroup = groupsMap.get(seriesKey);
+      if (existingGroup) {
+        existingGroup.items.push(entry);
+      } else {
+        groupsMap.set(seriesKey, {
+          seriesKey,
+          seriesName,
+          items: [entry],
+        });
+      }
+    }
+
+    const result = Array.from(groupsMap.values());
+    for (const group of result) {
+      group.items.sort((a, b) => (a.volumeNumber ?? 1) - (b.volumeNumber ?? 1));
+    }
+    return result;
+  }, [savedRecords, liveCovers, liveCatalogCovers, region]);
+
+  const handleOpenEntry = (entry: NormalizedVaultEntry) => {
+    onClose();
+    if (entry.catalog50Match && onSelectCatalogManga) {
+      onSelectCatalogManga(entry.catalog50Match, entry.volumeNumber ?? 1);
+      return;
+    }
+    if (entry.catalogMatch) {
+      onSelectManga(entry.catalogMatch);
+      return;
+    }
+    if (entry.fallbackSeriesMangaMatch) {
+      onSelectManga({
+        ...entry.fallbackSeriesMangaMatch,
+        volumeNumber: entry.volumeNumber ?? entry.fallbackSeriesMangaMatch.volumeNumber,
+      });
+      return;
+    }
+    onSearchSavedTitle(entry.displayTitle);
+  };
+
+  const renderVolumeRow = (entry: NormalizedVaultEntry, nested = false) => {
+    const subtitle = entry.best
+      ? `${formatPrice(entry.best.price, region)} · ${entry.best.store}`
+      : entry.catalog50Match
+        ? `${entry.catalog50Match.category} · ${entry.catalog50Match.creator}`
+        : `Guardado en ${REGIONS[entry.record.region as RegionCode]?.label || region}`;
+
+    const actionLabel =
+      entry.catalog50Match || entry.fallbackSeriesMangaMatch
+        ? 'Ver tomo y tiendas'
+        : 'Buscar ediciones y tiendas';
+
+    return (
+      <motion.div
+        key={entry.record.id || entry.record.manga_id}
+        layout
+        initial={{ opacity: 0, y: 6 }}
+        animate={{ opacity: 1, y: 0 }}
+        exit={{ opacity: 0, x: 32 }}
+        className={`flex items-center justify-between gap-3 rounded-xl border p-3 transition-colors ${
+          nested
+            ? 'border-white/10 bg-[#141426]/85 hover:border-violet-400/35'
+            : 'border-white/10 bg-white/5 backdrop-blur-md hover:border-violet-400/35'
+        }`}
+      >
+        <button
+          type="button"
+          onClick={() => handleOpenEntry(entry)}
+          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+        >
+          <div className="h-16 w-12 shrink-0 overflow-hidden rounded-lg border border-white/10">
+            <ImageWithFallback
+              src={entry.coverSrc}
+              fallbackUrls={entry.fallbackUrls}
+              alt={entry.displayTitle}
+              title={entry.displayTitle}
+              loading="eager"
+              minWidth={60}
+              minHeight={60}
+              compact
+            />
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-bold text-white">{entry.displayTitle}</p>
+            <p
+              className={`mt-0.5 truncate text-xs ${
+                entry.best ? 'font-mono-nums text-emerald-300' : 'text-[#9CA3AF]'
+              }`}
+            >
+              {subtitle}
+            </p>
+            <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-violet-300">
+              {actionLabel} <ExternalLink className="h-3 w-3" aria-hidden="true" />
+            </span>
+          </div>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onRemoveSaved(entry.record.manga_id)}
+          aria-label={`Eliminar ${entry.displayTitle} de Mi Vault`}
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-gray-400 transition-colors hover:border-rose-400/40 hover:text-rose-300"
+        >
+          <Trash2 className="h-4 w-4" />
+        </button>
+      </motion.div>
+    );
+  };
+
   return (
     <AnimatePresence>
       {open && (
@@ -62,7 +279,7 @@ export function VaultDrawer({
                 <img
                   src="./assets/aistudio/logo_tenkai_vault_png_7c621237.png"
                   alt="Tenkai Vault"
-                  className="h-8 w-auto object-contain bg-transparent"
+                  className="h-8 w-auto bg-transparent object-contain"
                 />
                 <div>
                   <h2 className="font-display text-xl font-extrabold uppercase tracking-wide text-white">
@@ -91,163 +308,94 @@ export function VaultDrawer({
                   <Bookmark className="mb-3 h-8 w-8 text-violet-400" />
                   <h3 className="text-base font-bold text-white">Tu bóveda está vacía</h3>
                   <p className="mt-1.5 text-xs leading-relaxed text-[#9CA3AF]">
-                    Pulsa &ldquo;Guardar en Mi Vault&rdquo; en cualquier manga del catálogo o del
-                    buscador para tenerlo siempre a mano y comprar cuando quieras.
+                    Pulsa &ldquo;Guardar en Mi Vault&rdquo; en cualquier manga o tomo para
+                    organizarlo aquí por series.
                   </p>
                 </div>
               ) : (
                 <div className="space-y-3">
-                  {savedRecords.map((record) => {
-                    const catalogMatch = MANGAS.find((m) => m.id === record.manga_id) as
-                      | MangaItem
-                      | undefined;
-                    const catalog50Match = record.manga_id.startsWith('catalog-')
-                      ? MANGA_CATALOG.find((c) => `catalog-${c.id}` === record.manga_id)
-                      : undefined;
+                  {seriesGroups.map((group) => {
+                    if (group.items.length === 1) {
+                      return renderVolumeRow(group.items[0], false);
+                    }
 
-                    const rawCoverSrc =
-                      (catalogMatch && liveCovers[catalogMatch.malId]) ||
-                      (catalog50Match &&
-                        (liveCatalogCovers[catalog50Match.id] ||
-                          getCachedCatalogBookCover(catalog50Match.id))) ||
-                      record.cover_url ||
-                      catalogMatch?.cover ||
-                      null;
-                    const best = catalogMatch ? getBestOffer(catalogMatch, region).bestOffer : null;
+                    const isOpen = !!openFolders[group.seriesKey];
+                    const leadEntry = group.items[0];
+                    const volumePreview = group.items
+                      .slice(0, 4)
+                      .map((it) => `#${it.volumeNumber ?? 1}`)
+                      .join(', ');
+                    const extraCount =
+                      group.items.length > 4 ? ` +${group.items.length - 4}` : '';
 
                     return (
-                      <motion.div
-                        key={record.id || record.manga_id}
-                        layout
-                        initial={{ opacity: 0, y: 8 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, x: 40 }}
-                        className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-white/5 p-3 backdrop-blur-md"
+                      <div
+                        key={`folder-${group.seriesKey}`}
+                        className="overflow-hidden rounded-xl border border-violet-400/25 bg-white/[0.04] backdrop-blur-md"
                       >
-                        {catalog50Match ? (
-                          onSelectCatalogManga ? (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                onClose();
-                                onSelectCatalogManga(catalog50Match);
-                              }}
-                              className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                            >
-                              <div className="h-16 w-12 shrink-0 overflow-hidden rounded-lg border border-white/10">
-                                <ImageWithFallback
-                                  src={rawCoverSrc}
-                                  fallbackUrls={[record.cover_url, catalogMatch?.cover]}
-                                  alt={record.manga_title}
-                                  title={record.manga_title}
-                                  loading="eager"
-                                  minWidth={60}
-                                  minHeight={60}
-                                  compact
-                                />
-                              </div>
-                              <div className="min-w-0">
-                                <p className="truncate text-sm font-bold text-white">
-                                  {record.manga_title}
-                                </p>
-                                <p className="mt-0.5 truncate text-xs text-[#9CA3AF]">
-                                  {catalog50Match.category} · {catalog50Match.creator}
-                                </p>
-                                <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-violet-300">
-                                  Elegir tomo y tiendas{' '}
-                                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                                </span>
-                              </div>
-                            </button>
-                          ) : (
-                            <a
-                              href={catalog50Match.buyUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              onClick={onClose}
-                              className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                            >
-                              <div className="h-16 w-12 shrink-0 overflow-hidden rounded-lg border border-white/10">
-                                <ImageWithFallback
-                                  src={rawCoverSrc}
-                                  fallbackUrls={[record.cover_url, catalogMatch?.cover]}
-                                  alt={record.manga_title}
-                                  title={record.manga_title}
-                                  loading="eager"
-                                  minWidth={60}
-                                  minHeight={60}
-                                  compact
-                                />
-                              </div>
-                              <div className="min-w-0">
-                                <p className="truncate text-sm font-bold text-white">
-                                  {record.manga_title}
-                                </p>
-                                <p className="mt-0.5 truncate text-xs text-[#9CA3AF]">
-                                  {catalog50Match.category} · {catalog50Match.creator}
-                                </p>
-                                <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-violet-300">
-                                  Comprar manga en Amazon{' '}
-                                  <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                                </span>
-                              </div>
-                            </a>
-                          )
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              onClose();
-                              if (catalogMatch) {
-                                onSelectManga(catalogMatch);
-                              } else {
-                                onSearchSavedTitle(record.manga_title);
-                              }
-                            }}
-                            className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                          >
-                            <div className="h-16 w-12 shrink-0 overflow-hidden rounded-lg border border-white/10">
-                              <ImageWithFallback
-                                src={rawCoverSrc}
-                                fallbackUrls={[record.cover_url, catalogMatch?.cover]}
-                                alt={record.manga_title}
-                                title={record.manga_title}
-                                loading="eager"
-                                minWidth={60}
-                                minHeight={60}
-                                compact
-                              />
-                            </div>
-                            <div className="min-w-0">
-                              <p className="truncate text-sm font-bold text-white">
-                                {record.manga_title}
-                              </p>
-                              {best ? (
-                                <p className="font-mono-nums mt-0.5 text-xs text-emerald-300">
-                                  {formatPrice(best.price, region)} · {best.store}
-                                </p>
-                              ) : (
-                                <p className="mt-0.5 text-xs text-[#9CA3AF]">
-                                  Guardado en {REGIONS[record.region as RegionCode]?.label || region}
-                                </p>
-                              )}
-                              <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-violet-300">
-                                {catalogMatch ? 'Ver comparativa' : 'Buscar ediciones y tiendas'}{' '}
-                                <ExternalLink className="h-3 w-3" aria-hidden="true" />
-                              </span>
-                            </div>
-                          </button>
-                        )}
-
                         <button
                           type="button"
-                          onClick={() => onRemoveSaved(record.manga_id)}
-                          aria-label={`Eliminar ${record.manga_title} de Mi Vault`}
-                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-gray-400 transition-colors hover:border-rose-400/40 hover:text-rose-300"
+                          aria-expanded={isOpen}
+                          onClick={() =>
+                            setOpenFolders((prev) => ({
+                              ...prev,
+                              [group.seriesKey]: !isOpen,
+                            }))
+                          }
+                          className="flex w-full items-center justify-between gap-3 p-3 text-left transition-colors hover:bg-white/[0.04]"
                         >
-                          <Trash2 className="h-4 w-4" />
+                          <div className="flex min-w-0 flex-1 items-center gap-3">
+                            <div className="relative h-14 w-11 shrink-0 overflow-hidden rounded-lg border border-violet-400/30 bg-[#141426]">
+                              <ImageWithFallback
+                                src={leadEntry.coverSrc}
+                                fallbackUrls={leadEntry.fallbackUrls}
+                                alt={group.seriesName}
+                                title={group.seriesName}
+                                loading="eager"
+                                minWidth={50}
+                                minHeight={50}
+                                compact
+                              />
+                              <span className="absolute right-0.5 bottom-0.5 flex h-5 w-5 items-center justify-center rounded-md bg-violet-600/95 text-white shadow">
+                                {isOpen ? (
+                                  <FolderOpen className="h-3 w-3" aria-hidden="true" />
+                                ) : (
+                                  <Folder className="h-3 w-3" aria-hidden="true" />
+                                )}
+                              </span>
+                            </div>
+
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <p className="truncate text-sm font-bold text-white">
+                                  {group.seriesName}
+                                </p>
+                                <span className="shrink-0 rounded-full border border-violet-400/35 bg-violet-500/20 px-2 py-0.5 text-[10px] font-semibold text-violet-200">
+                                  {group.items.length} tomos
+                                </span>
+                              </div>
+                              <p className="mt-0.5 truncate text-xs text-[#9CA3AF]">
+                                Tomos guardados: {volumePreview}
+                                {extraCount}
+                              </p>
+                            </div>
+                          </div>
+
+                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-violet-300">
+                            {isOpen ? (
+                              <ChevronDown className="h-4 w-4" aria-hidden="true" />
+                            ) : (
+                              <ChevronRight className="h-4 w-4" aria-hidden="true" />
+                            )}
+                          </span>
                         </button>
-                      </motion.div>
+
+                        {isOpen && (
+                          <div className="space-y-2 border-t border-white/10 bg-black/20 p-2.5">
+                            {group.items.map((entry) => renderVolumeRow(entry, true))}
+                          </div>
+                        )}
+                      </div>
                     );
                   })}
                 </div>

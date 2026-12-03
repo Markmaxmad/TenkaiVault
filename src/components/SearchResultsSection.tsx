@@ -125,7 +125,7 @@ const FORMAT_FILTERS: FormatFilter[] = [
 interface ExternalMangaResultCardProps {
   item: GroundedMangaResult;
   region: RegionCode;
-  isSaved: boolean;
+  savedIds: string[];
   preloadedSeriesPrices?: MangaPriceRecord[];
   seriesBatchReady?: boolean;
   onToggleSaveExternalManga: (item: GroundedMangaResult) => void;
@@ -136,7 +136,7 @@ interface ExternalMangaResultCardProps {
 function ExternalMangaResultCard({
   item,
   region,
-  isSaved,
+  savedIds,
   preloadedSeriesPrices = [],
   seriesBatchReady = false,
   onToggleSaveExternalManga,
@@ -146,6 +146,9 @@ function ExternalMangaResultCard({
   const [selectedVol, setSelectedVol] = useState<number>(
     item.volumeNumber !== null && item.volumeNumber >= 0 ? item.volumeNumber : 1
   );
+  const currentVolSaveId =
+    selectedVol === (item.volumeNumber ?? 1) ? item.id : `${item.id}-vol-${selectedVol}`;
+  const isSaved = savedIds.includes(currentVolSaveId);
   const [userChangedVol, setUserChangedVol] = useState(false);
   const [liveVolumes, setLiveVolumes] = useState<LiveSeriesVolumesInfo | null>(null);
   const [loadingVolumes, setLoadingVolumes] = useState(true);
@@ -443,6 +446,7 @@ function ExternalMangaResultCard({
           onClick={() =>
             onToggleSaveExternalManga({
               ...item,
+              id: currentVolSaveId,
               seriesTitle: displayTitle,
               volumeNumber: selectedVol,
               volumeLabel: `Tomo #${selectedVol}`,
@@ -1476,7 +1480,7 @@ export function SearchResultsSection({
                       key={item.id}
                       item={item}
                       region={region}
-                      isSaved={savedIds.includes(item.id)}
+                      savedIds={savedIds}
                       preloadedSeriesPrices={extRows}
                       seriesBatchReady={batchSeriesDoneSignature === visibleSeriesSignature}
                       onToggleSaveExternalManga={onToggleSaveExternalManga}
