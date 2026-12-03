@@ -366,6 +366,9 @@ function ExternalMangaResultCard({
       : availableVolumes;
 
   const coverRawChain = useMemo(() => {
+    if (loadingCover && (userChangedVol || item.volumeNumber !== selectedVol)) {
+      return [];
+    }
     return volCoverRes && volCoverRes.source !== 'fallback'
       ? [
           volCoverRes.coverUrl,
@@ -388,6 +391,7 @@ function ExternalMangaResultCard({
             liveVolumes?.coverUrl,
           ];
   }, [
+    loadingCover,
     userChangedVol,
     item.volumeNumber,
     item.coverUrl,
@@ -428,6 +432,7 @@ function ExternalMangaResultCard({
       <div className="mx-auto w-40 lg:mx-0 lg:w-full">
         <div className="relative aspect-[2/3] overflow-hidden rounded-xl border border-white/15 bg-[#131324] shadow-md">
           <ImageWithFallback
+            key={`${item.id}-vol-${selectedVol}`}
             src={coverRawChain[0]}
             fallbackUrls={coverRawChain.slice(1)}
             alt={`Portada de ${displayTitle} Tomo #${selectedVol}`}

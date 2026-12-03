@@ -75,7 +75,9 @@ export function MangaCoverArt({
     >
       <ImageWithFallback
         src={coverUrl}
-        fallbackUrls={[...fallbackUrls, manga.cover]}
+        fallbackUrls={
+          isLoading && !coverUrl ? [] : [...fallbackUrls, manga.cover]
+        }
         alt={`Portada de ${manga.seriesTitle || manga.title} (${
           displayVolumeNumber !== null ? `Tomo #${displayVolumeNumber}` : manga.volumeLabel
         })`}

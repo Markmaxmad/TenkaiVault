@@ -56,6 +56,7 @@ export function useCoverLoader({
     return appendImageProxyFallbacks(clean);
   }, [urlsSignature, disableProxyFallback]);
 
+  const rawPrimaryUrl = typeof urls[0] === 'string' ? urls[0].trim() : '';
   const chainKey = candidateChain.join('||');
   const [attemptIndex, setAttemptIndex] = useState(0);
   const [phase, setPhase] = useState<CoverLoadPhase>(() =>
@@ -64,6 +65,7 @@ export function useCoverLoader({
   const imgRef = useRef<HTMLImageElement | null>(null);
   const blurTimerRef = useRef<number | null>(null);
   const loadedSrcRef = useRef<string | null>(null);
+  const prevPrimaryUrlRef = useRef<string>(rawPrimaryUrl);
   const attemptRef = useRef(0);
   attemptRef.current = attemptIndex;
 
@@ -74,11 +76,19 @@ export function useCoverLoader({
     }
   }, []);
 
-  // Solo reinicia cuando cambia la lista real; si la URL ya cargada sigue en la lista, evita parpadeos
+  // Solo evita reiniciar si el src principal es exactamente el mismo y ya cargó correctamente;
+  // al cambiar de tomo o portada principal siempre reinicia al intento 0.
   useEffect(() => {
     clearBlurTimer();
     const prevLoaded = loadedSrcRef.current;
-    if (prevLoaded && candidateChain.includes(prevLoaded)) {
+    const samePrimary =
+      rawPrimaryUrl !== '' &&
+      prevPrimaryUrlRef.current === rawPrimaryUrl &&
+      Boolean(prevLoaded && candidateChain.includes(prevLoaded));
+
+    prevPrimaryUrlRef.current = rawPrimaryUrl;
+
+    if (samePrimary && prevLoaded) {
       const existingIdx = candidateChain.indexOf(prevLoaded);
       attemptRef.current = existingIdx;
       setAttemptIndex(existingIdx);
@@ -90,7 +100,7 @@ export function useCoverLoader({
     setAttemptIndex(0);
     setPhase(candidateChain.length > 0 || externalLoading ? 'placeholder' : 'error');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chainKey, clearBlurTimer]);
+  }, [chainKey, rawPrimaryUrl, clearBlurTimer]);
 
   useEffect(() => {
     if (candidateChain.length > 0) {

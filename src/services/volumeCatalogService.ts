@@ -3,7 +3,7 @@ import {
   isGoogleBooksRateLimited,
   markGoogleBooksRateLimited,
 } from '../lib/googleBooks';
-import { fetchAniListGraphQL } from './coverService';
+import { fetchAniListGraphQL, isBackendCoverApiAvailable } from './coverService';
 import {
   buildVolumePurchaseLinks,
   fetchLiveMangaPrices,
@@ -30,7 +30,7 @@ export interface LiveSeriesVolumesInfo {
 
 const LIVE_VOLUMES_CACHE_PREFIX = 'tenkai_live_vols_v1:';
 const LIVE_VOLUMES_TTL_MS = 6 * 60 * 60 * 1000; // 6 horas — se actualiza automáticamente al salir tomos nuevos
-const REQUEST_TIMEOUT_MS = 5500;
+const REQUEST_TIMEOUT_MS = 3500;
 
 const inFlightVolumeLookups = new Map<string, Promise<LiveSeriesVolumesInfo>>();
 
@@ -524,7 +524,18 @@ export async function fetchLiveSeriesVolumes(
   }
 
   const run = (async (): Promise<LiveSeriesVolumesInfo> => {
-    const ani = await fetchAniListSeriesInfo(cleanTitle, malId, signal);
+    const initialCandidates = Array.from(
+      new Set([cleanTitle, ...alternateTitles].filter(Boolean))
+    );
+    const shouldQueryMdImmediately =
+      knownStatus !== 'Finalizado' || normalizeKey(cleanTitle).includes('jujutsu');
+
+    const [ani, mdInitial] = await Promise.all([
+      fetchAniListSeriesInfo(cleanTitle, malId, signal),
+      shouldQueryMdImmediately
+        ? fetchMangaDexVolumeCount(initialCandidates, signal)
+        : Promise.resolve(null),
+    ]);
 
     const candidateTitles = Array.from(
       new Set([
@@ -539,17 +550,14 @@ export async function fetchLiveSeriesVolumes(
         ? ani.status
         : knownStatus || 'Desconocido';
 
-    // Si la serie está finalizada y AniList ya devuelve el número exacto de tomos,
-    // aún consultamos MangaDex rápidamente solo si podría tener Tomo 0 (como JJK 0)
-    // o directamente cuando está en emisión para conocer el último tomo a la venta.
     const needsMangaDex =
       resolvedStatus !== 'Finalizado' ||
       !ani?.volumes ||
       normalizeKey(cleanTitle).includes('jujutsu');
 
-    const md = needsMangaDex
-      ? await fetchMangaDexVolumeCount(candidateTitles, signal)
-      : null;
+    const md =
+      mdInitial ||
+      (needsMangaDex ? await fetchMangaDexVolumeCount(candidateTitles, signal) : null);
 
     let jikan: Awaited<ReturnType<typeof fetchJikanVolumeCount>> = null;
     if (!ani?.volumes && !md?.maxVolume) {
@@ -613,7 +621,10 @@ export async function fetchLiveSeriesVolumes(
       alternateTitles: candidateTitles,
       synopsis: ani?.synopsis || jikan?.synopsis || null,
       releaseYear: ani?.releaseYear || jikan?.releaseYear || null,
-      coverUrl: ani?.coverUrl || md?.coverUrl || jikan?.coverUrl || null,
+      coverUrl:
+        ani?.coverUrl ||
+        jikan?.coverUrl ||
+        (isBackendCoverApiAvailable() ? md?.coverUrl || null : null),
       author: ani?.author || null,
       checkedAt: Date.now(),
     };

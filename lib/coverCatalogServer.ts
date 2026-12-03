@@ -4,7 +4,14 @@ import { MANGAS } from '../src/data/mangas.js';
 export interface ServerResolvedVolumeCover {
   coverUrl: string;
   fallbackUrls: string[];
-  source: 'mangadex' | 'google-books' | 'open-library-isbn' | 'anilist' | 'jikan' | 'fallback';
+  source:
+    | 'mangadex'
+    | 'itunes-books'
+    | 'google-books'
+    | 'open-library-isbn'
+    | 'anilist'
+    | 'jikan'
+    | 'fallback';
   isExactVolume: boolean;
   isSeriesFallback: boolean;
   isbn: string | null;
@@ -99,7 +106,8 @@ function isAllowedImageHost(hostname: string): boolean {
     lower === 'books.google.com' ||
     lower.endsWith('.googleusercontent.com') ||
     lower === 'covers.openlibrary.org' ||
-    lower.endsWith('.archive.org')
+    lower.endsWith('.archive.org') ||
+    lower.endsWith('.mzstatic.com')
   );
 }
 
@@ -543,6 +551,76 @@ async function resolveServerMangaDexExactVolume(
   return null;
 }
 
+const EXCLUDED_BUNDLE_REGEX =
+  /\b(?:box|pack|coffret|cofre|estuche|integral|omnibus|2\s*in\s*1|3\s*in\s*1|2\s*en\s*1|3\s*en\s*1)\b/i;
+
+function matchesSeriesAndVolumeServer(
+  rawTitle: string,
+  candidates: string[],
+  targetVol: number
+): boolean {
+  const normCombined = normalizeMatchText(rawTitle);
+  if (!normCombined || EXCLUDED_BUNDLE_REGEX.test(normCombined)) return false;
+
+  let matchedSeries = '';
+  for (const cand of candidates) {
+    const normCand = normalizeMatchText(cand);
+    if (!normCand) continue;
+    const words = normCand.split(' ').filter((w) => w.length >= 2);
+    if (words.length > 0 && words.every((w) => normCombined.includes(w))) {
+      matchedSeries = normCand;
+      break;
+    }
+  }
+  if (!matchedSeries) return false;
+
+  const withoutYears = rawTitle.replace(/\b(?:19|20)\d{2}\b/g, ' ');
+  const normWithoutYears = normalizeMatchText(withoutYears);
+  const seriesWords = matchedSeries
+    .split(' ')
+    .filter((w) => w.length >= 2 && w !== String(targetVol));
+  const remainder = seriesWords.reduce(
+    (acc, w) => acc.replace(new RegExp(`\\b${w}\\b`, 'gi'), ' '),
+    normWithoutYears
+  );
+  return new RegExp(`\\b0*${targetVol}\\b`).test(remainder);
+}
+
+async function resolveServerItunesExactVolume(
+  candidates: string[],
+  targetVol: number
+): Promise<{ coverUrl: string; fallbackUrls: string[] } | null> {
+  const cleanTitle = (candidates[0] || '').replace(/\([^)]*\)/g, ' ').replace(/×/g, 'x').trim();
+  if (!cleanTitle) return null;
+  try {
+    const res = await fetchWithTimeout(
+      `https://itunes.apple.com/search?term=${encodeURIComponent(`${cleanTitle} Vol ${targetVol}`)}&entity=ebook&limit=8`,
+      {},
+      3500
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as { results?: Array<{ trackName?: string; collectionName?: string; artworkUrl100?: string }> };
+    const hit = (json?.results || []).find(
+      (r) =>
+        r?.artworkUrl100 &&
+        matchesSeriesAndVolumeServer(
+          `${r.trackName || ''} ${r.collectionName || ''}`,
+          candidates,
+          targetVol
+        )
+    );
+    if (!hit?.artworkUrl100) return null;
+    const hiRes = hit.artworkUrl100.replace(/\/\d+x\d+bb\./, '/600x0w.');
+    const medRes = hit.artworkUrl100.replace(/\/\d+x\d+bb\./, '/400x0w.');
+    return {
+      coverUrl: hiRes,
+      fallbackUrls: medRes !== hiRes ? [medRes] : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function resolveVolumeCoverServer(params: {
   seriesTitle: string;
   volumeNumber: number | null;
@@ -574,12 +652,21 @@ export async function resolveVolumeCoverServer(params: {
     });
   };
 
-  // AniList metadata para títulos alternativos + sinopsis + portada general
+  // Consultar AniList metadata, MangaDex exacto e iTunes Books en paralelo para máxima velocidad
   const cleanSearch = seriesTitle.replace(/\([^)]*\)/g, '').replace(/×/g, 'x').trim();
-  const aniJson = await fetchAniListWithBackoff(
-    'query($search:String){Page(perPage:5){media(search:$search,type:MANGA,sort:[SEARCH_MATCH,POPULARITY_DESC]){format popularity title{romaji english native} synonyms description(asHtml:false) coverImage{extraLarge large}}}}',
-    { search: cleanSearch || seriesTitle }
+  const initialCandidates = Array.from(
+    new Set([seriesTitle, ...(params.alternateTitles || [])].filter(Boolean))
   );
+
+  const [aniJson, mdInitial, itunesInitial] = await Promise.all([
+    fetchAniListWithBackoff(
+      'query($search:String){Page(perPage:5){media(search:$search,type:MANGA,sort:[SEARCH_MATCH,POPULARITY_DESC]){format popularity title{romaji english native} synonyms description(asHtml:false) coverImage{extraLarge large}}}}',
+      { search: cleanSearch || seriesTitle }
+    ),
+    resolveServerMangaDexExactVolume(initialCandidates, targetVol),
+    resolveServerItunesExactVolume(initialCandidates, targetVol),
+  ]);
+
   const aniList = (aniJson?.data?.Page?.media || []) as Array<any>;
   const sortedAni = [...aniList].sort((a, b) => {
     const aM = a.format === 'MANGA' ? 1 : 0;
@@ -603,13 +690,34 @@ export async function resolveVolumeCoverServer(params: {
     new Set([seriesTitle, ...(params.alternateTitles || []), ...aniAlts].filter(Boolean))
   );
 
-  // 1. MangaDex exact volume
-  const mdExact = await resolveServerMangaDexExactVolume(candidates, targetVol);
+  const mdExact =
+    mdInitial ||
+    (itunesInitial ? null : await resolveServerMangaDexExactVolume(candidates, targetVol));
+
   if (mdExact) {
     const result: ServerResolvedVolumeCover = {
       coverUrl: mdExact.coverUrl,
-      fallbackUrls: [...mdExact.fallbackUrls, ...(aniCover ? [aniCover] : [])],
+      fallbackUrls: [
+        ...mdExact.fallbackUrls,
+        ...(itunesInitial ? [itunesInitial.coverUrl] : []),
+        ...(aniCover ? [aniCover] : []),
+      ],
       source: 'mangadex',
+      isExactVolume: true,
+      isSeriesFallback: false,
+      isbn: null,
+      canonicalTitle: aniTitle,
+      synopsis: aniSynopsis,
+    };
+    writeVolumeCache(result);
+    return result;
+  }
+
+  if (itunesInitial) {
+    const result: ServerResolvedVolumeCover = {
+      coverUrl: itunesInitial.coverUrl,
+      fallbackUrls: [...itunesInitial.fallbackUrls, ...(aniCover ? [aniCover] : [])],
+      source: 'itunes-books',
       isExactVolume: true,
       isSeriesFallback: false,
       isbn: null,

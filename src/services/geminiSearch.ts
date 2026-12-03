@@ -6,7 +6,11 @@ import {
   RegionCode,
 } from '../types/manga';
 import { parseSearchQuery } from '../lib/mangaSearch';
-import { fetchVolumeCover } from './coverService';
+import {
+  fetchVolumeCover,
+  isBackendCoverApiAvailable,
+  markBackendCoverApiUnavailable,
+} from './coverService';
 
 const REGION_MAP = REGIONS as Record<
   RegionCode,
@@ -313,6 +317,16 @@ export async function searchMangaWithGoogle(
   region: RegionCode,
   signal?: AbortSignal
 ): Promise<MangaSearchResult> {
+  if (!isBackendCoverApiAvailable()) {
+    return await buildExternalFallback(
+      query,
+      region,
+      'Mostrando portadas exactas y enlaces directos a librerías sin servidor backend.',
+      undefined,
+      signal
+    );
+  }
+
   try {
     const res = await fetch('/api/manga-search', {
       method: 'POST',
@@ -322,6 +336,18 @@ export async function searchMangaWithGoogle(
       body: JSON.stringify({ query, region }),
       signal,
     });
+
+    const contentType = res.headers.get('content-type') || '';
+    if (res.status === 404 || res.status === 405 || !contentType.includes('application/json')) {
+      markBackendCoverApiUnavailable();
+      return await buildExternalFallback(
+        query,
+        region,
+        'Mostrando portadas exactas y enlaces directos a librerías en modo estático.',
+        undefined,
+        signal
+      );
+    }
 
     const data = await res.json().catch(() => null);
 

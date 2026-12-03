@@ -246,6 +246,9 @@ export function MangaDetailView({
     };
   }, [series.seriesId, series.seriesTitle, series.japaneseTitle, series.malId, series.aliases, series.availableVolumes, refreshVolumesNonce]);
 
+  const liveAltTitlesRef = useRef<string[]>([]);
+  liveAltTitlesRef.current = liveVolumesInfo?.alternateTitles || [];
+
   useEffect(() => {
     if (!activeItem) return;
     const controller = new AbortController();
@@ -255,11 +258,13 @@ export function MangaDetailView({
     async function loadCover() {
       try {
         const altPool = Array.from(
-          new Set([
-            series.japaneseTitle,
-            ...series.aliases,
-            ...(liveVolumesInfo?.alternateTitles || []),
-          ].filter(Boolean))
+          new Set(
+            [
+              series.japaneseTitle,
+              ...series.aliases,
+              ...liveAltTitlesRef.current,
+            ].filter(Boolean)
+          )
         );
         const res = await fetchVolumeCover(series.seriesTitle, targetCoverVolume, {
           signal: controller.signal,
@@ -267,6 +272,19 @@ export function MangaDetailView({
         });
         if (!controller.signal.aborted) {
           setVolumeCoverResult(res.source !== 'fallback' ? res : null);
+
+          // Precarga silenciosa del tomo siguiente para cambio instantáneo al navegar
+          if (typeof targetCoverVolume === 'number' && targetCoverVolume >= 0) {
+            const nextVol = targetCoverVolume + 1;
+            const knownNext = liveVolumesInfo?.availableVolumes?.includes(nextVol);
+            if (knownNext) {
+              void fetchVolumeCover(series.seriesTitle, nextVol, {
+                signal: controller.signal,
+                alternateTitles: altPool,
+                skipAiVerification: true,
+              }).catch(() => undefined);
+            }
+          }
         }
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -283,7 +301,7 @@ export function MangaDetailView({
     return () => {
       controller.abort();
     };
-  }, [series.seriesId, series.seriesTitle, series.japaneseTitle, series.aliases, liveVolumesInfo?.alternateTitles, targetCoverVolume, activeItem?.id]);
+  }, [series.seriesId, series.seriesTitle, series.japaneseTitle, series.aliases, targetCoverVolume, activeItem?.id]);
 
   const seriesLookupKeys = useMemo(
     () =>
@@ -733,20 +751,26 @@ export function MangaDetailView({
               return (
                 <>
                   <MangaCoverArt
+                    key={`${series.seriesId}-vol-${targetCoverVolume ?? 'serie'}`}
                     manga={activeItem}
                     coverUrl={
                       volumeCoverResult?.coverUrl ||
                       (!coverLoading ||
                       targetCoverVolume === null ||
+                      targetCoverVolume === 1 ||
                       targetCoverVolume === activeItem.volumeNumber
                         ? baseSeriesCover || undefined
                         : undefined)
                     }
-                    fallbackUrls={[
-                      ...(volumeCoverResult?.fallbackUrls || []),
-                      ...(catalogBatchCover ? [catalogBatchCover] : []),
-                      ...(liveVolumesInfo?.coverUrl ? [liveVolumesInfo.coverUrl] : []),
-                    ]}
+                    fallbackUrls={
+                      coverLoading && targetCoverVolume !== null && targetCoverVolume !== 1
+                        ? []
+                        : [
+                            ...(volumeCoverResult?.fallbackUrls || []),
+                            ...(catalogBatchCover ? [catalogBatchCover] : []),
+                            ...(liveVolumesInfo?.coverUrl ? [liveVolumesInfo.coverUrl] : []),
+                          ]
+                    }
                     isLoading={coverLoading}
                     isSeriesFallback={showingCoverFallback}
                     fallbackMessage={coverFallbackNotice}
