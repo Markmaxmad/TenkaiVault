@@ -1,4 +1,4 @@
-import { isSupabaseConfigured, supabaseConfig } from '../lib/supabase.js';
+import { getSupabaseClient, isSupabaseConfigured, supabaseConfig } from '../lib/supabase.js';
 import { buildStoreSearchUrl, getStoresForRegion } from '../data/stores';
 import {
   buildGoogleBooksVolumesUrl,
@@ -9,14 +9,18 @@ import {
 export interface MangaPriceRecord {
   id: string;
   manga_id: string;
+  manga_slug?: string | null;
+  volume_number?: number | null;
   series_id?: string | null;
   store_name: string;
   product_url: string;
+  buy_url?: string;
   current_price: number;
   previous_price: number | null;
   currency: string;
-  in_stock: boolean;
+  in_stock: boolean | null;
   last_updated: string;
+  updated_at?: string;
   is_google_fallback?: boolean;
 }
 
@@ -183,14 +187,24 @@ async function flushSupabaseBatch(): Promise<void> {
       for (let i = 0; i < keysToFetch.length; i += SUPABASE_BATCH_CHUNK_SIZE) {
         const chunk = keysToFetch.slice(i, i + SUPABASE_BATCH_CHUNK_SIZE);
         const params = new URLSearchParams({
-          select:
-            'id,manga_id,store_name,product_url,current_price,previous_price,currency,in_stock,last_updated',
+          select: '*',
           manga_id: `in.${encodePostgrestInList(chunk)}`,
           order: 'current_price.asc',
         });
-        const res = await fetch(`${supabaseConfig.url}/rest/v1/manga_prices?${params.toString()}`, {
+        let res = await fetch(`${supabaseConfig.url}/rest/v1/manga_prices?${params.toString()}`, {
           headers: getSupabaseRestHeaders(),
         });
+
+        if (res.status === 400) {
+          const slugParams = new URLSearchParams({
+            select: '*',
+            manga_slug: `in.${encodePostgrestInList(chunk)}`,
+            order: 'current_price.asc',
+          });
+          res = await fetch(`${supabaseConfig.url}/rest/v1/manga_prices?${slugParams.toString()}`, {
+            headers: getSupabaseRestHeaders(),
+          });
+        }
         if (!res.ok) continue;
 
         const data = (await res.json()) as Array<Record<string, unknown>>;
@@ -199,33 +213,18 @@ async function flushSupabaseBatch(): Promise<void> {
         for (const k of chunk) grouped.set(k, []);
 
         if (Array.isArray(data)) {
-          for (const row of data) {
-            const safeUrl = sanitizeHttpUrl(
-              typeof row.product_url === 'string' ? row.product_url : null
-            );
-            const currentPrice = Number(row.current_price);
-            const prevRaw =
-              row.previous_price !== null && row.previous_price !== undefined
-                ? Number(row.previous_price)
-                : null;
-            if (!safeUrl || !Number.isFinite(currentPrice)) continue;
+          for (const rawRow of data) {
+            const record = normalizePriceRow(rawRow);
+            if (!record) continue;
 
-            const record: MangaPriceRecord = {
-              id: String(row.id),
-              manga_id: String(row.manga_id),
-              store_name: String(row.store_name),
-              product_url: safeUrl,
-              current_price: currentPrice,
-              previous_price: prevRaw !== null && Number.isFinite(prevRaw) ? prevRaw : null,
-              currency: String(row.currency || 'USD').toUpperCase(),
-              in_stock: Boolean(row.in_stock),
-              last_updated: String(row.last_updated || new Date().toISOString()),
-              is_google_fallback: false,
-            };
-
-            const list = grouped.get(record.manga_id) || [];
+            const bucketKey = grouped.has(record.manga_id)
+              ? record.manga_id
+              : record.manga_slug && grouped.has(record.manga_slug)
+                ? record.manga_slug
+                : record.manga_id;
+            const list = grouped.get(bucketKey) || [];
             list.push(record);
-            grouped.set(record.manga_id, list);
+            grouped.set(bucketKey, list);
           }
         }
 
@@ -249,7 +248,14 @@ function isSeriesBucketFresh(seriesId: string): boolean {
   return Boolean(bucket && Date.now() - bucket.fetchedAt < SUPABASE_PRICE_CACHE_TTL_MS);
 }
 
-function deriveSeriesIdFromRow(row: { series_id?: unknown; manga_id?: unknown }): string {
+function deriveSeriesIdFromRow(row: {
+  manga_slug?: unknown;
+  series_id?: unknown;
+  manga_id?: unknown;
+}): string {
+  if (typeof row.manga_slug === 'string' && row.manga_slug.trim()) {
+    return row.manga_slug.trim();
+  }
   if (typeof row.series_id === 'string' && row.series_id.trim()) {
     return row.series_id.trim();
   }
@@ -259,8 +265,27 @@ function deriveSeriesIdFromRow(row: { series_id?: unknown; manga_id?: unknown })
   return stripped || mid;
 }
 
+function parseRowVolumeNumber(row: Record<string, unknown>): number | null {
+  if (typeof row.volume_number === 'number' && Number.isFinite(row.volume_number)) {
+    return Math.max(0, Math.floor(row.volume_number));
+  }
+  const parsed = Number(row.volume_number);
+  if (row.volume_number !== null && row.volume_number !== undefined && Number.isFinite(parsed)) {
+    return Math.max(0, Math.floor(parsed));
+  }
+  const mid = typeof row.manga_id === 'string' ? row.manga_id.trim() : '';
+  const match = mid.match(/-(\d+)$/);
+  return match ? Number(match[1]) : null;
+}
+
 function normalizePriceRow(row: Record<string, unknown>): MangaPriceRecord | null {
-  const safeUrl = sanitizeHttpUrl(typeof row.product_url === 'string' ? row.product_url : null);
+  const rawUrl =
+    typeof row.buy_url === 'string' && row.buy_url.trim()
+      ? row.buy_url
+      : typeof row.product_url === 'string'
+        ? row.product_url
+        : null;
+  const safeUrl = sanitizeHttpUrl(rawUrl);
   const currentPrice = Number(row.current_price);
   const prevRaw =
     row.previous_price !== null && row.previous_price !== undefined
@@ -268,17 +293,31 @@ function normalizePriceRow(row: Record<string, unknown>): MangaPriceRecord | nul
       : null;
   if (!safeUrl || !Number.isFinite(currentPrice)) return null;
 
+  const derivedSlug = deriveSeriesIdFromRow(row);
+  const volNum = parseRowVolumeNumber(row);
+  const fallbackMangaId =
+    typeof row.manga_id === 'string' && row.manga_id.trim()
+      ? row.manga_id.trim()
+      : volNum !== null
+        ? `${derivedSlug}-${volNum}`
+        : derivedSlug;
+  const timestamp = String(row.updated_at || row.last_updated || new Date().toISOString());
+
   return {
     id: String(row.id),
-    manga_id: String(row.manga_id),
-    series_id: deriveSeriesIdFromRow(row),
+    manga_id: fallbackMangaId,
+    manga_slug: derivedSlug || null,
+    volume_number: volNum,
+    series_id: derivedSlug,
     store_name: String(row.store_name),
     product_url: safeUrl,
+    buy_url: safeUrl,
     current_price: currentPrice,
     previous_price: prevRaw !== null && Number.isFinite(prevRaw) ? prevRaw : null,
     currency: String(row.currency || 'USD').toUpperCase(),
-    in_stock: Boolean(row.in_stock),
-    last_updated: String(row.last_updated || new Date().toISOString()),
+    in_stock: typeof row.in_stock === 'boolean' ? row.in_stock : null,
+    last_updated: timestamp,
+    updated_at: timestamp,
     is_google_fallback: false,
   };
 }
@@ -390,28 +429,43 @@ export async function fetchMangaPricesBySeriesIds(
             rows = rpcData as Array<Record<string, unknown>>;
           }
         } else {
-          const safeFilters = missingIds
-            .map((sid) => sid.replace(/[^a-zA-Z0-9_-]/g, ''))
-            .filter(Boolean);
+          const slugParams = new URLSearchParams({
+            select: '*',
+            manga_slug: `in.${encodePostgrestInList(missingIds)}`,
+            order: 'current_price.asc',
+          });
+          const slugRes = await fetch(
+            `${supabaseConfig.url}/rest/v1/manga_prices?${slugParams.toString()}`,
+            { headers: getSupabaseRestHeaders() }
+          );
+          if (slugRes.ok) {
+            const slugData = await slugRes.json().catch(() => null);
+            if (Array.isArray(slugData)) {
+              rows = slugData as Array<Record<string, unknown>>;
+            }
+          } else {
+            const safeFilters = missingIds
+              .map((sid) => sid.replace(/[^a-zA-Z0-9_-]/g, ''))
+              .filter(Boolean);
 
-          if (safeFilters.length > 0) {
-            const orClause = safeFilters
-              .flatMap((sid) => [`manga_id.eq.${sid}`, `manga_id.like.${sid}-%`])
-              .join(',');
-            const params = new URLSearchParams({
-              select:
-                'id,manga_id,store_name,product_url,current_price,previous_price,currency,in_stock,last_updated',
-              or: `(${orClause})`,
-              order: 'current_price.asc',
-            });
-            const fallbackRes = await fetch(
-              `${supabaseConfig.url}/rest/v1/manga_prices?${params.toString()}`,
-              { headers: getSupabaseRestHeaders() }
-            );
-            if (fallbackRes.ok) {
-              const fbData = await fallbackRes.json().catch(() => null);
-              if (Array.isArray(fbData)) {
-                rows = fbData as Array<Record<string, unknown>>;
+            if (safeFilters.length > 0) {
+              const orClause = safeFilters
+                .flatMap((sid) => [`manga_id.eq.${sid}`, `manga_id.like.${sid}-%`])
+                .join(',');
+              const params = new URLSearchParams({
+                select: '*',
+                or: `(${orClause})`,
+                order: 'current_price.asc',
+              });
+              const fallbackRes = await fetch(
+                `${supabaseConfig.url}/rest/v1/manga_prices?${params.toString()}`,
+                { headers: getSupabaseRestHeaders() }
+              );
+              if (fallbackRes.ok) {
+                const fbData = await fallbackRes.json().catch(() => null);
+                if (Array.isArray(fbData)) {
+                  rows = fbData as Array<Record<string, unknown>>;
+                }
               }
             }
           }
@@ -472,14 +526,96 @@ export function resolveVolumePricesFromSeriesRows(
   }
   if (typeof volumeNumber === 'number' && volumeNumber >= 0) {
     const suffix = `-${volumeNumber}`;
-    const bySuffix = seriesRows.filter(
-      (row) => row.manga_id.endsWith(suffix) || (volumeNumber === 1 && /^catalog-\d+$/.test(row.manga_id))
+    const byVolumeOrSuffix = seriesRows.filter(
+      (row) =>
+        row.volume_number === volumeNumber ||
+        row.manga_id.endsWith(suffix) ||
+        (volumeNumber === 1 && /^catalog-\d+$/.test(row.manga_id))
     );
-    if (bySuffix.length > 0) {
-      return [...bySuffix].sort((a, b) => a.current_price - b.current_price);
+    if (byVolumeOrSuffix.length > 0) {
+      return [...byVolumeOrSuffix].sort((a, b) => a.current_price - b.current_price);
     }
   }
   return [];
+}
+
+/**
+ * Consulta directa de `manga_prices` usando el cliente oficial de Supabase
+ * filtrando por `manga_slug` (o identificadores equivalentes) y ordenando por `current_price` ascendente.
+ */
+export async function fetchStorePricesByMangaSlug(options: {
+  mangaSlug: string;
+  volumeNumber?: number | null;
+  fallbackSlugs?: string[];
+  signal?: AbortSignal;
+}): Promise<MangaPriceRecord[]> {
+  const { mangaSlug, volumeNumber = null, fallbackSlugs = [], signal } = options;
+  if (!isSupabaseConfigured) return [];
+
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+
+  const candidates = Array.from(
+    new Set([mangaSlug, ...fallbackSlugs].map((s) => (s || '').trim()).filter(Boolean))
+  );
+  if (candidates.length === 0) return [];
+
+  const supabase = await getSupabaseClient();
+  if (!supabase || signal?.aborted) return [];
+
+  let rawRows: Array<Record<string, unknown>> = [];
+
+  // 1. Consulta principal sobre `manga_slug` ordenada por `current_price` ascendente
+  const slugQuery = supabase
+    .from('manga_prices')
+    .select('*')
+    .in('manga_slug', candidates)
+    .order('current_price', { ascending: true });
+
+  const slugRes = await slugQuery;
+  if (!slugRes.error && Array.isArray(slugRes.data)) {
+    rawRows = slugRes.data as Array<Record<string, unknown>>;
+  }
+
+  // 2. Respaldo compatible si la tabla existente usa `series_id` o `manga_id`
+  if (rawRows.length === 0) {
+    const idCandidates = Array.from(
+      new Set([
+        ...candidates,
+        ...(volumeNumber !== null ? candidates.map((c) => `${c}-${volumeNumber}`) : []),
+      ])
+    );
+    const idRes = await supabase
+      .from('manga_prices')
+      .select('*')
+      .in('manga_id', idCandidates)
+      .order('current_price', { ascending: true });
+
+    if (!idRes.error && Array.isArray(idRes.data)) {
+      rawRows = idRes.data as Array<Record<string, unknown>>;
+    }
+  }
+
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+
+  const normalized = rawRows
+    .map(normalizePriceRow)
+    .filter((r): r is MangaPriceRecord => r !== null)
+    .sort((a, b) => a.current_price - b.current_price);
+
+  if (volumeNumber === null || normalized.length === 0) {
+    return normalized;
+  }
+
+  const matchingVol = normalized.filter(
+    (r) =>
+      r.volume_number === volumeNumber ||
+      r.manga_id.endsWith(`-${volumeNumber}`)
+  );
+  return matchingVol;
 }
 
 /**

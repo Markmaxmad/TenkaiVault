@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowUpRight,
   Bookmark,
@@ -14,8 +14,14 @@ import {
   getBestOffer,
   getOfferBreakdown,
 } from '../data/mangas.js';
+import {
+  fetchStorePricesByMangaSlug,
+  getSeriesTitleSlug,
+  MangaPriceRecord,
+} from '../services/priceService';
 import { BuyingGuide, Genre, MangaItem, RegionCode } from '../types/manga';
 import { MangaCoverArt } from './MangaCoverArt';
+import { SupabasePriceComparison } from './SupabasePriceComparison';
 import { LegalTopic } from './Footer';
 import { useLockBodyScroll } from '../lib/useLockBodyScroll';
 
@@ -45,6 +51,9 @@ export function MangaModal({
 }: MangaModalProps) {
   useLockBodyScroll(Boolean(manga));
 
+  const [supabasePrices, setSupabasePrices] = useState<MangaPriceRecord[]>([]);
+  const [supabasePricesLoading, setSupabasePricesLoading] = useState(false);
+
   useEffect(() => {
     if (!manga) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -53,6 +62,43 @@ export function MangaModal({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [manga, onClose]);
+
+  useEffect(() => {
+    if (!manga) {
+      setSupabasePrices([]);
+      setSupabasePricesLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const slug = getSeriesTitleSlug(manga.seriesTitle || manga.title);
+    setSupabasePricesLoading(true);
+
+    fetchStorePricesByMangaSlug({
+      mangaSlug: slug || manga.seriesId,
+      volumeNumber: manga.volumeNumber ?? 1,
+      fallbackSlugs: [manga.seriesId, manga.id].filter(Boolean),
+      signal: controller.signal,
+    })
+      .then((rows) => {
+        if (!controller.signal.aborted) {
+          setSupabasePrices(rows);
+        }
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (!controller.signal.aborted) {
+          setSupabasePrices([]);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setSupabasePricesLoading(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [manga]);
 
   if (!manga) return null;
 
@@ -117,6 +163,17 @@ export function MangaModal({
             </p>
 
             <p className="mt-3 text-sm leading-relaxed text-gray-300">{manga.synopsis}</p>
+
+            <div className="mt-5">
+              <SupabasePriceComparison
+                mangaTitle={manga.seriesTitle || manga.title}
+                volumeNumber={manga.volumeNumber ?? 1}
+                region={region}
+                prices={supabasePrices}
+                loading={supabasePricesLoading}
+                onTrackOfferClick={onTrackOfferClick}
+              />
+            </div>
 
             <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
               <div>

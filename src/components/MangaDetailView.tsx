@@ -45,6 +45,7 @@ import {
 import { MangaCoverArt } from './MangaCoverArt';
 import { ImageWithFallback } from './ImageWithFallback';
 import { StoreOfferList } from './StoreOfferList';
+import { SupabasePriceComparison } from './SupabasePriceComparison';
 import {
   buildProfessionalFallbackMessage,
   fetchVolumeCover,
@@ -56,6 +57,7 @@ import {
   calculatePriceDrop,
   fetchLiveMangaPrices,
   fetchMangaPricesBySeriesIds,
+  fetchStorePricesByMangaSlug,
   formatCurrencyPrice,
   formatRelativeHours,
   getSeriesTitleSlug,
@@ -160,6 +162,8 @@ export function MangaDetailView({
 
   const [seriesSupabasePrices, setSeriesSupabasePrices] = useState<MangaPriceRecord[]>([]);
   const [seriesBatchDoneKey, setSeriesBatchDoneKey] = useState<string | null>(null);
+  const [supabaseStorePrices, setSupabaseStorePrices] = useState<MangaPriceRecord[]>([]);
+  const [supabaseStorePricesLoading, setSupabaseStorePricesLoading] = useState(false);
   const [livePricesResult, setLivePricesResult] = useState<LivePricesResult>({
     prices: [],
     source: 'none',
@@ -418,6 +422,38 @@ export function MangaDetailView({
     seriesBatchDoneKey,
   ]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    const volNum = targetCoverVolume ?? activeItem?.volumeNumber ?? 1;
+    const titleSlug = getSeriesTitleSlug(series.seriesTitle);
+
+    setSupabaseStorePricesLoading(true);
+    fetchStorePricesByMangaSlug({
+      mangaSlug: titleSlug || series.seriesId,
+      volumeNumber: volNum,
+      fallbackSlugs: [series.seriesId, activeItem?.id || ''].filter(Boolean),
+      signal: controller.signal,
+    })
+      .then((rows) => {
+        if (!controller.signal.aborted) {
+          setSupabaseStorePrices(rows);
+        }
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (!controller.signal.aborted) {
+          setSupabaseStorePrices([]);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setSupabaseStorePricesLoading(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [series.seriesId, series.seriesTitle, activeItem?.id, activeItem?.volumeNumber, targetCoverVolume]);
+
   const relatedRecommendations = useMemo(() => {
     const curated = RELATED_SERIES_GRAPH[series.seriesId] || [];
     const byId = new Map<string, SeriesGroup>();
@@ -560,12 +596,15 @@ export function MangaDetailView({
     exactEditionItem && sortedOffers.some((o) => o.price > 0)
   );
 
-  const livePrices = livePricesResult.prices;
+  const livePrices =
+    supabaseStorePrices.length > 0 && livePricesResult.source !== 'supabase'
+      ? supabaseStorePrices
+      : livePricesResult.prices;
   const bestLivePrice = livePrices[0] ?? null;
   const bestLiveDrop = bestLivePrice
     ? calculatePriceDrop(bestLivePrice.current_price, bestLivePrice.previous_price)
     : { hasDrop: false, discountPct: 0 };
-  const hasAnyLiveStock = livePrices.some((priceRow) => priceRow.in_stock);
+  const hasAnyLiveStock = livePrices.some((priceRow) => priceRow.in_stock !== false);
   const isSaved = savedIds.includes(activeItem.id) || savedIds.includes(series.seriesId);
   const hasAnyStock = hasCuratedPricedOffers
     ? livePrices.length > 0
@@ -1423,6 +1462,21 @@ export function MangaDetailView({
               </div>
             </div>
           )}
+
+          <SupabasePriceComparison
+            mangaTitle={series.seriesTitle}
+            volumeNumber={effectiveVolumeNumber}
+            region={region}
+            prices={
+              supabaseStorePrices.length > 0
+                ? supabaseStorePrices
+                : livePricesResult.source === 'supabase'
+                  ? livePricesResult.prices
+                  : []
+            }
+            loading={supabaseStorePricesLoading && supabaseStorePrices.length === 0}
+            onTrackOfferClick={onTrackOfferClick}
+          />
 
           <StoreOfferList
             title={series.seriesTitle}

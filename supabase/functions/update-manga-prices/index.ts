@@ -1,189 +1,251 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
-interface MangaPriceRow {
+interface CatalogMangaInput {
+  manga_slug: string;
+  title: string;
+  volume_number?: number;
+  region?: 'ES' | 'MX' | 'LATAM';
+  currency?: string;
+}
+
+interface ExistingPriceRow {
   id: string;
-  manga_id: string;
+  manga_slug: string;
+  volume_number: number;
   store_name: string;
-  product_url: string;
   current_price: number;
   previous_price: number | null;
   currency: string;
-  in_stock: boolean;
-  last_updated: string;
+  buy_url: string;
+  updated_at: string;
 }
 
-interface ProviderPriceQuote {
-  price: number;
+interface StorePriceQuote {
+  store_name: string;
+  current_price: number;
   currency: string;
-  inStock: boolean;
-  productUrl?: string;
+  buy_url: string;
 }
 
 const ALLOWED_EXTERNAL_HOSTS = new Set([
+  'serpapi.com',
   'www.googleapis.com',
-  'api.rainforestapi.com',
-  'api.keepa.com',
 ]);
 
-function isSafeHttpsUrl(rawUrl: string): boolean {
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+  'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
+};
+
+const DEFAULT_CATALOG_MANGAS: CatalogMangaInput[] = [
+  { manga_slug: 'slam-dunk', title: 'Slam Dunk', volume_number: 1, region: 'ES', currency: 'EUR' },
+  { manga_slug: 'haikyu', title: 'Haikyu!!', volume_number: 1, region: 'ES', currency: 'EUR' },
+  { manga_slug: 'blue-lock', title: 'Blue Lock', volume_number: 1, region: 'ES', currency: 'EUR' },
+  { manga_slug: 'one-piece', title: 'One Piece', volume_number: 1, region: 'ES', currency: 'EUR' },
+  { manga_slug: 'sakamoto-days', title: 'Sakamoto Days', volume_number: 1, region: 'ES', currency: 'EUR' },
+  { manga_slug: 'dandadan', title: 'Dandadan', volume_number: 1, region: 'ES', currency: 'EUR' },
+];
+
+const MAX_ITEMS_PER_RUN = 25;
+
+function isSafeHttpUrl(rawUrl: unknown): rawUrl is string {
+  if (typeof rawUrl !== 'string') return false;
   try {
-    const parsed = new URL(rawUrl);
-    return parsed.protocol === 'https:';
+    const parsed = new URL(rawUrl.trim());
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
   } catch {
     return false;
   }
 }
 
-function extractIsbnOrAsin(mangaId: string, productUrl: string): {
-  isbn: string | null;
-  asin: string | null;
-} {
-  const cleanId = mangaId.replace(/[^0-9Xx]/g, '');
-  const isbn = cleanId.length === 10 || cleanId.length === 13 ? cleanId : null;
-  const asinMatch = productUrl.match(/\/(?:dp|gp\/product)\/([A-Z0-9]{10})/i);
-  return {
-    isbn,
-    asin: asinMatch?.[1] || null,
-  };
+function slugifyTitle(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 120);
+}
+
+function normalizeCurrency(rawPriceText: unknown, fallbackCurrency = 'USD'): string {
+  if (typeof rawPriceText !== 'string') return fallbackCurrency.toUpperCase();
+  const upper = rawPriceText.toUpperCase();
+  if (upper.includes('€') || upper.includes('EUR')) return 'EUR';
+  if (upper.includes('MX$') || upper.includes('MXN')) return 'MXN';
+  if (upper.includes('$') || upper.includes('USD')) return 'USD';
+  return fallbackCurrency.toUpperCase();
+}
+
+function parseSerpApiShoppingResults(
+  json: Record<string, unknown>,
+  fallbackCurrency: string
+): StorePriceQuote[] {
+  const rawList = Array.isArray(json.shopping_results) ? json.shopping_results : [];
+  const quotes: StorePriceQuote[] = [];
+  const seenStores = new Set<string>();
+
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+
+    const storeRaw = typeof rec.source === 'string' ? rec.source.trim() : '';
+    const priceNum =
+      typeof rec.extracted_price === 'number'
+        ? rec.extracted_price
+        : Number(rec.extracted_price);
+    const buyLink = isSafeHttpUrl(rec.link)
+      ? rec.link
+      : isSafeHttpUrl(rec.product_link)
+        ? rec.product_link
+        : null;
+
+    if (!storeRaw || !Number.isFinite(priceNum) || priceNum <= 0 || !buyLink) {
+      continue;
+    }
+
+    const storeKey = storeRaw.toLowerCase();
+    if (seenStores.has(storeKey)) continue;
+    seenStores.add(storeKey);
+
+    quotes.push({
+      store_name: storeRaw.slice(0, 80),
+      current_price: Number(priceNum.toFixed(2)),
+      currency: normalizeCurrency(rec.price, fallbackCurrency),
+      buy_url: buyLink,
+    });
+
+    if (quotes.length >= 6) break;
+  }
+
+  return quotes;
 }
 
 /**
- * Proveedor 1: Google Books API (compatible por ISBN o por título/consulta).
- * Funciona con o sin clave; si existe GOOGLE_BOOKS_API_KEY la adjunta.
+ * Consulta SerpApi (Google Shopping API) usando `PRICE_API_KEY`.
  */
-async function fetchGoogleBooksQuote(
-  mangaId: string,
-  productUrl: string,
-  googleApiKey?: string
-): Promise<ProviderPriceQuote | null> {
-  const { isbn } = extractIsbnOrAsin(mangaId, productUrl);
-  let query = '';
+async function fetchPricesFromSerpApi(
+  manga: CatalogMangaInput,
+  priceApiKey: string
+): Promise<StorePriceQuote[]> {
+  const volNum = manga.volume_number ?? 1;
+  const searchQuery = `${manga.title} Tomo ${volNum} manga`;
+  const region = manga.region || 'ES';
 
-  if (isbn) {
-    query = `isbn:${isbn}`;
-  } else {
-    try {
-      const urlObj = new URL(productUrl);
-      const searchTerm =
-        urlObj.searchParams.get('k') ||
-        urlObj.searchParams.get('q') ||
-        mangaId.replace(/^catalog-/, '').replace(/[-_]+/g, ' ');
-      query = `${searchTerm} manga`;
-    } catch {
-      query = `${mangaId} manga`;
-    }
+  const endpoint = new URL('https://serpapi.com/search.json');
+  endpoint.searchParams.set('engine', 'google_shopping');
+  endpoint.searchParams.set('q', searchQuery);
+  endpoint.searchParams.set('api_key', priceApiKey);
+  endpoint.searchParams.set('hl', 'es');
+  endpoint.searchParams.set('gl', region === 'MX' ? 'mx' : region === 'ES' ? 'es' : 'us');
+  endpoint.searchParams.set('num', '12');
+
+  if (!ALLOWED_EXTERNAL_HOSTS.has(endpoint.hostname)) {
+    return [];
   }
 
-  const targetUrl = new URL('https://www.googleapis.com/books/v1/volumes');
-  targetUrl.searchParams.set('q', query);
-  targetUrl.searchParams.set('maxResults', '3');
-  if (googleApiKey) targetUrl.searchParams.set('key', googleApiKey);
-
-  if (!ALLOWED_EXTERNAL_HOSTS.has(targetUrl.hostname)) return null;
-
-  const res = await fetch(targetUrl.toString(), {
+  const response = await fetch(endpoint.toString(), {
     headers: { Accept: 'application/json' },
   });
-  if (!res.ok) return null;
 
-  const json = await res.json();
-  const items = Array.isArray(json?.items) ? json.items : [];
-  for (const item of items) {
-    const sale = item?.saleInfo;
-    const retail = sale?.retailPrice || sale?.listPrice;
-    if (retail && typeof retail.amount === 'number' && retail.amount > 0) {
-      const safeBuyUrl =
-        typeof sale?.buyLink === 'string' && isSafeHttpsUrl(sale.buyLink)
-          ? sale.buyLink
-          : undefined;
-      return {
-        price: Number(retail.amount.toFixed(2)),
-        currency: String(retail.currencyCode || 'USD').toUpperCase(),
-        inStock: sale?.saleability === 'FOR_SALE' || sale?.saleability === 'FREE',
-        productUrl: safeBuyUrl,
-      };
-    }
+  if (!response.ok) {
+    throw new Error(`SerpApi respondió con estado ${response.status}`);
   }
 
-  return null;
+  const data = (await response.json()) as Record<string, unknown>;
+  return parseSerpApiShoppingResults(data, manga.currency || (region === 'ES' ? 'EUR' : region === 'MX' ? 'MXN' : 'USD'));
 }
 
 /**
- * Proveedor 2: Adaptador modular para Amazon PA-API / Rainforest API / Keepa API
- * usando el secreto `PRICE_API_KEY` configurado en Supabase Edge Function Secrets.
+ * Respaldo opcional usando Google Books API si no se configuró `PRICE_API_KEY`.
  */
-async function fetchMarketplaceQuoteWithPriceApiKey(
-  row: MangaPriceRow,
-  priceApiKey: string
-): Promise<ProviderPriceQuote | null> {
-  const { isbn, asin } = extractIsbnOrAsin(row.manga_id, row.product_url);
-  const storeLower = row.store_name.toLowerCase();
+async function fetchPricesFromGoogleBooks(
+  manga: CatalogMangaInput,
+  googleApiKey?: string
+): Promise<StorePriceQuote[]> {
+  const volNum = manga.volume_number ?? 1;
+  const endpoint = new URL('https://www.googleapis.com/books/v1/volumes');
+  endpoint.searchParams.set('q', `${manga.title} Vol. ${volNum} manga`);
+  endpoint.searchParams.set('maxResults', '5');
+  if (googleApiKey) endpoint.searchParams.set('key', googleApiKey);
 
-  // Ejemplo listo para Rainforest API (Amazon) cuando store_name incluye "amazon"
-  if (storeLower.includes('amazon') && (asin || isbn)) {
-    const endpoint = new URL('https://api.rainforestapi.com/request');
-    endpoint.searchParams.set('api_key', priceApiKey);
-    endpoint.searchParams.set('type', 'product');
-    endpoint.searchParams.set('amazon_domain', row.product_url.includes('amazon.es') ? 'amazon.es' : 'amazon.com');
-    if (asin) {
-      endpoint.searchParams.set('asin', asin);
-    } else if (isbn) {
-      endpoint.searchParams.set('gtin', isbn);
+  if (!ALLOWED_EXTERNAL_HOSTS.has(endpoint.hostname)) {
+    return [];
+  }
+
+  const response = await fetch(endpoint.toString(), {
+    headers: { Accept: 'application/json' },
+  });
+  if (!response.ok) return [];
+
+  const data = (await response.json()) as { items?: Array<Record<string, any>> };
+  const items = Array.isArray(data?.items) ? data.items : [];
+
+  for (const item of items) {
+    const sale = item?.saleInfo;
+    const priceObj = sale?.retailPrice || sale?.listPrice;
+    const buyUrl = sale?.buyLink || item?.volumeInfo?.infoLink;
+    if (
+      priceObj &&
+      typeof priceObj.amount === 'number' &&
+      priceObj.amount > 0 &&
+      isSafeHttpUrl(buyUrl)
+    ) {
+      return [
+        {
+          store_name: 'Google Play Libros',
+          current_price: Number(priceObj.amount.toFixed(2)),
+          currency: String(priceObj.currencyCode || manga.currency || 'USD').toUpperCase(),
+          buy_url: buyUrl,
+        },
+      ];
     }
+  }
 
-    if (!ALLOWED_EXTERNAL_HOSTS.has(endpoint.hostname)) return null;
+  return [];
+}
 
-    const res = await fetch(endpoint.toString(), {
-      headers: { Accept: 'application/json' },
+function sanitizeIncomingCatalog(rawList: unknown): CatalogMangaInput[] {
+  if (!Array.isArray(rawList)) return [];
+  const cleaned: CatalogMangaInput[] = [];
+
+  for (const entry of rawList) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Record<string, unknown>;
+    const rawTitle = typeof item.title === 'string' ? item.title.trim().slice(0, 140) : '';
+    const rawSlug =
+      typeof item.manga_slug === 'string' ? slugifyTitle(item.manga_slug) : slugifyTitle(rawTitle);
+
+    if (!rawSlug || !rawTitle) continue;
+
+    const rawVol =
+      typeof item.volume_number === 'number' && Number.isFinite(item.volume_number)
+        ? Math.max(0, Math.floor(item.volume_number))
+        : 1;
+
+    const region =
+      item.region === 'ES' || item.region === 'MX' || item.region === 'LATAM'
+        ? item.region
+        : 'ES';
+
+    cleaned.push({
+      manga_slug: rawSlug,
+      title: rawTitle,
+      volume_number: rawVol,
+      region,
+      currency: typeof item.currency === 'string' ? item.currency.trim().toUpperCase().slice(0, 6) : undefined,
     });
-    if (!res.ok) return null;
 
-    const data = await res.json();
-    const buybox = data?.product?.buybox_winner;
-    const rawPrice = buybox?.price?.value;
-    if (typeof rawPrice === 'number' && rawPrice > 0) {
-      return {
-        price: Number(rawPrice.toFixed(2)),
-        currency: String(buybox?.price?.currency || row.currency || 'USD').toUpperCase(),
-        inStock: Boolean(buybox?.availability?.type !== 'out_of_stock'),
-        productUrl:
-          typeof data?.product?.link === 'string' && isSafeHttpsUrl(data.product.link)
-            ? data.product.link
-            : undefined,
-      };
-    }
+    if (cleaned.length >= MAX_ITEMS_PER_RUN) break;
   }
 
-  // Fallback a Keepa API por ISBN/ASIN si PRICE_API_KEY es una clave de Keepa
-  if ((asin || isbn) && Deno.env.get('PRICE_PROVIDER') === 'keepa') {
-    const keepaUrl = new URL('https://api.keepa.com/product');
-    keepaUrl.searchParams.set('key', priceApiKey);
-    keepaUrl.searchParams.set('domain', row.product_url.includes('amazon.es') ? '9' : '1');
-    keepaUrl.searchParams.set('code', asin || isbn || '');
-    keepaUrl.searchParams.set('stats', '1');
-
-    if (!ALLOWED_EXTERNAL_HOSTS.has(keepaUrl.hostname)) return null;
-
-    const res = await fetch(keepaUrl.toString());
-    if (!res.ok) return null;
-    const json = await res.json();
-    const product = json?.products?.[0];
-    const currentCents = product?.stats?.current?.[0];
-    if (typeof currentCents === 'number' && currentCents > 0) {
-      return {
-        price: Number((currentCents / 100).toFixed(2)),
-        currency: row.product_url.includes('amazon.es') ? 'EUR' : 'USD',
-        inStock: true,
-      };
-    }
-  }
-
-  return null;
+  return cleaned;
 }
 
 Deno.serve(async (req: Request) => {
   if (req.method === 'OPTIONS') {
-    return new Response(null, { status: 204 });
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
   }
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL');
@@ -194,12 +256,12 @@ Deno.serve(async (req: Request) => {
 
   if (!supabaseUrl || !serviceRoleKey) {
     return Response.json(
-      { ok: false, error: 'Faltan SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY.' },
-      { status: 500 }
+      { ok: false, error: 'Faltan variables de entorno SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY.' },
+      { status: 500, headers: CORS_HEADERS }
     );
   }
 
-  // Verificar autorización del Cron / administrador mediante Bearer token
+  // Verificar autorización mediante service role o secreto de cron
   const authHeader = req.headers.get('Authorization') || '';
   const bearerToken = authHeader.replace(/^Bearer\s+/i, '').trim();
   const isAuthorized =
@@ -209,7 +271,7 @@ Deno.serve(async (req: Request) => {
   if (!isAuthorized) {
     return Response.json(
       { ok: false, error: 'No autorizado para ejecutar update-manga-prices.' },
-      { status: 401 }
+      { status: 401, headers: CORS_HEADERS }
     );
   }
 
@@ -217,88 +279,133 @@ Deno.serve(async (req: Request) => {
     auth: { persistSession: false },
   });
 
-  const { data: rows, error: fetchError } = await supabase
-    .from('manga_prices')
-    .select('*')
-    .order('last_updated', { ascending: true })
-    .limit(100);
+  // 1. Leer lista de mangas desde el body JSON o usar catálogo base
+  let catalogToSync: CatalogMangaInput[] = [];
+  if (req.method === 'POST') {
+    try {
+      const body = (await req.json()) as { mangas?: unknown };
+      catalogToSync = sanitizeIncomingCatalog(body?.mangas);
+    } catch {
+      catalogToSync = [];
+    }
+  }
 
-  if (fetchError) {
+  if (catalogToSync.length === 0) {
+    catalogToSync = DEFAULT_CATALOG_MANGAS;
+  }
+
+  // 2. Consultar precios actuales almacenados para preservar `previous_price` antes del .upsert()
+  const targetSlugs = Array.from(new Set(catalogToSync.map((m) => m.manga_slug)));
+  const { data: existingRows, error: selectError } = await supabase
+    .from('manga_prices')
+    .select('manga_slug, volume_number, store_name, current_price, previous_price')
+    .in('manga_slug', targetSlugs);
+
+  if (selectError) {
     return Response.json(
-      { ok: false, error: fetchError.message },
-      { status: 500 }
+      { ok: false, error: `Error al consultar precios existentes: ${selectError.message}` },
+      { status: 500, headers: CORS_HEADERS }
     );
   }
 
-  const list = (rows || []) as MangaPriceRow[];
-  let updatedCount = 0;
-  let unchangedCount = 0;
-  const errors: Array<{ id: string; manga_id: string; reason: string }> = [];
+  const existingByCompositeKey = new Map<
+    string,
+    Pick<ExistingPriceRow, 'current_price' | 'previous_price'>
+  >();
 
-  for (const row of list) {
+  for (const row of (existingRows || []) as Array<Partial<ExistingPriceRow>>) {
+    if (!row.manga_slug || !row.store_name || typeof row.current_price !== 'number') continue;
+    const vol = typeof row.volume_number === 'number' ? row.volume_number : 1;
+    existingByCompositeKey.set(`${row.manga_slug}::${vol}::${row.store_name}`, {
+      current_price: Number(row.current_price),
+      previous_price:
+        row.previous_price !== null && row.previous_price !== undefined
+          ? Number(row.previous_price)
+          : null,
+    });
+  }
+
+  // 3. Consultar API externa (SerpApi Google Shopping con PRICE_API_KEY o respaldo Google Books)
+  const upsertPayloads: Array<{
+    manga_slug: string;
+    volume_number: number;
+    store_name: string;
+    current_price: number;
+    previous_price: number | null;
+    currency: string;
+    buy_url: string;
+    updated_at: string;
+  }> = [];
+  const errors: Array<{ manga_slug: string; reason: string }> = [];
+  const nowIso = new Date().toISOString();
+
+  for (const manga of catalogToSync) {
+    const volNum = manga.volume_number ?? 1;
     try {
-      let quote: ProviderPriceQuote | null = null;
+      const quotes = priceApiKey
+        ? await fetchPricesFromSerpApi(manga, priceApiKey)
+        : await fetchPricesFromGoogleBooks(manga, googleBooksKey);
 
-      if (priceApiKey) {
-        quote = await fetchMarketplaceQuoteWithPriceApiKey(row, priceApiKey);
-      }
+      for (const quote of quotes) {
+        const key = `${manga.manga_slug}::${volNum}::${quote.store_name}`;
+        const existing = existingByCompositeKey.get(key);
 
-      if (!quote && (row.store_name.toLowerCase().includes('google') || !priceApiKey)) {
-        quote = await fetchGoogleBooksQuote(row.manga_id, row.product_url, googleBooksKey);
-      }
+        let nextPreviousPrice: number | null = null;
+        if (existing) {
+          const oldCents = Math.round(existing.current_price * 100);
+          const newCents = Math.round(quote.current_price * 100);
+          // Antes de sobrescribir current_price, guardamos el precio anterior en previous_price
+          nextPreviousPrice =
+            oldCents !== newCents ? existing.current_price : existing.previous_price;
+        }
 
-      if (!quote) {
-        unchangedCount += 1;
-        continue;
-      }
-
-      const currentCents = Math.round(Number(row.current_price) * 100);
-      const nextCents = Math.round(quote.price * 100);
-      const priceChanged = currentCents !== nextCents;
-      const nowIso = new Date().toISOString();
-
-      const updatePayload: Partial<MangaPriceRow> = {
-        in_stock: quote.inStock,
-        currency: quote.currency || row.currency,
-        last_updated: nowIso,
-      };
-
-      if (quote.productUrl && isSafeHttpsUrl(quote.productUrl) && row.store_name.toLowerCase().includes('google')) {
-        updatePayload.product_url = quote.productUrl;
-      }
-
-      if (priceChanged) {
-        updatePayload.previous_price = Number(row.current_price);
-        updatePayload.current_price = quote.price;
-      }
-
-      const { error: updateErr } = await supabase
-        .from('manga_prices')
-        .update(updatePayload)
-        .eq('id', row.id);
-
-      if (updateErr) {
-        errors.push({ id: row.id, manga_id: row.manga_id, reason: updateErr.message });
-      } else if (priceChanged) {
-        updatedCount += 1;
-      } else {
-        unchangedCount += 1;
+        upsertPayloads.push({
+          manga_slug: manga.manga_slug,
+          volume_number: volNum,
+          store_name: quote.store_name,
+          current_price: quote.current_price,
+          previous_price: nextPreviousPrice,
+          currency: quote.currency,
+          buy_url: quote.buy_url,
+          updated_at: nowIso,
+        });
       }
     } catch (err) {
       errors.push({
-        id: row.id,
-        manga_id: row.manga_id,
-        reason: err instanceof Error ? err.message : 'Error desconocido',
+        manga_slug: manga.manga_slug,
+        reason: err instanceof Error ? err.message : 'Error consultando proveedor externo',
       });
     }
   }
 
-  return Response.json({
-    ok: true,
-    processed: list.length,
-    updated: updatedCount,
-    unchanged: unchangedCount,
-    errors,
-    timestamp: new Date().toISOString(),
-  });
+  // 4. Hacer .upsert() con SUPABASE_SERVICE_ROLE_KEY sobre (manga_slug, volume_number, store_name)
+  if (upsertPayloads.length > 0) {
+    const { error: upsertError } = await supabase
+      .from('manga_prices')
+      .upsert(upsertPayloads, {
+        onConflict: 'manga_slug,volume_number,store_name',
+      });
+
+    if (upsertError) {
+      return Response.json(
+        {
+          ok: false,
+          error: `Error al guardar precios en manga_prices: ${upsertError.message}`,
+        },
+        { status: 500, headers: CORS_HEADERS }
+      );
+    }
+  }
+
+  return Response.json(
+    {
+      ok: true,
+      provider: priceApiKey ? 'serpapi-google-shopping' : 'google-books-fallback',
+      processedMangas: catalogToSync.length,
+      upsertedOffers: upsertPayloads.length,
+      errors,
+      timestamp: nowIso,
+    },
+    { status: 200, headers: CORS_HEADERS }
+  );
 });
