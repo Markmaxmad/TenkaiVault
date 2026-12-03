@@ -465,7 +465,7 @@ export function HeroSection({
             transition={{ duration: 0.6, delay: 0.08, ease: [0.16, 1, 0.3, 1] }}
             className="block whitespace-nowrap"
           >
-            Encuentra tu próximo manga, lee su historia
+            Encuentra tu próximo manga
           </motion.span>
           <motion.span
             initial={{ opacity: 0, y: 14, filter: 'blur(6px)' }}
