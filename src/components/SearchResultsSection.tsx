@@ -8,7 +8,6 @@ import {
   Layers,
   Loader2,
   PencilLine,
-  RefreshCw,
   RotateCcw,
   Star,
   TrendingDown,
@@ -32,6 +31,7 @@ import {
 import { CoverLoadPhase } from '../hooks/useCoverLoader';
 import { ImageWithFallback } from './ImageWithFallback';
 import { StoreOfferList } from './StoreOfferList';
+import { VolumePickerButton } from './VolumePickerButton';
 import {
   calculatePriceDrop,
   fetchMangaPricesBySeriesIds,
@@ -150,8 +150,6 @@ function ExternalMangaResultCard({
   const [liveVolumes, setLiveVolumes] = useState<LiveSeriesVolumesInfo | null>(null);
   const [loadingVolumes, setLoadingVolumes] = useState(true);
   const [refreshNonce, setRefreshNonce] = useState(0);
-  const [rangeIdx, setRangeIdx] = useState(0);
-  const [jumpInput, setJumpInput] = useState('');
 
   const [volCoverRes, setVolCoverRes] = useState<VolumeCoverResult | null>(null);
   const [loadingCover, setLoadingCover] = useState(false);
@@ -179,8 +177,6 @@ function ExternalMangaResultCard({
     setSelectedVol(startVol);
     setUserChangedVol(false);
     setVolCoverRes(null);
-    setRangeIdx(0);
-    setJumpInput('');
   }, [item.id, item.volumeNumber]);
 
   useEffect(() => {
@@ -337,28 +333,6 @@ function ExternalMangaResultCard({
     }
     return base;
   }, [liveVolumes?.availableVolumes, item.volumeNumber, selectedVol]);
-
-  const PAGE_SIZE = 20;
-  const volumeRanges = useMemo(() => {
-    if (availableVolumes.length <= PAGE_SIZE) return [];
-    const chunks: Array<{ label: string; volumes: number[] }> = [];
-    for (let i = 0; i < availableVolumes.length; i += PAGE_SIZE) {
-      const slice = availableVolumes.slice(i, i + PAGE_SIZE);
-      chunks.push({ label: `${slice[0]}–${slice[slice.length - 1]}`, volumes: slice });
-    }
-    return chunks;
-  }, [availableVolumes]);
-
-  useEffect(() => {
-    if (volumeRanges.length === 0) return;
-    const idx = volumeRanges.findIndex((r) => r.volumes.includes(selectedVol));
-    if (idx >= 0) setRangeIdx(idx);
-  }, [selectedVol, volumeRanges]);
-
-  const visibleVolumes =
-    volumeRanges.length > 0
-      ? volumeRanges[Math.min(rangeIdx, volumeRanges.length - 1)]?.volumes || availableVolumes
-      : availableVolumes;
 
   const coverRawChain = useMemo(() => {
     if (loadingCover && (userChangedVol || item.volumeNumber !== selectedVol)) {
@@ -532,108 +506,21 @@ function ExternalMangaResultCard({
             Mangaka: {displayAuthor}
             {liveVolumes?.releaseYear ? ` · Año ${liveVolumes.releaseYear}` : ''}
           </p>
-          <p className="mt-2 text-sm leading-relaxed text-gray-200">{displaySynopsis}</p>
-        </div>
-
-        {/* Selector interactivo de tomo publicado actualmente */}
-        <div className="rounded-xl border border-white/10 bg-[#10101D] p-3.5">
-          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-            <span className="flex items-center gap-1.5 text-xs font-bold text-white">
-              <Layers className="h-3.5 w-3.5 text-violet-400" aria-hidden="true" />
-              <span>Selecciona el tomo que quieres comprar:</span>
-            </span>
-
-            <div className="flex items-center gap-2">
-              {availableVolumes.length > 10 && (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const parsed = parseInt(jumpInput, 10);
-                    if (Number.isFinite(parsed) && availableVolumes.includes(parsed)) {
-                      setUserChangedVol(true);
-                      setSelectedVol(parsed);
-                      setJumpInput('');
-                    }
-                  }}
-                  className="flex items-center gap-1"
-                >
-                  <input
-                    type="number"
-                    min={availableVolumes[0] ?? 1}
-                    max={availableVolumes[availableVolumes.length - 1] ?? 1}
-                    value={jumpInput}
-                    onChange={(e) => setJumpInput(e.target.value)}
-                    placeholder={`#${selectedVol}`}
-                    aria-label="Ir al número de tomo"
-                    className="h-7 w-16 rounded-lg border border-white/15 bg-[#0B0B14] px-2 text-xs text-white placeholder-[#9CA3AF] focus:border-[#7C3AED] focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    className="h-7 rounded-lg border border-violet-400/35 bg-[#7C3AED]/20 px-2 text-[11px] font-semibold text-white hover:bg-[#7C3AED]/35"
-                  >
-                    Ir
-                  </button>
-                </form>
-              )}
-
-              <button
-                type="button"
-                disabled={loadingVolumes}
-                onClick={() => setRefreshNonce((n) => n + 1)}
-                title="Comprobar si han salido nuevos tomos"
-                className="inline-flex h-7 items-center gap-1 rounded-lg border border-white/10 bg-white/[0.04] px-2 text-[11px] font-semibold text-gray-300 hover:border-violet-400/45 hover:text-white disabled:opacity-50"
-              >
-                <RefreshCw
-                  className={`h-3 w-3 text-violet-300 ${loadingVolumes ? 'animate-spin' : ''}`}
-                  aria-hidden="true"
-                />
-                <span>Actualizar</span>
-              </button>
-            </div>
+          <div className="mt-3">
+            <VolumePickerButton
+              seriesTitle={displayTitle}
+              selectedVolume={selectedVol}
+              availableVolumes={availableVolumes}
+              loadingVolumes={loadingVolumes}
+              onSelectVolume={(vol) => {
+                setUserChangedVol(true);
+                setSelectedVol(vol);
+              }}
+              onRefreshVolumes={() => setRefreshNonce((n) => n + 1)}
+              compact
+            />
           </div>
-
-          {volumeRanges.length > 0 && (
-            <div className="mb-2 flex flex-wrap gap-1.5">
-              {volumeRanges.map((r, idx) => (
-                <button
-                  key={r.label}
-                  type="button"
-                  onClick={() => setRangeIdx(idx)}
-                  className={`rounded-md px-2 py-0.5 text-[11px] font-bold transition-colors ${
-                    idx === rangeIdx
-                      ? 'bg-[#7C3AED] text-white'
-                      : 'border border-white/10 bg-white/[0.04] text-[#9CA3AF] hover:text-white'
-                  }`}
-                >
-                  {r.label}
-                </button>
-              ))}
-            </div>
-          )}
-
-          <div className="flex flex-wrap gap-1.5">
-            {visibleVolumes.map((vol) => {
-              const active = vol === selectedVol;
-              return (
-                <button
-                  key={vol}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => {
-                    setUserChangedVol(true);
-                    setSelectedVol(vol);
-                  }}
-                  className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors ${
-                    active
-                      ? 'border-emerald-400/70 bg-[#7C3AED]/35 text-white shadow-[0_0_12px_rgba(124,58,237,0.35)]'
-                      : 'border-white/10 bg-white/[0.04] text-gray-300 hover:border-violet-400/45 hover:text-white'
-                  }`}
-                >
-                  Tomo #{vol}
-                </button>
-              );
-            })}
-          </div>
+          <p className="mt-3 text-sm leading-relaxed text-gray-200">{displaySynopsis}</p>
         </div>
 
         {/* Comparativa vertical de tiendas para el tomo elegido (Físico / Digital) */}

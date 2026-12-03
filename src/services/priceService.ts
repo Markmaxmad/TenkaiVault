@@ -618,6 +618,141 @@ export async function fetchStorePricesByMangaSlug(options: {
   return matchingVol;
 }
 
+const PRICE_STALE_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 horas
+const ON_DEMAND_SYNC_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutos por sesión/clave
+const ON_DEMAND_TIMEOUT_MS = 12_000;
+
+const onDemandSyncInFlight = new Map<string, Promise<boolean>>();
+const onDemandSyncLastAttemptAt = new Map<string, number>();
+
+export function isPriceRecordsStale(
+  rows: MangaPriceRecord[],
+  maxAgeHours = 24
+): boolean {
+  if (!Array.isArray(rows) || rows.length === 0) return true;
+
+  let newestTs = 0;
+  for (const row of rows) {
+    const rawTs = row.updated_at || row.last_updated;
+    const parsed = rawTs ? Date.parse(rawTs) : NaN;
+    if (Number.isFinite(parsed) && parsed > newestTs) {
+      newestTs = parsed;
+    }
+  }
+
+  if (newestTs <= 0) return true;
+  const maxAgeMs = maxAgeHours === 24 ? PRICE_STALE_MAX_AGE_MS : maxAgeHours * 60 * 60 * 1000;
+  return Date.now() - newestTs > maxAgeMs;
+}
+
+export function shouldAttemptOnDemandPriceSync(
+  slug: string,
+  volumeNumber: number | null | undefined = 1
+): boolean {
+  if (!isSupabaseConfigured) return false;
+  const cleanSlug = (slug || '').trim().toLowerCase();
+  if (!cleanSlug) return false;
+  const vol = typeof volumeNumber === 'number' && volumeNumber >= 0 ? volumeNumber : 1;
+  const key = `${cleanSlug}::${vol}`;
+  const lastAttempt = onDemandSyncLastAttemptAt.get(key);
+  if (lastAttempt && Date.now() - lastAttempt < ON_DEMAND_SYNC_COOLDOWN_MS) {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * Llama automáticamente a la Edge Function `update-manga-prices` en modo individual
+ * cuando un manga no tiene precios en Supabase o su `updated_at` supera las 24 horas.
+ * Maneja errores y timeouts de forma silenciosa para no congelar la interfaz.
+ */
+export async function triggerOnDemandPriceUpdate(options: {
+  slug: string;
+  title: string;
+  volumeNumber?: number | null;
+  region?: 'ES' | 'MX' | 'LATAM';
+  fallbackSlugs?: string[];
+  signal?: AbortSignal;
+}): Promise<boolean> {
+  if (!isSupabaseConfigured) return false;
+
+  const cleanSlug = getSeriesTitleSlug(options.slug || options.title);
+  const cleanTitle = (options.title || '').replace(/\s*\([^)]*\)/g, '').trim() || options.title;
+  const vol =
+    typeof options.volumeNumber === 'number' && Number.isFinite(options.volumeNumber) && options.volumeNumber >= 0
+      ? Math.floor(options.volumeNumber)
+      : 1;
+
+  if (!cleanSlug || !cleanTitle || options.signal?.aborted) return false;
+
+  const dedupeKey = `${cleanSlug}::${vol}`;
+  const lastAttempt = onDemandSyncLastAttemptAt.get(dedupeKey);
+  if (lastAttempt && Date.now() - lastAttempt < ON_DEMAND_SYNC_COOLDOWN_MS) {
+    return false;
+  }
+
+  const existingPromise = onDemandSyncInFlight.get(dedupeKey);
+  if (existingPromise) {
+    return existingPromise;
+  }
+
+  const syncTask = (async (): Promise<boolean> => {
+    onDemandSyncLastAttemptAt.set(dedupeKey, Date.now());
+    try {
+      const supabase = await getSupabaseClient();
+      if (!supabase || options.signal?.aborted) return false;
+
+      let timeoutId: ReturnType<typeof globalThis.setTimeout> | null = null;
+      const invokePromise = supabase.functions
+        .invoke('update-manga-prices', {
+          body: {
+            slug: cleanSlug,
+            title: cleanTitle,
+            volume_number: vol,
+            ...(options.region ? { region: options.region } : {}),
+          },
+        })
+        .catch(() => ({ data: null, error: new Error('invoke_failed') }));
+
+      const timeoutPromise = new Promise<{ data: null; error: Error }>((resolve) => {
+        timeoutId = globalThis.setTimeout(() => {
+          resolve({ data: null, error: new Error('timeout') });
+        }, ON_DEMAND_TIMEOUT_MS);
+      });
+
+      const result = await Promise.race([invokePromise, timeoutPromise]);
+      if (timeoutId !== null) {
+        globalThis.clearTimeout(timeoutId);
+      }
+
+      if (options.signal?.aborted || result.error) {
+        return false;
+      }
+
+      const payload = result.data as { ok?: boolean; upsertedOffers?: number } | null;
+      const updated = Boolean(payload?.ok);
+      if (updated) {
+        supabasePricesByKey.delete(cleanSlug);
+        supabasePricesByKey.delete(`${cleanSlug}-${vol}`);
+        supabasePricesBySeriesId.delete(cleanSlug);
+        for (const fb of options.fallbackSlugs || []) {
+          if (!fb) continue;
+          supabasePricesByKey.delete(fb);
+          supabasePricesBySeriesId.delete(fb);
+        }
+      }
+      return updated && (payload?.upsertedOffers ?? 0) > 0;
+    } catch {
+      return false;
+    }
+  })().finally(() => {
+    onDemandSyncInFlight.delete(dedupeKey);
+  });
+
+  onDemandSyncInFlight.set(dedupeKey, syncTask);
+  return syncTask;
+}
+
 /**
  * Precarga en un solo lote Supabase los precios de múltiples mangas visibles simultáneamente.
  */

@@ -1,4 +1,4 @@
-import { ArrowUpRight, Clock, Search, ShoppingBag, Store, TrendingDown } from 'lucide-react';
+import { ArrowUpRight, Clock, Loader2, Search, ShoppingBag, Store, TrendingDown } from 'lucide-react';
 import { buildStoreSearchUrl, buildSearchTerm } from '../data/stores';
 import {
   calculatePriceDrop,
@@ -14,6 +14,7 @@ interface SupabasePriceComparisonProps {
   region: RegionCode;
   prices: MangaPriceRecord[];
   loading: boolean;
+  autoUpdating?: boolean;
   onTrackOfferClick?: (mangaTitle: string, store: string) => void;
 }
 
@@ -23,6 +24,7 @@ export function SupabasePriceComparison({
   region,
   prices,
   loading,
+  autoUpdating = false,
   onTrackOfferClick,
 }: SupabasePriceComparisonProps) {
   const effectiveVolume = volumeNumber !== null && volumeNumber >= 0 ? volumeNumber : 1;
@@ -44,6 +46,10 @@ export function SupabasePriceComparison({
   );
   const googleShoppingUrl = `https://www.google.com/search?tbm=shop&q=${googleShoppingQuery}`;
 
+  const showInitialSkeleton = loading && sortedPrices.length === 0 && !autoUpdating;
+  const showAutoUpdatingEmpty = autoUpdating && sortedPrices.length === 0;
+  const showEmptyFallback = !loading && !autoUpdating && sortedPrices.length === 0;
+
   return (
     <section
       aria-label="Comparativa de precios en tiendas"
@@ -54,21 +60,48 @@ export function SupabasePriceComparison({
           <ShoppingBag className="h-4 w-4 shrink-0 text-[#9333EA]" aria-hidden="true" />
           <span>Comparativa de precios en tiendas</span>
         </h3>
-        {!loading && sortedPrices.length > 0 && (
+        {!loading && !autoUpdating && sortedPrices.length > 0 && (
           <span className="rounded-md border border-[#7C3AED]/40 bg-[#7C3AED]/15 px-2.5 py-0.5 text-[11px] font-semibold text-violet-200">
             {sortedPrices.length} {sortedPrices.length === 1 ? 'tienda' : 'tiendas'} · Menor precio primero
           </span>
         )}
+        {autoUpdating && (
+          <span
+            role="status"
+            aria-live="polite"
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#7C3AED]/45 bg-[#7C3AED]/15 px-2.5 py-1 text-[11px] font-semibold text-violet-200"
+          >
+            <Loader2 className="h-3.5 w-3.5 animate-spin text-[#9333EA]" aria-hidden="true" />
+            <span>Buscando mejores precios en tiendas...</span>
+          </span>
+        )}
       </div>
 
-      {loading && (
+      {showInitialSkeleton && (
         <div className="space-y-2.5" aria-busy="true" aria-label="Cargando precios en tiendas">
           <div className="h-20 animate-pulse rounded-xl border border-white/10 bg-[#141328]" />
           <div className="h-20 animate-pulse rounded-xl border border-white/10 bg-[#141328]" />
         </div>
       )}
 
-      {!loading && sortedPrices.length > 0 && (
+      {showAutoUpdatingEmpty && (
+        <div
+          className="space-y-3 rounded-xl border border-[#7C3AED]/35 bg-[#121024]/90 p-4"
+          aria-busy="true"
+          aria-live="polite"
+        >
+          <div className="flex items-center gap-2.5 text-xs font-medium text-violet-200 sm:text-sm">
+            <Loader2 className="h-4 w-4 shrink-0 animate-spin text-[#9333EA]" aria-hidden="true" />
+            <span>Buscando mejores precios en tiendas...</span>
+          </div>
+          <div className="space-y-2">
+            <div className="h-16 animate-pulse rounded-xl border border-white/10 bg-[#181632]" />
+            <div className="h-16 animate-pulse rounded-xl border border-white/10 bg-[#181632]" />
+          </div>
+        </div>
+      )}
+
+      {sortedPrices.length > 0 && (
         <ul className="space-y-2.5">
           {sortedPrices.map((priceRow, idx) => {
             const drop = calculatePriceDrop(priceRow.current_price, priceRow.previous_price);
@@ -143,7 +176,7 @@ export function SupabasePriceComparison({
         </ul>
       )}
 
-      {!loading && sortedPrices.length === 0 && (
+      {showEmptyFallback && (
         <div className="rounded-xl border border-white/10 bg-[#0B0B14]/80 p-4">
           <p className="text-xs leading-relaxed text-gray-200 sm:text-sm">
             Todavía no hay precios en vivo registrados en Supabase para{' '}

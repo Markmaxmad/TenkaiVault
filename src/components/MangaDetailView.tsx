@@ -9,10 +9,7 @@ import {
   BookOpen,
   Clock,
   Compass,
-  Layers,
-  Loader2,
   Mail,
-  RefreshCw,
   ShoppingBag,
   Sparkles,
   Star,
@@ -46,6 +43,7 @@ import { MangaCoverArt } from './MangaCoverArt';
 import { ImageWithFallback } from './ImageWithFallback';
 import { StoreOfferList } from './StoreOfferList';
 import { SupabasePriceComparison } from './SupabasePriceComparison';
+import { VolumePickerButton } from './VolumePickerButton';
 import {
   buildProfessionalFallbackMessage,
   fetchVolumeCover,
@@ -61,9 +59,12 @@ import {
   formatCurrencyPrice,
   formatRelativeHours,
   getSeriesTitleSlug,
+  isPriceRecordsStale,
   LivePricesResult,
   MangaPriceRecord,
   resolveVolumePricesFromSeriesRows,
+  shouldAttemptOnDemandPriceSync,
+  triggerOnDemandPriceUpdate,
 } from '../services/priceService';
 import {
   fetchLiveSeriesVolumes,
@@ -164,6 +165,7 @@ export function MangaDetailView({
   const [seriesBatchDoneKey, setSeriesBatchDoneKey] = useState<string | null>(null);
   const [supabaseStorePrices, setSupabaseStorePrices] = useState<MangaPriceRecord[]>([]);
   const [supabaseStorePricesLoading, setSupabaseStorePricesLoading] = useState(false);
+  const [supabaseAutoUpdating, setSupabaseAutoUpdating] = useState(false);
   const [livePricesResult, setLivePricesResult] = useState<LivePricesResult>({
     prices: [],
     source: 'none',
@@ -172,15 +174,11 @@ export function MangaDetailView({
 
   const [liveVolumesInfo, setLiveVolumesInfo] = useState<LiveSeriesVolumesInfo | null>(null);
   const [liveVolumesLoading, setLiveVolumesLoading] = useState(false);
-  const [volumeRangeIdx, setVolumeRangeIdx] = useState(0);
-  const [jumpVolumeInput, setJumpVolumeInput] = useState('');
   const [refreshVolumesNonce, setRefreshVolumesNonce] = useState(0);
 
   useEffect(() => {
     setUserPickedCatalogVol(false);
     setMissingVolResult(null);
-    setVolumeRangeIdx(0);
-    setJumpVolumeInput('');
     setSelectedEditionName(() => {
       if (
         initialEditionName &&
@@ -424,35 +422,79 @@ export function MangaDetailView({
 
   useEffect(() => {
     const controller = new AbortController();
-    const volNum = targetCoverVolume ?? activeItem?.volumeNumber ?? 1;
+    const rawVol = targetCoverVolume ?? activeItem?.volumeNumber ?? 1;
+    const effectiveVol = typeof rawVol === 'number' && rawVol >= 0 ? rawVol : 1;
     const titleSlug = getSeriesTitleSlug(series.seriesTitle);
+    const primarySlug = titleSlug || series.seriesId;
+    const aliasSlugs = (series.aliases || []).map((a) => getSeriesTitleSlug(a)).filter(Boolean);
+    const fallbackSlugs = Array.from(
+      new Set([series.seriesId, activeItem?.id || '', ...aliasSlugs].filter(Boolean))
+    );
 
-    setSupabaseStorePricesLoading(true);
-    fetchStorePricesByMangaSlug({
-      mangaSlug: titleSlug || series.seriesId,
-      volumeNumber: volNum,
-      fallbackSlugs: [series.seriesId, activeItem?.id || ''].filter(Boolean),
-      signal: controller.signal,
-    })
-      .then((rows) => {
-        if (!controller.signal.aborted) {
-          setSupabaseStorePrices(rows);
+    async function loadAndSyncStorePrices() {
+      setSupabaseStorePricesLoading(true);
+      setSupabaseAutoUpdating(false);
+
+      try {
+        const initialRows = await fetchStorePricesByMangaSlug({
+          mangaSlug: primarySlug,
+          volumeNumber: effectiveVol,
+          fallbackSlugs,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+
+        setSupabaseStorePrices(initialRows);
+        setSupabaseStorePricesLoading(false);
+
+        const needsSync =
+          initialRows.length === 0 || isPriceRecordsStale(initialRows, 24);
+        if (needsSync && shouldAttemptOnDemandPriceSync(primarySlug, effectiveVol)) {
+          setSupabaseAutoUpdating(true);
+          const didUpdate = await triggerOnDemandPriceUpdate({
+            slug: primarySlug,
+            title: series.seriesTitle,
+            volumeNumber: effectiveVol,
+            region,
+            fallbackSlugs,
+            signal: controller.signal,
+          });
+          if (didUpdate && !controller.signal.aborted) {
+            const refreshedRows = await fetchStorePricesByMangaSlug({
+              mangaSlug: primarySlug,
+              volumeNumber: effectiveVol,
+              fallbackSlugs,
+              signal: controller.signal,
+            });
+            if (!controller.signal.aborted && refreshedRows.length > 0) {
+              setSupabaseStorePrices(refreshedRows);
+            }
+          }
         }
-      })
-      .catch((err) => {
+      } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         if (!controller.signal.aborted) {
           setSupabaseStorePrices([]);
         }
-      })
-      .finally(() => {
+      } finally {
         if (!controller.signal.aborted) {
           setSupabaseStorePricesLoading(false);
+          setSupabaseAutoUpdating(false);
         }
-      });
+      }
+    }
 
+    void loadAndSyncStorePrices();
     return () => controller.abort();
-  }, [series.seriesId, series.seriesTitle, activeItem?.id, activeItem?.volumeNumber, targetCoverVolume]);
+  }, [
+    series.seriesId,
+    series.seriesTitle,
+    series.aliases,
+    activeItem?.id,
+    activeItem?.volumeNumber,
+    targetCoverVolume,
+    region,
+  ]);
 
   const relatedRecommendations = useMemo(() => {
     const curated = RELATED_SERIES_GRAPH[series.seriesId] || [];
@@ -528,28 +570,6 @@ export function MangaDetailView({
   const effectiveVolumeNumber = targetCoverVolume ?? selectedVolumeNum ?? activeItem?.volumeNumber ?? 1;
   const effectiveVolumeLabel = `Tomo #${effectiveVolumeNumber}`;
 
-  const VOLUME_PAGE_SIZE = 24;
-  const volumeRanges = useMemo(() => {
-    if (allAvailableVolumes.length <= VOLUME_PAGE_SIZE) return [];
-    const chunks: Array<{ label: string; volumes: number[] }> = [];
-    for (let i = 0; i < allAvailableVolumes.length; i += VOLUME_PAGE_SIZE) {
-      const slice = allAvailableVolumes.slice(i, i + VOLUME_PAGE_SIZE);
-      chunks.push({
-        label: `${slice[0]}–${slice[slice.length - 1]}`,
-        volumes: slice,
-      });
-    }
-    return chunks;
-  }, [allAvailableVolumes]);
-
-  useEffect(() => {
-    if (volumeRanges.length === 0) return;
-    const targetIdx = volumeRanges.findIndex((r) => r.volumes.includes(effectiveVolumeNumber));
-    if (targetIdx >= 0) {
-      setVolumeRangeIdx(targetIdx);
-    }
-  }, [effectiveVolumeNumber, volumeRanges]);
-
   const dynamicStoreLinks = useMemo(
     () => buildVolumePurchaseLinks(series.seriesTitle, effectiveVolumeNumber, region),
     [series.seriesTitle, effectiveVolumeNumber, region]
@@ -583,11 +603,6 @@ export function MangaDetailView({
       staticMeta?.starterGuide ||
       `Comienza por el Tomo #1 en formato ${activeEdition.format} o selecciona arriba el volumen exacto que te falte en tu estantería.`,
   };
-
-  const visibleVolumesInGrid =
-    volumeRanges.length > 0
-      ? volumeRanges[Math.min(volumeRangeIdx, volumeRanges.length - 1)]?.volumes || allAvailableVolumes
-      : allAvailableVolumes;
 
   const regionCfg = REGION_MAP[region];
   const { bestOffer, maxDiscountPct, sortedOffers } = getBestOffer(activeItem, region);
@@ -974,6 +989,125 @@ export function MangaDetailView({
               </div>
             </div>
 
+            {/* Selector de tomo específico y edición al lado de la portada */}
+            <div className="flex flex-wrap items-center gap-2.5 rounded-xl border border-[#7C3AED]/25 bg-[#0B0B14]/70 p-3">
+              <VolumePickerButton
+                seriesTitle={series.seriesTitle}
+                selectedVolume={effectiveVolumeNumber}
+                availableVolumes={allAvailableVolumes}
+                loadingVolumes={liveVolumesLoading}
+                onSelectVolume={(volNum) => {
+                  setUserPickedCatalogVol(true);
+                  setSelectedVolumeNum(volNum);
+                  onVolumeOrEditionChange?.(volNum, activeEdition.editionName);
+                }}
+                onRefreshVolumes={() => setRefreshVolumesNonce((n) => n + 1)}
+                getVolumePriceLabel={(volNum) => {
+                  const curatedMatch = activeEdition.items.find((i) => i.volumeNumber === volNum);
+                  const curatedBest =
+                    curatedMatch && getBestOffer(curatedMatch, region).bestOffer.price > 0
+                      ? getBestOffer(curatedMatch, region).bestOffer
+                      : null;
+                  const titleSlug = getSeriesTitleSlug(series.seriesTitle);
+                  const batchVolBest = resolveVolumePricesFromSeriesRows(
+                    seriesSupabasePrices,
+                    [
+                      curatedMatch?.id || '',
+                      `${series.seriesId}-${volNum}`,
+                      titleSlug ? `${titleSlug}-${volNum}` : '',
+                    ].filter(Boolean),
+                    volNum
+                  )[0];
+
+                  if (batchVolBest) {
+                    return formatCurrencyPrice(batchVolBest.current_price, batchVolBest.currency);
+                  }
+                  if (curatedBest) {
+                    return formatPrice(curatedBest.price, region);
+                  }
+                  return null;
+                }}
+              />
+
+              {series.editions.length > 1 && (
+                <div
+                  role="tablist"
+                  aria-label={`Ediciones de ${series.seriesTitle}`}
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  {series.editions.map((ed) => {
+                    const active = ed.editionName === activeEdition.editionName;
+                    return (
+                      <button
+                        key={ed.editionName}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => {
+                          setSelectedEditionName(ed.editionName);
+                          const matchVol =
+                            selectedVolumeNum !== null
+                              ? ed.items.find((i) => i.volumeNumber === selectedVolumeNum)
+                              : undefined;
+                          const nextVol = matchVol ? matchVol.volumeNumber : selectedVolumeNum;
+                          if (matchVol) {
+                            setSelectedVolumeNum(matchVol.volumeNumber);
+                          }
+                          onVolumeOrEditionChange?.(nextVol, ed.editionName);
+                        }}
+                        className={`min-h-[36px] rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+                          active
+                            ? 'border-[#7C3AED] bg-[#7C3AED]/25 text-white'
+                            : 'border-white/10 bg-white/[0.04] text-gray-300 hover:border-white/25 hover:text-white'
+                        }`}
+                      >
+                        {ed.editionName}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {missingVolResult && missingVolResult.results[0] && (
+              <div className="flex flex-col gap-4 rounded-xl border border-violet-400/30 bg-[#15132B] p-4 text-xs sm:flex-row sm:items-start">
+                <div className="aspect-[2/3] w-20 shrink-0 overflow-hidden rounded-lg border border-white/15 shadow-md">
+                  <ImageWithFallback
+                    src={missingVolResult.results[0].coverUrl}
+                    fallbackUrls={[
+                      missingVolResult.results[0].fallbackCoverUrl,
+                      ...(missingVolResult.results[0].fallbackCoverUrls || []),
+                    ]}
+                    alt={`Portada de ${missingVolResult.results[0].seriesTitle} ${missingVolResult.results[0].volumeLabel}`}
+                    title={missingVolResult.results[0].seriesTitle}
+                    volumeNumber={missingVolResult.results[0].volumeNumber}
+                    compact
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="font-bold text-white">
+                    {missingVolResult.results[0].seriesTitle} —{' '}
+                    {missingVolResult.results[0].volumeLabel}
+                  </p>
+                  <p className="mt-1 text-gray-300">{missingVolResult.results[0].synopsis}</p>
+                  <div className="mt-2.5 flex flex-wrap gap-2">
+                    {missingVolResult.results[0].stores.map((st) => (
+                      <a
+                        key={st.store}
+                        href={st.buyUrl}
+                        target="_blank"
+                        rel="sponsored noopener noreferrer"
+                        className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 font-semibold text-violet-200 hover:border-violet-400/50 hover:text-white"
+                      >
+                        <span>{st.store}</span>
+                        <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
             {/* 2. SINOPSIS Y FICHA TÉCNICA */}
             <div className="space-y-4">
               <div>
@@ -1024,249 +1158,6 @@ export function MangaDetailView({
                 </div>
               </dl>
             </div>
-          </div>
-        </div>
-
-        {/* Selector de Ediciones y Todos los Tomos actualmente a la venta */}
-        <div className="space-y-4">
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h2 className="flex flex-wrap items-center gap-2 text-sm font-bold text-white">
-                <Layers className="h-4 w-4 text-violet-400" aria-hidden="true" />
-                <span>Elige edición y tomo exacto para comprar</span>
-                <span className="rounded-md border border-violet-400/40 bg-[#7C3AED]/20 px-2 py-0.5 text-[11px] font-bold text-violet-200">
-                  {liveVolumesLoading
-                    ? 'Actualizando tomos...'
-                    : `${allAvailableVolumes.length} ${
-                        allAvailableVolumes.length === 1 ? 'tomo' : 'tomos'
-                      } a la venta`}
-                </span>
-              </h2>
-              <p className="mt-0.5 text-xs text-[#9CA3AF]">
-                Selecciona cualquier tomo publicado para ver su portada exacta y sus enlaces directos de compra.
-              </p>
-            </div>
-
-            <button
-              type="button"
-              disabled={liveVolumesLoading}
-              onClick={() => setRefreshVolumesNonce((n) => n + 1)}
-              className="inline-flex min-h-[34px] items-center gap-1.5 self-start rounded-lg border border-white/15 bg-white/[0.04] px-3 py-1.5 text-[11px] font-semibold text-gray-200 transition-colors hover:border-violet-400/50 hover:text-white disabled:opacity-60 sm:self-auto"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 text-violet-300 ${liveVolumesLoading ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-              <span>{liveVolumesLoading ? 'Comprobando...' : 'Actualizar tomos'}</span>
-            </button>
-          </div>
-
-          {series.editions.length > 1 && (
-            <div
-              role="tablist"
-              aria-label={`Ediciones de ${series.seriesTitle}`}
-              className="flex flex-wrap gap-2"
-            >
-              {series.editions.map((ed) => {
-                const active = ed.editionName === activeEdition.editionName;
-                return (
-                  <button
-                    key={ed.editionName}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => {
-                      setSelectedEditionName(ed.editionName);
-                      const matchVol =
-                        selectedVolumeNum !== null
-                          ? ed.items.find((i) => i.volumeNumber === selectedVolumeNum)
-                          : undefined;
-                      const nextVol = matchVol ? matchVol.volumeNumber : selectedVolumeNum;
-                      if (matchVol) {
-                        setSelectedVolumeNum(matchVol.volumeNumber);
-                      }
-                      onVolumeOrEditionChange?.(nextVol, ed.editionName);
-                    }}
-                    className={`min-h-[38px] rounded-xl border px-3.5 py-2 text-left text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
-                      active
-                        ? 'border-[#7C3AED] bg-[#7C3AED]/25 text-white'
-                        : 'border-white/10 bg-white/[0.04] text-gray-300 hover:border-white/25 hover:text-white'
-                    }`}
-                  >
-                    <span>{ed.editionName}</span>
-                    <span className="ml-2 text-[11px] font-normal text-violet-200/80">
-                      ({ed.editorial})
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          <div className="rounded-xl border border-white/10 bg-[#0B0B14]/70 p-3.5 sm:p-4">
-            <div className="mb-3 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex flex-wrap items-center gap-1.5">
-                {volumeRanges.length > 0 &&
-                  volumeRanges.map((range, idx) => {
-                    const activeRange = idx === volumeRangeIdx;
-                    return (
-                      <button
-                        key={range.label}
-                        type="button"
-                        onClick={() => setVolumeRangeIdx(idx)}
-                        className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition-colors ${
-                          activeRange
-                            ? 'bg-[#7C3AED] text-white'
-                            : 'border border-white/10 bg-white/[0.04] text-[#9CA3AF] hover:text-white'
-                        }`}
-                      >
-                        Tomos {range.label}
-                      </button>
-                    );
-                  })}
-                {volumeRanges.length === 0 && (
-                  <span className="text-xs font-medium text-[#9CA3AF]">
-                    Tomos publicados actualmente ({allAvailableVolumes.length}):
-                  </span>
-                )}
-              </div>
-
-              {allAvailableVolumes.length > 10 && (
-                <form
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const parsedNum = parseInt(jumpVolumeInput, 10);
-                    if (Number.isFinite(parsedNum) && allAvailableVolumes.includes(parsedNum)) {
-                      setUserPickedCatalogVol(true);
-                      setSelectedVolumeNum(parsedNum);
-                      setJumpVolumeInput('');
-                      onVolumeOrEditionChange?.(parsedNum, activeEdition.editionName);
-                    }
-                  }}
-                  className="flex items-center gap-1.5"
-                >
-                  <label htmlFor="detail-jump-vol" className="text-[11px] text-[#9CA3AF]">
-                    Ir al tomo:
-                  </label>
-                  <input
-                    id="detail-jump-vol"
-                    type="number"
-                    min={allAvailableVolumes[0] ?? 1}
-                    max={allAvailableVolumes[allAvailableVolumes.length - 1] ?? 1}
-                    value={jumpVolumeInput}
-                    onChange={(e) => setJumpVolumeInput(e.target.value)}
-                    placeholder={`#${effectiveVolumeNumber}`}
-                    className="h-8 w-20 rounded-lg border border-white/15 bg-[#121222] px-2.5 text-xs text-white placeholder-[#9CA3AF] focus:border-[#7C3AED] focus:outline-none"
-                  />
-                  <button
-                    type="submit"
-                    className="h-8 rounded-lg border border-violet-400/35 bg-[#7C3AED]/20 px-2.5 text-[11px] font-semibold text-white hover:bg-[#7C3AED]/35"
-                  >
-                    Ir
-                  </button>
-                </form>
-              )}
-            </div>
-
-            <div
-              role="group"
-              aria-label={`Selector de tomos de ${series.seriesTitle}`}
-              className="flex flex-wrap gap-2"
-            >
-              {visibleVolumesInGrid.map((volNum) => {
-                const selected = volNum === effectiveVolumeNumber;
-                const curatedMatch = activeEdition.items.find((i) => i.volumeNumber === volNum);
-                const curatedBest =
-                  curatedMatch && getBestOffer(curatedMatch, region).bestOffer.price > 0
-                    ? getBestOffer(curatedMatch, region).bestOffer
-                    : null;
-                const titleSlug = getSeriesTitleSlug(series.seriesTitle);
-                const batchVolBest = resolveVolumePricesFromSeriesRows(
-                  seriesSupabasePrices,
-                  [
-                    curatedMatch?.id || '',
-                    `${series.seriesId}-${volNum}`,
-                    titleSlug ? `${titleSlug}-${volNum}` : '',
-                  ].filter(Boolean),
-                  volNum
-                )[0];
-
-                return (
-                  <button
-                    key={volNum}
-                    type="button"
-                    aria-pressed={selected}
-                    onClick={() => {
-                      setUserPickedCatalogVol(true);
-                      setSelectedVolumeNum(volNum);
-                      onVolumeOrEditionChange?.(volNum, activeEdition.editionName);
-                    }}
-                    className={`flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
-                      selected
-                        ? 'border-emerald-400/70 bg-[#7C3AED]/35 text-white shadow-[0_0_14px_rgba(124,58,237,0.35)]'
-                        : 'border-white/10 bg-white/[0.04] text-gray-300 hover:border-violet-400/45 hover:text-white'
-                    }`}
-                  >
-                    <span>Tomo #{volNum}</span>
-                    {batchVolBest ? (
-                      <span className="font-mono-nums text-[10px] text-emerald-300">
-                        · {formatCurrencyPrice(batchVolBest.current_price, batchVolBest.currency)}
-                      </span>
-                    ) : curatedBest ? (
-                      <span className="font-mono-nums text-[10px] text-emerald-300">
-                        · {formatPrice(curatedBest.price, region)}
-                      </span>
-                    ) : null}
-                  </button>
-                );
-              })}
-            </div>
-
-            {liveVolumesLoading && (
-              <p className="mt-2.5 flex items-center gap-1.5 text-[11px] text-violet-300">
-                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                <span>Verificando la cantidad exacta de tomos a la venta actualmente...</span>
-              </p>
-            )}
-
-            {missingVolResult && missingVolResult.results[0] && (
-              <div className="mt-3 flex flex-col gap-4 rounded-xl border border-violet-400/30 bg-[#15132B] p-4 text-xs sm:flex-row sm:items-start">
-                <div className="aspect-[2/3] w-20 shrink-0 overflow-hidden rounded-lg border border-white/15 shadow-md">
-                  <ImageWithFallback
-                    src={missingVolResult.results[0].coverUrl}
-                    fallbackUrls={[
-                      missingVolResult.results[0].fallbackCoverUrl,
-                      ...(missingVolResult.results[0].fallbackCoverUrls || []),
-                    ]}
-                    alt={`Portada de ${missingVolResult.results[0].seriesTitle} ${missingVolResult.results[0].volumeLabel}`}
-                    title={missingVolResult.results[0].seriesTitle}
-                    volumeNumber={missingVolResult.results[0].volumeNumber}
-                    compact
-                  />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="font-bold text-white">
-                    {missingVolResult.results[0].seriesTitle} —{' '}
-                    {missingVolResult.results[0].volumeLabel}
-                  </p>
-                  <p className="mt-1 text-gray-300">{missingVolResult.results[0].synopsis}</p>
-                  <div className="mt-2.5 flex flex-wrap gap-2">
-                    {missingVolResult.results[0].stores.map((st) => (
-                      <a
-                        key={st.store}
-                        href={st.buyUrl}
-                        target="_blank"
-                        rel="sponsored noopener noreferrer"
-                        className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 font-semibold text-violet-200 hover:border-violet-400/50 hover:text-white"
-                      >
-                        <span>{st.store}</span>
-                        <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-                      </a>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
           </div>
         </div>
 
@@ -1475,6 +1366,7 @@ export function MangaDetailView({
                   : []
             }
             loading={supabaseStorePricesLoading && supabaseStorePrices.length === 0}
+            autoUpdating={supabaseAutoUpdating}
             onTrackOfferClick={onTrackOfferClick}
           />
 

@@ -17,7 +17,10 @@ import {
 import {
   fetchStorePricesByMangaSlug,
   getSeriesTitleSlug,
+  isPriceRecordsStale,
   MangaPriceRecord,
+  shouldAttemptOnDemandPriceSync,
+  triggerOnDemandPriceUpdate,
 } from '../services/priceService';
 import { BuyingGuide, Genre, MangaItem, RegionCode } from '../types/manga';
 import { MangaCoverArt } from './MangaCoverArt';
@@ -53,6 +56,7 @@ export function MangaModal({
 
   const [supabasePrices, setSupabasePrices] = useState<MangaPriceRecord[]>([]);
   const [supabasePricesLoading, setSupabasePricesLoading] = useState(false);
+  const [supabaseAutoUpdating, setSupabaseAutoUpdating] = useState(false);
 
   useEffect(() => {
     if (!manga) return;
@@ -67,38 +71,76 @@ export function MangaModal({
     if (!manga) {
       setSupabasePrices([]);
       setSupabasePricesLoading(false);
+      setSupabaseAutoUpdating(false);
       return;
     }
 
+    const activeManga = manga;
     const controller = new AbortController();
-    const slug = getSeriesTitleSlug(manga.seriesTitle || manga.title);
-    setSupabasePricesLoading(true);
+    const displayTitle = activeManga.seriesTitle || activeManga.title;
+    const primarySlug = getSeriesTitleSlug(displayTitle) || activeManga.seriesId;
+    const vol =
+      typeof activeManga.volumeNumber === 'number' && activeManga.volumeNumber >= 0
+        ? activeManga.volumeNumber
+        : 1;
+    const fallbackSlugs = [activeManga.seriesId, activeManga.id].filter(Boolean);
 
-    fetchStorePricesByMangaSlug({
-      mangaSlug: slug || manga.seriesId,
-      volumeNumber: manga.volumeNumber ?? 1,
-      fallbackSlugs: [manga.seriesId, manga.id].filter(Boolean),
-      signal: controller.signal,
-    })
-      .then((rows) => {
-        if (!controller.signal.aborted) {
-          setSupabasePrices(rows);
+    async function loadAndSyncModalPrices() {
+      setSupabasePricesLoading(true);
+      setSupabaseAutoUpdating(false);
+
+      try {
+        const initialRows = await fetchStorePricesByMangaSlug({
+          mangaSlug: primarySlug,
+          volumeNumber: vol,
+          fallbackSlugs,
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted) return;
+
+        setSupabasePrices(initialRows);
+        setSupabasePricesLoading(false);
+
+        const needsSync =
+          initialRows.length === 0 || isPriceRecordsStale(initialRows, 24);
+        if (needsSync && shouldAttemptOnDemandPriceSync(primarySlug, vol)) {
+          setSupabaseAutoUpdating(true);
+          const didUpdate = await triggerOnDemandPriceUpdate({
+            slug: primarySlug,
+            title: displayTitle,
+            volumeNumber: vol,
+            region,
+            fallbackSlugs,
+            signal: controller.signal,
+          });
+          if (didUpdate && !controller.signal.aborted) {
+            const refreshedRows = await fetchStorePricesByMangaSlug({
+              mangaSlug: primarySlug,
+              volumeNumber: vol,
+              fallbackSlugs,
+              signal: controller.signal,
+            });
+            if (!controller.signal.aborted && refreshedRows.length > 0) {
+              setSupabasePrices(refreshedRows);
+            }
+          }
         }
-      })
-      .catch((err) => {
+      } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') return;
         if (!controller.signal.aborted) {
           setSupabasePrices([]);
         }
-      })
-      .finally(() => {
+      } finally {
         if (!controller.signal.aborted) {
           setSupabasePricesLoading(false);
+          setSupabaseAutoUpdating(false);
         }
-      });
+      }
+    }
 
+    void loadAndSyncModalPrices();
     return () => controller.abort();
-  }, [manga]);
+  }, [manga, region]);
 
   if (!manga) return null;
 
@@ -171,6 +213,7 @@ export function MangaModal({
                 region={region}
                 prices={supabasePrices}
                 loading={supabasePricesLoading}
+                autoUpdating={supabaseAutoUpdating}
                 onTrackOfferClick={onTrackOfferClick}
               />
             </div>
