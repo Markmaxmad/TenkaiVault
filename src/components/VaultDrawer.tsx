@@ -7,7 +7,9 @@ import {
   ExternalLink,
   Folder,
   FolderOpen,
+  LogOut,
   Trash2,
+  User,
   X,
 } from 'lucide-react';
 import { MANGAS, REGIONS, formatPrice, getBestOffer } from '../data/mangas.js';
@@ -21,6 +23,7 @@ interface VaultDrawerProps {
   open: boolean;
   onClose: () => void;
   user: UserProfile | null;
+  onLogout?: () => void;
   savedRecords: SavedMangaRecord[];
   liveCovers: Record<number, string>;
   liveCatalogCovers?: Record<number, string>;
@@ -63,6 +66,7 @@ export function VaultDrawer({
   open,
   onClose,
   user,
+  onLogout,
   savedRecords,
   liveCovers,
   liveCatalogCovers = {},
@@ -286,7 +290,7 @@ export function VaultDrawer({
                     Mi Vault
                   </h2>
                   <p className="text-[11px] text-[#9CA3AF]">
-                    {user ? `${user.name} · ${user.email}` : 'Colección personal'}
+                    Colección personal
                   </p>
                 </div>
               </div>
@@ -300,6 +304,34 @@ export function VaultDrawer({
                 <X className="h-4 w-4" />
               </button>
             </div>
+
+            {user && (
+              <div className="flex items-center justify-between gap-3 border-b border-white/10 bg-white/[0.03] px-5 py-3">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-violet-400/35 bg-[#7C3AED]/20 text-violet-200">
+                    <User className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold text-white">{user.name}</p>
+                    <p className="truncate text-[11px] text-[#9CA3AF]">{user.email}</p>
+                  </div>
+                </div>
+
+                {onLogout && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onLogout();
+                    }}
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-white/12 bg-white/[0.06] px-2.5 text-[11px] font-semibold text-gray-200 transition-colors hover:border-rose-400/45 hover:bg-rose-500/15 hover:text-rose-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+                  >
+                    <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Cerrar sesión</span>
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* Contenido */}
             <div className="flex-1 overflow-y-auto p-5">

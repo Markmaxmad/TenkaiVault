@@ -917,6 +917,7 @@ export async function fetchLiveMangaPrices(options: {
   volumeNumber?: number | null;
   isbn?: string | null;
   fallbackQuery?: string | null;
+  skipGoogleFallback?: boolean;
   signal?: AbortSignal;
 }): Promise<LivePricesResult> {
   const {
@@ -925,6 +926,7 @@ export async function fetchLiveMangaPrices(options: {
     volumeNumber = null,
     isbn = null,
     fallbackQuery = null,
+    skipGoogleFallback = false,
     signal,
   } = options;
   const cleanKeys = Array.from(
@@ -968,6 +970,10 @@ export async function fetchLiveMangaPrices(options: {
         return { prices: merged, source: 'supabase' };
       }
     }
+  }
+
+  if (skipGoogleFallback) {
+    return { prices: [], source: 'none' };
   }
 
   const googleFallback = await fetchGoogleBooksPriceFallback(

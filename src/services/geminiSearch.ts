@@ -12,6 +12,7 @@ import {
   isBackendCoverApiAvailable,
   markBackendCoverApiUnavailable,
 } from './coverService';
+import { translateSynopsisToSpanish } from './translateService';
 
 const REGION_MAP = REGIONS as Record<
   RegionCode,
@@ -210,9 +211,15 @@ async function buildExternalFallback(
   );
 
   const rawSynopsis = volCoverRes.synopsis || meta.synopsis;
-  const briefDescription = rawSynopsis
-    ? `${rawSynopsis.slice(0, 260)}${rawSynopsis.length > 260 ? '…' : ''}`
-    : `Este título aún no está en el catálogo verificado de Tenkai Vault. Consulta su disponibilidad y ediciones en librerías de ${regionCfg.label}.`;
+  const trimmedSynopsis = rawSynopsis
+    ? `${rawSynopsis.slice(0, 680)}${rawSynopsis.length > 680 ? '…' : ''}`
+    : '';
+  const translatedSynopsis = trimmedSynopsis
+    ? await translateSynopsisToSpanish(trimmedSynopsis, signal)
+    : '';
+  const briefDescription =
+    translatedSynopsis ||
+    `Este título aún no está en el catálogo verificado de Tenkai Vault. Consulta su disponibilidad y ediciones en librerías de ${regionCfg.label}.`;
 
   const card: GroundedMangaResult = {
     id: `ext-${seriesQuery.replace(/[^a-z0-9]+/g, '-')}-${requestedVolume ?? 'serie'}`,
@@ -310,14 +317,28 @@ export async function searchMangaWithGoogle(
     const rawCards = data.results as GroundedMangaResult[];
     const enrichedCards = await Promise.all(
       rawCards.map(async (card) => {
+        const spanishSynopsis = card.synopsis
+          ? await translateSynopsisToSpanish(card.synopsis, signal)
+          : card.synopsis;
+
         const needsUpgrade = !card.coverUrl || Boolean(card.isSeriesCoverFallback);
-        if (!needsUpgrade) return card;
+        if (!needsUpgrade) {
+          return {
+            ...card,
+            synopsis: spanishSynopsis,
+          };
+        }
 
         try {
           const clientCover = await fetchVolumeCover(card.seriesTitle, card.volumeNumber, {
             signal,
           });
-          if (clientCover.source === 'fallback') return card;
+          if (clientCover.source === 'fallback') {
+            return {
+              ...card,
+              synopsis: spanishSynopsis,
+            };
+          }
 
           const existingUrls = [
             card.coverUrl,
@@ -346,6 +367,7 @@ export async function searchMangaWithGoogle(
 
           return {
             ...card,
+            synopsis: spanishSynopsis,
             coverUrl: primary,
             fallbackCoverUrl: rest[0] || null,
             fallbackCoverUrls: rest,
@@ -357,7 +379,10 @@ export async function searchMangaWithGoogle(
           if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
             throw err;
           }
-          return card;
+          return {
+            ...card,
+            synopsis: spanishSynopsis,
+          };
         }
       })
     );

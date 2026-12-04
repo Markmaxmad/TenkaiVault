@@ -104,6 +104,8 @@ export interface SeriesGroup {
   cover: string;
   popularity: number;
   releaseYear: number | null;
+  totalVolumes?: number;
+  publicationStatus?: 'En publicación' | 'En emisión' | 'Finalizado' | 'En pausa';
   aliases: string[];
   items: MangaItem[];
   editions: SeriesEditionGroup[];
@@ -128,6 +130,7 @@ export interface SearchSuggestion {
   releaseYear: number | null;
   editionCount: number;
   volumeCount: number;
+  publicationStatus?: string;
   resultCount: number;
   matchedAlias: string | null;
   matchType: MatchedSeriesResult['matchType'];
@@ -197,6 +200,7 @@ export function groupCatalogBySeries(catalog: MangaItem[]): SeriesGroup[] {
       cover: sortedItems.find((i) => i.cover)?.cover || primary.cover,
       popularity: Math.max(...sortedItems.map((i) => i.popularity)),
       releaseYear: meta?.releaseYear ?? null,
+      publicationStatus: meta?.publicationStatus,
       aliases,
       items: sortedItems,
       editions,
@@ -416,7 +420,8 @@ export function searchSeriesGroups(
     author: m.series.author,
     releaseYear: m.series.releaseYear,
     editionCount: m.series.editions.length,
-    volumeCount: m.series.availableVolumes.length,
+    volumeCount: m.series.totalVolumes ?? m.series.availableVolumes.length,
+    publicationStatus: m.series.publicationStatus,
     resultCount: m.series.items.length,
     matchedAlias: m.matchedAlias,
     matchType: m.matchType,

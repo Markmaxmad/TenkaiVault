@@ -10,6 +10,7 @@ import {
   Clock,
   Compass,
   Mail,
+  Package,
   ShoppingBag,
   Sparkles,
   Star,
@@ -25,25 +26,26 @@ import {
   getBestOffer,
   getOfferBreakdown,
 } from '../data/mangas.js';
+import { getExtendedCatalogSynopsis } from '../data/mangaCatalog';
 import {
   getStockAlertForItem,
   removeStockAlert,
   saveStockAlert,
 } from '../lib/supabase.js';
 import { SeriesGroup } from '../lib/mangaSearch';
-import { searchMangaWithGoogle } from '../services/geminiSearch';
 import {
   MangaItem,
-  MangaSearchResult,
   RegionCode,
   SeriesMetadata,
   StockAlertRecord,
 } from '../types/manga';
 import { MangaCoverArt } from './MangaCoverArt';
-import { ImageWithFallback } from './ImageWithFallback';
 import { StoreOfferList } from './StoreOfferList';
-import { SupabasePriceComparison } from './SupabasePriceComparison';
 import { VolumePickerButton } from './VolumePickerButton';
+import {
+  isLikelyEnglishText,
+  translateSynopsisToSpanish,
+} from '../services/translateService';
 import {
   buildProfessionalFallbackMessage,
   fetchVolumeCover,
@@ -77,6 +79,7 @@ interface MangaDetailViewProps {
   initialEditionName?: string | null;
   initialVolumeNumber?: number | null;
   requestedVolume?: number | null;
+  routeSyncId?: number;
   cameFromResults?: boolean;
   region: RegionCode;
   onRegionChange: (region: RegionCode) => void;
@@ -107,6 +110,7 @@ export function MangaDetailView({
   initialEditionName,
   initialVolumeNumber,
   requestedVolume = null,
+  routeSyncId = 0,
   cameFromResults = false,
   region,
   onRegionChange,
@@ -145,10 +149,6 @@ export function MangaDetailView({
     return series.editions[0]?.items[0]?.volumeNumber ?? 1;
   });
 
-  const [userPickedCatalogVol, setUserPickedCatalogVol] = useState(false);
-  const [missingVolResult, setMissingVolResult] = useState<MangaSearchResult | null>(null);
-  const [missingVolLoading, setMissingVolLoading] = useState(false);
-
   const [activeAlert, setActiveAlert] = useState<StockAlertRecord | null>(null);
   const [alertFormOpen, setAlertFormOpen] = useState(false);
   const [alertEmail, setAlertEmail] = useState(userEmail || '');
@@ -164,21 +164,18 @@ export function MangaDetailView({
   const [seriesSupabasePrices, setSeriesSupabasePrices] = useState<MangaPriceRecord[]>([]);
   const [seriesBatchDoneKey, setSeriesBatchDoneKey] = useState<string | null>(null);
   const [supabaseStorePrices, setSupabaseStorePrices] = useState<MangaPriceRecord[]>([]);
-  const [supabaseStorePricesLoading, setSupabaseStorePricesLoading] = useState(false);
-  const [supabaseAutoUpdating, setSupabaseAutoUpdating] = useState(false);
   const [livePricesResult, setLivePricesResult] = useState<LivePricesResult>({
     prices: [],
     source: 'none',
   });
   const [livePricesLoading, setLivePricesLoading] = useState(false);
+  const [translatedSynopsisMap, setTranslatedSynopsisMap] = useState<Record<string, string>>({});
 
   const [liveVolumesInfo, setLiveVolumesInfo] = useState<LiveSeriesVolumesInfo | null>(null);
   const [liveVolumesLoading, setLiveVolumesLoading] = useState(false);
   const [refreshVolumesNonce, setRefreshVolumesNonce] = useState(0);
 
   useEffect(() => {
-    setUserPickedCatalogVol(false);
-    setMissingVolResult(null);
     setSelectedEditionName(() => {
       if (
         initialEditionName &&
@@ -194,17 +191,16 @@ export function MangaDetailView({
       }
       return series.editions[0]?.editionName || '';
     });
-    const nextStart = initialVolumeNumber ?? requestedVolume ?? series.editions[0]?.items[0]?.volumeNumber ?? 1;
+    const nextStart =
+      initialVolumeNumber ?? requestedVolume ?? series.editions[0]?.items[0]?.volumeNumber ?? 1;
     setSelectedVolumeNum(nextStart);
-  }, [series.seriesId, requestedVolume, initialEditionName, initialVolumeNumber]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [series.seriesId, routeSyncId]);
 
   const activeEdition = series.editions.find((e) => e.editionName === selectedEditionName) || series.editions[0];
   const exactEditionItem = activeEdition?.items.find((i) => i.volumeNumber === selectedVolumeNum) || null;
   const activeItem = exactEditionItem || activeEdition?.items[0] || series.items[0];
-  const targetCoverVolume =
-    !userPickedCatalogVol && requestedVolume !== null
-      ? requestedVolume
-      : selectedVolumeNum ?? activeItem?.volumeNumber ?? 1;
+  const targetCoverVolume = selectedVolumeNum ?? activeItem?.volumeNumber ?? 1;
 
   // Sincronizar la cantidad exacta de tomos actualmente a la venta para esta serie
   useEffect(() => {
@@ -214,6 +210,7 @@ export function MangaDetailView({
     const staticMeta = METADATA_DICT[series.seriesId];
     const minFromLocal = Math.max(
       1,
+      series.totalVolumes || 0,
       ...series.availableVolumes,
       staticMeta ? parseInt(staticMeta.totalVolumesLabel, 10) || 1 : 1
     );
@@ -224,7 +221,9 @@ export function MangaDetailView({
           malId: series.malId || null,
           alternateTitles: [series.japaneseTitle, ...series.aliases],
           minKnownVolumes: minFromLocal,
-          knownStatus: staticMeta?.publicationStatus,
+          knownStatus:
+            staticMeta?.publicationStatus ||
+            (series.publicationStatus === 'En publicación' ? 'En emisión' : series.publicationStatus),
           forceRefresh: refreshVolumesNonce > 0,
           signal: controller.signal,
         });
@@ -371,6 +370,8 @@ export function MangaDetailView({
       return;
     }
 
+    setLivePricesResult({ prices: [], source: 'none' });
+
     if (seriesBatchDoneKey !== series.seriesId) {
       setLivePricesLoading(true);
       return;
@@ -432,8 +433,7 @@ export function MangaDetailView({
     );
 
     async function loadAndSyncStorePrices() {
-      setSupabaseStorePricesLoading(true);
-      setSupabaseAutoUpdating(false);
+      setSupabaseStorePrices([]);
 
       try {
         const initialRows = await fetchStorePricesByMangaSlug({
@@ -445,12 +445,10 @@ export function MangaDetailView({
         if (controller.signal.aborted) return;
 
         setSupabaseStorePrices(initialRows);
-        setSupabaseStorePricesLoading(false);
 
         const needsSync =
           initialRows.length === 0 || isPriceRecordsStale(initialRows, 24);
         if (needsSync && shouldAttemptOnDemandPriceSync(primarySlug, effectiveVol)) {
-          setSupabaseAutoUpdating(true);
           const didUpdate = await triggerOnDemandPriceUpdate({
             slug: primarySlug,
             title: series.seriesTitle,
@@ -475,11 +473,6 @@ export function MangaDetailView({
         if (err instanceof DOMException && err.name === 'AbortError') return;
         if (!controller.signal.aborted) {
           setSupabaseStorePrices([]);
-        }
-      } finally {
-        if (!controller.signal.aborted) {
-          setSupabaseStorePricesLoading(false);
-          setSupabaseAutoUpdating(false);
         }
       }
     }
@@ -534,27 +527,43 @@ export function MangaDetailView({
     return results.slice(0, 4);
   }, [series.seriesId, series.genre, allSeries]);
 
+  const effectiveVolumeNumber = targetCoverVolume ?? selectedVolumeNum ?? activeItem?.volumeNumber ?? 1;
+  const effectiveVolumeLabel = `Tomo #${effectiveVolumeNumber}`;
+  const computedSaveId =
+    series.seriesId.startsWith('catalog-')
+      ? effectiveVolumeNumber === 1
+        ? series.seriesId
+        : `${series.seriesId}-vol-${effectiveVolumeNumber}`
+      : exactEditionItem && exactEditionItem.volumeNumber === effectiveVolumeNumber
+        ? exactEditionItem.id
+        : `${series.seriesId}-vol-${effectiveVolumeNumber}`;
+
   useEffect(() => {
     if (!activeItem) return;
     const existing = getStockAlertForItem({
-      mangaId: activeItem.id,
+      mangaId: computedSaveId,
       region,
     }) as StockAlertRecord | null;
     setActiveAlert(existing);
     setAlertFormOpen(false);
     setAlertError(null);
     setAlertEmail(existing?.email || userEmail || '');
-  }, [activeItem?.id, region, userEmail]);
+  }, [activeItem?.id, computedSaveId, region, userEmail]);
 
   const staticMeta = METADATA_DICT[series.seriesId];
 
   const allAvailableVolumes = useMemo(() => {
-    const volSet = new Set<number>();
+    const volSet = new Set<number>(series.availableVolumes);
+    const baselineMax = Math.max(
+      1,
+      series.totalVolumes || 0,
+      staticMeta ? parseInt(staticMeta.totalVolumesLabel, 10) || 1 : 1
+    );
+    for (let i = 1; i <= baselineMax; i += 1) {
+      volSet.add(i);
+    }
     if (liveVolumesInfo?.availableVolumes) {
       for (const v of liveVolumesInfo.availableVolumes) volSet.add(v);
-    } else {
-      const minFromMeta = staticMeta ? parseInt(staticMeta.totalVolumesLabel, 10) || 1 : 1;
-      for (let i = 1; i <= Math.max(1, minFromMeta); i += 1) volSet.add(i);
     }
     if (activeEdition) {
       for (const item of activeEdition.items) {
@@ -565,31 +574,118 @@ export function MangaDetailView({
       volSet.add(0);
     }
     return Array.from(volSet).sort((a, b) => a - b);
-  }, [liveVolumesInfo?.availableVolumes, activeEdition, staticMeta, requestedVolume, selectedVolumeNum]);
-
-  const effectiveVolumeNumber = targetCoverVolume ?? selectedVolumeNum ?? activeItem?.volumeNumber ?? 1;
-  const effectiveVolumeLabel = `Tomo #${effectiveVolumeNumber}`;
+  }, [
+    liveVolumesInfo?.availableVolumes,
+    activeEdition,
+    staticMeta,
+    series.availableVolumes,
+    series.totalVolumes,
+    requestedVolume,
+    selectedVolumeNum,
+  ]);
 
   const dynamicStoreLinks = useMemo(
     () => buildVolumePurchaseLinks(series.seriesTitle, effectiveVolumeNumber, region),
     [series.seriesTitle, effectiveVolumeNumber, region]
   );
 
+  const isPackEditionName = (editionName: string, format: string): boolean => {
+    const combined = `${editionName} ${format}`.toLowerCase();
+    return (
+      combined.includes('pack') ||
+      combined.includes('box set') ||
+      combined.includes('cofre') ||
+      combined.includes('3 en 1') ||
+      combined.includes('2 en 1') ||
+      combined.includes('remix') ||
+      combined.includes('ómnibus') ||
+      combined.includes('omnibus') ||
+      combined.includes('kanzenban') ||
+      combined.includes('maximum') ||
+      combined.includes('deluxe') ||
+      combined.includes('master edition') ||
+      combined.includes('cartoné') ||
+      combined.includes('cartone')
+    );
+  };
+
+  const baseIndividualEdition = useMemo(
+    () =>
+      series.editions.find((e) => !isPackEditionName(e.editionName, e.format)) ||
+      series.editions[0],
+    [series.editions]
+  );
+
+  const packEditions = useMemo(
+    () =>
+      series.editions.filter(
+        (e) =>
+          e.editionName !== baseIndividualEdition?.editionName &&
+          isPackEditionName(e.editionName, e.format)
+      ),
+    [series.editions, baseIndividualEdition]
+  );
+
+  const rawSynopsisCandidate = useMemo(() => {
+    const cur = activeItem?.synopsis?.trim() || '';
+    const live = liveVolumesInfo?.synopsis?.trim() || '';
+    const extendedCatalog = getExtendedCatalogSynopsis(series.seriesTitle) || '';
+    if (
+      extendedCatalog &&
+      (!cur ||
+        cur.startsWith('Consulta todos los tomos') ||
+        isLikelyEnglishText(cur) ||
+        cur.length < extendedCatalog.length - 40)
+    ) {
+      return extendedCatalog;
+    }
+    // Si la sinopsis local ya está en español real, jamás sobrescribirla con inglés de AniList
+    if (cur && !isLikelyEnglishText(cur) && !cur.startsWith('Consulta todos los tomos')) {
+      return cur;
+    }
+    return cur || live;
+  }, [activeItem?.synopsis, liveVolumesInfo?.synopsis, series.seriesTitle]);
+
+  useEffect(() => {
+    if (!rawSynopsisCandidate || !isLikelyEnglishText(rawSynopsisCandidate)) return;
+    if (translatedSynopsisMap[rawSynopsisCandidate]) return;
+
+    const controller = new AbortController();
+    void translateSynopsisToSpanish(rawSynopsisCandidate, controller.signal)
+      .then((spanish) => {
+        if (!controller.signal.aborted && spanish && spanish !== rawSynopsisCandidate) {
+          setTranslatedSynopsisMap((prev) => ({
+            ...prev,
+            [rawSynopsisCandidate]: spanish,
+          }));
+        }
+      })
+      .catch(() => undefined);
+
+    return () => controller.abort();
+  }, [rawSynopsisCandidate, translatedSynopsisMap]);
+
+  const displaySynopsis =
+    (rawSynopsisCandidate && translatedSynopsisMap[rawSynopsisCandidate]) ||
+    rawSynopsisCandidate;
+
   if (!activeEdition || !activeItem) {
     return null;
   }
 
   const liveCount = liveVolumesInfo?.totalVolumes ?? null;
+  const knownSeriesTotal = Math.max(liveCount ?? 0, series.totalVolumes ?? 0);
   const resolvedPublicationStatus =
-    liveVolumesInfo?.publicationStatus && liveVolumesInfo.publicationStatus !== 'Desconocido'
+    series.publicationStatus ||
+    (liveVolumesInfo?.publicationStatus && liveVolumesInfo.publicationStatus !== 'Desconocido'
       ? liveVolumesInfo.publicationStatus
-      : staticMeta?.publicationStatus || 'En emisión';
+      : staticMeta?.publicationStatus || 'En publicación');
 
   const resolvedTotalLabel =
-    liveCount !== null
+    knownSeriesTotal > 0
       ? resolvedPublicationStatus === 'Finalizado'
-        ? `${liveCount} tomos (completa)`
-        : `${liveCount} tomos a la venta actualmente`
+        ? `${knownSeriesTotal} tomos (completa)`
+        : `${knownSeriesTotal} tomos publicados`
       : staticMeta?.totalVolumesLabel || `${series.availableVolumes.length} tomos catalogados`;
 
   const resolvedReleaseYear = liveVolumesInfo?.releaseYear ?? staticMeta?.releaseYear ?? null;
@@ -620,12 +716,7 @@ export function MangaDetailView({
     ? calculatePriceDrop(bestLivePrice.current_price, bestLivePrice.previous_price)
     : { hasDrop: false, discountPct: 0 };
   const hasAnyLiveStock = livePrices.some((priceRow) => priceRow.in_stock !== false);
-  const currentSaveId =
-    exactEditionItem && exactEditionItem.volumeNumber === effectiveVolumeNumber
-      ? exactEditionItem.id
-      : effectiveVolumeNumber === 1 && series.seriesId.startsWith('catalog-')
-        ? series.seriesId
-        : `${series.seriesId}-vol-${effectiveVolumeNumber}`;
+  const currentSaveId = computedSaveId;
   const isSaved =
     savedIds.includes(currentSaveId) ||
     (effectiveVolumeNumber === 1 && savedIds.includes(series.seriesId));
@@ -674,16 +765,16 @@ export function MangaDetailView({
       const saved = (await saveStockAlert({
         userId,
         email: trimmed,
-        mangaId: activeItem.id,
+        mangaId: currentSaveId,
         mangaTitle: series.seriesTitle,
         editionName: activeEdition.editionName,
-        volumeLabel: activeItem.volumeLabel,
+        volumeLabel: effectiveVolumeLabel,
         region,
       })) as StockAlertRecord;
       setActiveAlert(saved);
       setAlertFormOpen(false);
       onNotifyToast?.(
-        `Alerta de stock activada para ${trimmed} (${series.seriesTitle} · ${activeItem.volumeLabel}).`
+        `Alerta de stock activada para ${trimmed} (${series.seriesTitle} · ${effectiveVolumeLabel}).`
       );
     } catch {
       setAlertError('No pudimos guardar la alerta en este momento. Intenta nuevamente.');
@@ -695,27 +786,13 @@ export function MangaDetailView({
   const handleCancelStockAlert = async () => {
     if (!activeAlert) return;
     await removeStockAlert({
-      mangaId: activeItem.id,
+      mangaId: currentSaveId,
       region,
       email: activeAlert.email,
     });
     setActiveAlert(null);
     setAlertFormOpen(false);
     onNotifyToast?.('Alerta de stock cancelada.');
-  };
-
-  const handleLookupMissingVolume = async () => {
-    if (requestedVolume === null) return;
-    setMissingVolLoading(true);
-    try {
-      const res = await searchMangaWithGoogle(
-        `${series.seriesTitle} vol ${requestedVolume}`,
-        region
-      );
-      setMissingVolResult(res);
-    } finally {
-      setMissingVolLoading(false);
-    }
   };
 
   const getVolumePriceLabel = (volNum: number): string | null => {
@@ -745,10 +822,33 @@ export function MangaDetailView({
   };
 
   const handleSelectVolumeFromPicker = (volNum: number) => {
-    setUserPickedCatalogVol(true);
     setSelectedVolumeNum(volNum);
-    onVolumeOrEditionChange?.(volNum, activeEdition.editionName);
+    const currentIsPack =
+      activeEdition && isPackEditionName(activeEdition.editionName, activeEdition.format);
+    if (currentIsPack && baseIndividualEdition) {
+      setSelectedEditionName(baseIndividualEdition.editionName);
+      onVolumeOrEditionChange?.(volNum, baseIndividualEdition.editionName);
+    } else {
+      onVolumeOrEditionChange?.(volNum, activeEdition.editionName);
+    }
   };
+
+  const handleSelectPackEdition = (editionName: string) => {
+    const targetEd = series.editions.find((e) => e.editionName === editionName);
+    if (!targetEd) return;
+    const isAlreadyActive = activeEdition.editionName === editionName;
+    if (isAlreadyActive && baseIndividualEdition && baseIndividualEdition.editionName !== editionName) {
+      setSelectedEditionName(baseIndividualEdition.editionName);
+      onVolumeOrEditionChange?.(selectedVolumeNum, baseIndividualEdition.editionName);
+      return;
+    }
+    setSelectedEditionName(editionName);
+    const firstPackVol = targetEd.items[0]?.volumeNumber ?? selectedVolumeNum ?? 1;
+    setSelectedVolumeNum(firstPackVol);
+    onVolumeOrEditionChange?.(firstPackVol, editionName);
+  };
+
+  const isPackActive = isPackEditionName(activeEdition.editionName, activeEdition.format);
 
   return (
     <motion.section
@@ -809,9 +909,9 @@ export function MangaDetailView({
       <div className="space-y-8 rounded-2xl border border-white/12 bg-[#111120] p-5 shadow-[0_24px_60px_rgba(0,0,0,0.65)] sm:p-7">
 
         {/* 1. CABECERA (HERO DEL MANGA) */}
-        <div className="grid grid-cols-1 gap-5 border-b border-white/10 pb-6 sm:gap-6 sm:pb-7 md:grid-cols-[210px_1fr]">
-          {/* Portada destacada + Guardar en Mi Vault + Selector móvil de tomo */}
-          <div className="mx-auto flex w-full max-w-[290px] flex-col items-center md:mx-0 md:max-w-none md:items-stretch">
+        <div className="grid grid-cols-1 gap-5 border-b border-white/10 pb-6 sm:gap-6 sm:pb-7 md:grid-cols-[255px_1fr]">
+          {/* Portada destacada + Guardar en Mi Vault + Selector de tomo + Paquetes */}
+          <div className="mx-auto flex w-full max-w-[300px] flex-col items-center md:relative md:mx-0 md:max-w-none md:items-stretch">
             <div className="w-44 sm:w-48 md:w-full">
               {(() => {
                 const hasRenderableCover = Boolean(
@@ -904,60 +1004,129 @@ export function MangaDetailView({
               <span>{isSaved ? 'Guardado en Mi Vault' : 'Guardar en mi Vault'}</span>
             </button>
 
-            {/* En móvil: selector de tomos (y edición) justo debajo de Guardar en mi Vault */}
-            <div className="mt-2.5 flex w-full flex-col items-center gap-2 md:hidden">
-              <div className="flex w-full justify-center">
-                <VolumePickerButton
-                  seriesTitle={series.seriesTitle}
-                  selectedVolume={effectiveVolumeNumber}
-                  availableVolumes={allAvailableVolumes}
-                  loadingVolumes={liveVolumesLoading}
-                  onSelectVolume={handleSelectVolumeFromPicker}
-                  onRefreshVolumes={() => setRefreshVolumesNonce((n) => n + 1)}
-                  getVolumePriceLabel={getVolumePriceLabel}
-                  popoverAlign="center"
-                />
-              </div>
+            {/* Selector de tomos debajo de Guardar en mi Vault (ventana abre arriba al lado de la portada en escritorio) */}
+            <div className="mt-2.5 w-full">
+              <VolumePickerButton
+                seriesTitle={series.seriesTitle}
+                selectedVolume={effectiveVolumeNumber}
+                availableVolumes={allAvailableVolumes}
+                loadingVolumes={liveVolumesLoading}
+                onSelectVolume={handleSelectVolumeFromPicker}
+                onRefreshVolumes={() => setRefreshVolumesNonce((n) => n + 1)}
+                getVolumePriceLabel={getVolumePriceLabel}
+                fullWidth
+                anchorToCoverTop
+                popoverAlign="right"
+              />
+            </div>
 
-              {series.editions.length > 1 && (
-                <div
-                  role="tablist"
-                  aria-label={`Ediciones de ${series.seriesTitle}`}
-                  className="flex w-full flex-wrap items-center justify-center gap-1.5"
+            {/* Sin pack registrado directamente debajo del botón de seleccionar tomo */}
+            {packEditions.length === 0 && (
+              <div className="mt-2.5 flex w-full items-center gap-2.5 rounded-xl border border-white/10 bg-[#151428]/75 px-3 py-2.5 text-left">
+                <Package className="h-4 w-4 shrink-0 text-gray-500" aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="text-[11px] font-semibold leading-snug text-gray-300">
+                    No tenemos pack de inicio registrado
+                  </p>
+                  <p className="text-[10px] text-[#9CA3AF]">
+                    Disponible en tomos individuales
+                  </p>
+                </div>
+              </div>
+            )}
+
+            {/* Paquete único directamente debajo del botón de seleccionar tomo */}
+            {packEditions.length === 1 && (
+              <button
+                type="button"
+                onClick={() => handleSelectPackEdition(packEditions[0].editionName)}
+                aria-pressed={activeEdition.editionName === packEditions[0].editionName}
+                className={`mt-2.5 flex w-full items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+                  activeEdition.editionName === packEditions[0].editionName
+                    ? 'border-amber-400/70 bg-amber-500/15 shadow-[0_0_18px_rgba(245,158,11,0.2)]'
+                    : 'border-white/12 bg-[#16142A]/85 hover:border-amber-400/45 hover:bg-[#1B1835]'
+                }`}
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <Package className="h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
+                  <span className="min-w-0">
+                    <span className="block truncate text-xs font-bold text-white">
+                      {packEditions[0].editionName}
+                    </span>
+                    <span className="block truncate text-[10px] text-[#9CA3AF]">
+                      {activeEdition.editionName === packEditions[0].editionName
+                        ? 'Paquete activo · Toca para volver'
+                        : 'Paquete disponible'}
+                    </span>
+                  </span>
+                </span>
+                <span
+                  className={`shrink-0 rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                    activeEdition.editionName === packEditions[0].editionName
+                      ? 'bg-amber-400/25 text-amber-200'
+                      : 'bg-white/10 text-gray-200'
+                  }`}
                 >
-                  {series.editions.map((ed) => {
-                    const active = ed.editionName === activeEdition.editionName;
+                  {activeEdition.editionName === packEditions[0].editionName ? 'Activo' : 'Ver'}
+                </span>
+              </button>
+            )}
+
+            {/* Apartado de paquetes cuando hay más de uno disponible */}
+            {packEditions.length > 1 && (
+              <div className="mt-2.5 w-full rounded-xl border border-amber-400/25 bg-[#16142A]/90 p-2.5">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-amber-300">
+                    <Package className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Paquetes disponibles</span>
+                  </span>
+                  <span className="font-mono-nums rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-bold text-amber-200">
+                    {packEditions.length}
+                  </span>
+                </div>
+
+                <div className="space-y-1.5">
+                  {packEditions.map((pack) => {
+                    const active = activeEdition.editionName === pack.editionName;
                     return (
                       <button
-                        key={ed.editionName}
+                        key={pack.editionName}
                         type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => {
-                          setSelectedEditionName(ed.editionName);
-                          const matchVol =
-                            selectedVolumeNum !== null
-                              ? ed.items.find((i) => i.volumeNumber === selectedVolumeNum)
-                              : undefined;
-                          const nextVol = matchVol ? matchVol.volumeNumber : selectedVolumeNum;
-                          if (matchVol) {
-                            setSelectedVolumeNum(matchVol.volumeNumber);
-                          }
-                          onVolumeOrEditionChange?.(nextVol, ed.editionName);
-                        }}
-                        className={`min-h-[36px] rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+                        onClick={() => handleSelectPackEdition(pack.editionName)}
+                        aria-pressed={active}
+                        className={`flex w-full items-center justify-between gap-2 rounded-lg border px-2.5 py-2 text-left text-xs transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
                           active
-                            ? 'border-[#7C3AED] bg-[#7C3AED]/25 text-white'
-                            : 'border-white/10 bg-white/[0.04] text-gray-300 hover:border-white/25 hover:text-white'
+                            ? 'border-amber-400/75 bg-amber-500/20 text-white'
+                            : 'border-white/10 bg-[#0B0B14]/70 text-gray-200 hover:border-amber-400/45 hover:text-white'
                         }`}
                       >
-                        {ed.editionName}
+                        <span className="min-w-0 truncate font-semibold">{pack.editionName}</span>
+                        <span
+                          className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold ${
+                            active ? 'bg-amber-400/25 text-amber-200' : 'text-violet-300'
+                          }`}
+                        >
+                          {active ? 'Activo' : 'Ver'}
+                        </span>
                       </button>
                     );
                   })}
+
+                  {isPackActive && baseIndividualEdition && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedEditionName(baseIndividualEdition.editionName);
+                        onVolumeOrEditionChange?.(selectedVolumeNum, baseIndividualEdition.editionName);
+                      }}
+                      className="w-full rounded-lg border border-white/10 bg-white/[0.04] px-2.5 py-1.5 text-center text-[11px] font-semibold text-gray-300 transition-colors hover:border-violet-400/40 hover:text-white"
+                    >
+                      Volver a tomos individuales
+                    </button>
+                  )}
                 </div>
-              )}
-            </div>
+              </div>
+            )}
 
             {!hasAnyStock && (
               <button
@@ -1100,98 +1269,6 @@ export function MangaDetailView({
               </div>
             </div>
 
-            {/* Selector de tomo específico y edición al lado de la portada (solo escritorio) */}
-            <div className="hidden flex-wrap items-center gap-2.5 rounded-xl border border-[#7C3AED]/25 bg-[#0B0B14]/70 p-3 md:flex">
-              <VolumePickerButton
-                seriesTitle={series.seriesTitle}
-                selectedVolume={effectiveVolumeNumber}
-                availableVolumes={allAvailableVolumes}
-                loadingVolumes={liveVolumesLoading}
-                onSelectVolume={handleSelectVolumeFromPicker}
-                onRefreshVolumes={() => setRefreshVolumesNonce((n) => n + 1)}
-                getVolumePriceLabel={getVolumePriceLabel}
-                popoverAlign="left"
-              />
-
-              {series.editions.length > 1 && (
-                <div
-                  role="tablist"
-                  aria-label={`Ediciones de ${series.seriesTitle}`}
-                  className="flex flex-wrap items-center gap-1.5"
-                >
-                  {series.editions.map((ed) => {
-                    const active = ed.editionName === activeEdition.editionName;
-                    return (
-                      <button
-                        key={ed.editionName}
-                        type="button"
-                        role="tab"
-                        aria-selected={active}
-                        onClick={() => {
-                          setSelectedEditionName(ed.editionName);
-                          const matchVol =
-                            selectedVolumeNum !== null
-                              ? ed.items.find((i) => i.volumeNumber === selectedVolumeNum)
-                              : undefined;
-                          const nextVol = matchVol ? matchVol.volumeNumber : selectedVolumeNum;
-                          if (matchVol) {
-                            setSelectedVolumeNum(matchVol.volumeNumber);
-                          }
-                          onVolumeOrEditionChange?.(nextVol, ed.editionName);
-                        }}
-                        className={`min-h-[36px] rounded-xl border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
-                          active
-                            ? 'border-[#7C3AED] bg-[#7C3AED]/25 text-white'
-                            : 'border-white/10 bg-white/[0.04] text-gray-300 hover:border-white/25 hover:text-white'
-                        }`}
-                      >
-                        {ed.editionName}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-
-            {missingVolResult && missingVolResult.results[0] && (
-              <div className="flex flex-col gap-4 rounded-xl border border-violet-400/30 bg-[#15132B] p-4 text-xs sm:flex-row sm:items-start">
-                <div className="aspect-[2/3] w-20 shrink-0 overflow-hidden rounded-lg border border-white/15 shadow-md">
-                  <ImageWithFallback
-                    src={missingVolResult.results[0].coverUrl}
-                    fallbackUrls={[
-                      missingVolResult.results[0].fallbackCoverUrl,
-                      ...(missingVolResult.results[0].fallbackCoverUrls || []),
-                    ]}
-                    alt={`Portada de ${missingVolResult.results[0].seriesTitle} ${missingVolResult.results[0].volumeLabel}`}
-                    title={missingVolResult.results[0].seriesTitle}
-                    volumeNumber={missingVolResult.results[0].volumeNumber}
-                    compact
-                  />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="font-bold text-white">
-                    {missingVolResult.results[0].seriesTitle} —{' '}
-                    {missingVolResult.results[0].volumeLabel}
-                  </p>
-                  <p className="mt-1 text-gray-300">{missingVolResult.results[0].synopsis}</p>
-                  <div className="mt-2.5 flex flex-wrap gap-2">
-                    {missingVolResult.results[0].stores.map((st) => (
-                      <a
-                        key={st.store}
-                        href={st.buyUrl}
-                        target="_blank"
-                        rel="sponsored noopener noreferrer"
-                        className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 font-semibold text-violet-200 hover:border-violet-400/50 hover:text-white"
-                      >
-                        <span>{st.store}</span>
-                        <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
-                      </a>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-
             {/* 2. SINOPSIS Y FICHA TÉCNICA */}
             <div className="space-y-4">
               <div>
@@ -1200,9 +1277,7 @@ export function MangaDetailView({
                   <span>Sinopsis del manga</span>
                 </h2>
                 <p className="mt-1.5 text-sm leading-relaxed text-gray-200 sm:text-[15px]">
-                  {series.seriesId.startsWith('catalog-') && liveVolumesInfo?.synopsis
-                    ? liveVolumesInfo.synopsis
-                    : activeItem.synopsis}
+                  {displaySynopsis}
                 </p>
               </div>
 
@@ -1241,6 +1316,33 @@ export function MangaDetailView({
                   </dd>
                 </div>
               </dl>
+
+              {/* Guía de lectura y resumen de edición aprovechando el espacio bajo la ficha técnica */}
+              <div className="rounded-xl border border-violet-400/30 bg-gradient-to-br from-[#7C3AED]/15 via-[#181433] to-[#0E0E1C] p-4 sm:p-5">
+                <div className="flex items-start gap-3">
+                  <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-violet-400/35 bg-[#7C3AED]/25 text-violet-200">
+                    <Compass className="h-4 w-4" aria-hidden="true" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-violet-300">
+                        <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Por dónde empezar</span>
+                      </p>
+                      <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-[11px] font-medium text-violet-200">
+                        {isPackActive
+                          ? activeEdition.editionName
+                          : `${allAvailableVolumes.length} ${
+                              allAvailableVolumes.length === 1 ? 'tomo listado' : 'tomos listados'
+                            }`}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-sm leading-relaxed text-gray-100">
+                      {meta.starterGuide}
+                    </p>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -1256,7 +1358,8 @@ export function MangaDetailView({
               <h2 className="flex items-center gap-2 text-base font-bold text-white sm:text-lg">
                 <ShoppingBag className="h-4 w-4 text-violet-400" aria-hidden="true" />
                 <span>
-                  Dónde comprar · {effectiveVolumeLabel}
+                  Dónde comprar ·{' '}
+                  {isPackActive ? activeEdition.editionName : effectiveVolumeLabel}
                 </span>
               </h2>
               <p className="mt-0.5 flex items-center gap-1.5 text-xs text-[#9CA3AF]">
@@ -1322,7 +1425,7 @@ export function MangaDetailView({
                   <h3 className="flex items-center gap-2 text-sm font-bold text-white">
                     <Mail className="h-4 w-4 text-violet-300" aria-hidden="true" />
                     <span>
-                      Recibir alerta de stock — {series.seriesTitle} ({activeItem.volumeLabel})
+                      Recibir alerta de stock — {series.seriesTitle} ({effectiveVolumeLabel})
                     </span>
                   </h3>
                   <p className="mt-1 text-xs text-gray-300">
@@ -1400,7 +1503,7 @@ export function MangaDetailView({
                     Alerta de stock activa para {activeAlert.email}
                   </p>
                   <p className="mt-0.5 text-xs text-emerald-100/80">
-                    Te avisaremos cuando {series.seriesTitle} ({activeItem.volumeLabel}) vuelva a
+                    Te avisaremos cuando {series.seriesTitle} ({effectiveVolumeLabel}) vuelva a
                     estar disponible en alguna tienda de {regionCfg.label}.
                   </p>
                 </div>
@@ -1424,60 +1527,20 @@ export function MangaDetailView({
             </div>
           )}
 
-          <SupabasePriceComparison
-            mangaTitle={series.seriesTitle}
-            volumeNumber={effectiveVolumeNumber}
-            region={region}
-            prices={
-              supabaseStorePrices.length > 0
-                ? supabaseStorePrices
-                : livePricesResult.source === 'supabase'
-                  ? livePricesResult.prices
-                  : []
-            }
-            loading={supabaseStorePricesLoading && supabaseStorePrices.length === 0}
-            autoUpdating={supabaseAutoUpdating}
-            onTrackOfferClick={onTrackOfferClick}
-          />
-
           <StoreOfferList
-            title={series.seriesTitle}
-            volumeNumber={effectiveVolumeNumber}
-            isbn={volumeCoverResult?.isbn || null}
+            title={
+              isPackActive
+                ? `${series.seriesTitle} ${activeEdition.editionName}`
+                : series.seriesTitle
+            }
+            volumeNumber={isPackActive ? null : effectiveVolumeNumber}
+            isbn={isPackActive ? null : volumeCoverResult?.isbn || null}
             region={region}
             curatedOffers={exactEditionItem ? exactEditionItem.offers[region] : []}
-            livePrices={livePrices}
-            liveLoading={livePricesLoading}
+            livePrices={isPackActive ? [] : livePrices}
+            liveLoading={isPackActive ? false : livePricesLoading}
             onTrackOfferClick={onTrackOfferClick}
           />
-        </div>
-
-        {/* 4. GUÍA RÁPIDA DE COMPRA */}
-        <aside className="rounded-2xl border border-violet-400/35 bg-gradient-to-br from-[#7C3AED]/15 via-[#181433] to-[#111120] p-5">
-          <div className="flex items-start gap-3.5">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-violet-400/35 bg-[#7C3AED]/25 text-violet-200">
-              <Compass className="h-5 w-5" aria-hidden="true" />
-            </div>
-            <div>
-              <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-violet-300">
-                <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Por dónde empezar</span>
-              </p>
-              <p className="mt-1.5 text-sm leading-relaxed text-gray-100">{meta.starterGuide}</p>
-            </div>
-          </div>
-        </aside>
-
-        {/* Botón inferior de retorno */}
-        <div className="flex justify-start border-t border-white/10 pt-5">
-          <button
-            type="button"
-            onClick={onBackToCatalog}
-            className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-white/15 bg-white/5 px-4 py-2 text-xs font-semibold text-white transition-colors hover:border-violet-400/50 hover:bg-[#7C3AED]/20"
-          >
-            <ArrowLeft className="h-3.5 w-3.5 text-violet-300" aria-hidden="true" />
-            <span>Volver al catálogo</span>
-          </button>
         </div>
       </div>
 
@@ -1504,12 +1567,13 @@ export function MangaDetailView({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {relatedRecommendations.map(({ series: relSeries, reason }) => {
               const primaryItem = relSeries.items[0];
-              const relMinPrice = Math.min(
-                ...relSeries.items.map((item) => {
+              const positivePrices = relSeries.items
+                .map((item) => {
                   const best = getBestOffer(item, region).bestOffer;
                   return getOfferBreakdown(best).totalPrice ?? best.price;
                 })
-              );
+                .filter((p) => p > 0);
+              const relMinPrice = positivePrices.length > 0 ? Math.min(...positivePrices) : 0;
 
               return (
                 <button

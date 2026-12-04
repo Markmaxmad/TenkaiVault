@@ -99,7 +99,7 @@ export const SERIES_ALIASES = {
     'Luffy',
   ],
   'jujutsu-kaisen': ['Jujutsu Kaisen', 'Jujutsu', 'JJK', 'Jujutsu Kaisen 0'],
-  'dragon-ball-super': ['Dragon Ball Super', 'Dragon Ball', 'DB Super', 'DBS', 'Goku'],
+  'dragon-ball-super': ['Dragon Ball Super', 'DB Super', 'DBS'],
   'chainsaw-man': ['Chainsaw Man', 'Chainsawman', 'CSM', 'El hombre motosierra'],
   'my-hero-academia': [
     'My Hero Academia',
@@ -149,7 +149,7 @@ export const SERIES_METADATA = {
   },
   'hunter-x-hunter': {
     releaseYear: 1998,
-    publicationStatus: 'En pausa',
+    publicationStatus: 'En publicación',
     totalVolumesLabel: '38 tomos publicados',
     communityScore: 9.7,
     starterGuide:
@@ -157,8 +157,8 @@ export const SERIES_METADATA = {
   },
   'blue-lock': {
     releaseYear: 2018,
-    publicationStatus: 'En emisión',
-    totalVolumesLabel: '30+ tomos en publicación',
+    publicationStatus: 'En publicación',
+    totalVolumesLabel: '33 tomos publicados',
     communityScore: 9.3,
     starterGuide:
       'Arranca con el Tankōbon Tomo #1 y aprovecha los packs de inicio o envío gratis por carrito en tu librería local para encadenar los tres primeros volúmenes.',
@@ -174,31 +174,31 @@ export const SERIES_METADATA = {
   'slam-dunk': {
     releaseYear: 1990,
     publicationStatus: 'Finalizado',
-    totalVolumesLabel: '20 tomos (Ed. Kanzenban) / 31 Tankōbon',
+    totalVolumesLabel: '31 tomos (Tankōbon) / 20 Kanzenban',
     communityScore: 9.8,
     starterGuide:
       'Para coleccionistas recomendamos directamente la Edición Kanzenban Tomo #1 por su formato grande, papel de alto gramaje y páginas a color originales.',
   },
   'hajime-no-ippo': {
     releaseYear: 1989,
-    publicationStatus: 'En emisión',
-    totalVolumesLabel: '140+ tomos (edición doble en español)',
+    publicationStatus: 'En publicación',
+    totalVolumesLabel: '143 tomos publicados',
     communityScore: 9.5,
     starterGuide:
       'La edición doble (2 en 1) reúne dos volúmenes japoneses por entrega, siendo la puerta de entrada más rentable para seguir una serie tan longeva.',
   },
   'ao-ashi': {
     releaseYear: 2015,
-    publicationStatus: 'En emisión',
-    totalVolumesLabel: '37+ tomos publicados',
+    publicationStatus: 'En publicación',
+    totalVolumesLabel: '39 tomos publicados',
     communityScore: 9.1,
     starterGuide:
       'Empieza por el Tankōbon Tomo #1 en edición oficial de Norma/Panini para descubrir desde el inicio las pruebas de ingreso de Ashito Aoi.',
   },
   'one-piece': {
     releaseYear: 1997,
-    publicationStatus: 'En emisión',
-    totalVolumesLabel: '110+ tomos publicados',
+    publicationStatus: 'En publicación',
+    totalVolumesLabel: '111 tomos publicados',
     communityScore: 9.7,
     starterGuide:
       'Si empiezas desde cero, la edición 3 en 1 reduce drásticamente el precio por tomo frente al Tankōbon individual en la saga del East Blue.',
@@ -213,16 +213,16 @@ export const SERIES_METADATA = {
   },
   'dragon-ball-super': {
     releaseYear: 2015,
-    publicationStatus: 'En emisión',
-    totalVolumesLabel: '23+ tomos publicados',
+    publicationStatus: 'En publicación',
+    totalVolumesLabel: '24 tomos publicados',
     communityScore: 8.9,
     starterGuide:
       'Comienza por el Tankōbon Tomo #1 si quieres seguir la trama dibujada por Toyotaro supervisada por Akira Toriyama tras la saga de Majin Buu.',
   },
   'chainsaw-man': {
     releaseYear: 2018,
-    publicationStatus: 'En emisión',
-    totalVolumesLabel: '18+ tomos (Parte 1: tomos 1–11)',
+    publicationStatus: 'En publicación',
+    totalVolumesLabel: '20 tomos (Parte 1: tomos 1–11)',
     communityScore: 9.3,
     starterGuide:
       'Ideal empezar con el Tomo #1; los primeros 11 tomos forman una primera parte autoconclusiva perfecta para coleccionar de principio a fin.',
@@ -246,30 +246,30 @@ export const SERIES_METADATA = {
   horimiya: {
     releaseYear: 2011,
     publicationStatus: 'Finalizado',
-    totalVolumesLabel: '16 tomos (completa)',
+    totalVolumesLabel: '17 tomos (completa)',
     communityScore: 9.1,
     starterGuide:
-      'Con solo 16 tomos en formato Tankōbon, empezar por el Tomo #1 te permite reunir toda la colección sin ocupar demasiado espacio ni presupuesto.',
+      'Con solo 17 tomos en formato Tankōbon, empezar por el Tomo #1 te permite reunir toda la colección sin ocupar demasiado espacio ni presupuesto.',
   },
   'komi-san': {
     releaseYear: 2016,
-    publicationStatus: 'En emisión',
-    totalVolumesLabel: '35+ tomos publicados',
+    publicationStatus: 'Finalizado',
+    totalVolumesLabel: '37 tomos (completa)',
     communityScore: 8.9,
     starterGuide:
       'Empieza con el Tomo #1 de Ivrea/Panini para conocer los primeros capítulos cortos y la dinámica de Komi y Tadano.',
   },
   'sono-bisque-doll': {
     releaseYear: 2018,
-    publicationStatus: 'En emisión',
-    totalVolumesLabel: '14+ tomos publicados',
+    publicationStatus: 'Finalizado',
+    totalVolumesLabel: '15 tomos (completa)',
     communityScore: 9.2,
     starterGuide:
-      'Arranca por el Tankōbon Tomo #1; su ritmo ligero y pocos tomos publicados la convierten en una compra sencilla para empezar hoy mismo.',
+      'Arranca por el Tankōbon Tomo #1; su ritmo ligero y 15 tomos publicados la convierten en una colección completa sencilla de reunir.',
   },
   berserk: {
     releaseYear: 1989,
-    publicationStatus: 'En emisión',
+    publicationStatus: 'En publicación',
     totalVolumesLabel: '42 tomos estándar / 21 Maximum',
     communityScore: 9.9,
     starterGuide:
@@ -277,7 +277,7 @@ export const SERIES_METADATA = {
   },
   'vinland-saga': {
     releaseYear: 2005,
-    publicationStatus: 'En emisión',
+    publicationStatus: 'En publicación',
     totalVolumesLabel: '28 tomos estándar / 14 dobles',
     communityScore: 9.6,
     starterGuide:

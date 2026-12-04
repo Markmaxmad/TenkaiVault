@@ -1,4 +1,9 @@
-import { CatalogMangaItem, MANGA_CATALOG } from '../data/mangaCatalog';
+import {
+  CATALOG_SERIES_PACKS,
+  CATALOG_SYNOPSES_ES,
+  CatalogMangaItem,
+  MANGA_CATALOG,
+} from '../data/mangaCatalog';
 import { SERIES_ALIASES } from '../data/mangas.js';
 import { getCachedCatalogBookCover } from '../services/coverService';
 import { buildVolumePurchaseLinks } from '../services/priceService';
@@ -8,25 +13,65 @@ import { normalizeText, SeriesGroup } from './mangaSearch';
 function mapCategoryToGenre(category: CatalogMangaItem['category']): Genre {
   if (category === 'Deportes') return 'Deportes';
   if (category === 'Comedia Romántica') return 'Comedia romántica';
+  if (category === 'Seinen') return 'Seinen';
+  if (category === 'Shōjo') return 'Shōjo';
+  if (category === 'Acción / Fantasía') return 'Acción / Fantasía';
   return 'Shonen';
 }
 
-function buildTitleVariants(rawTitle: string): string[] {
+const EXTRA_CATALOG_ALIASES: Record<number, string[]> = {
+  8: ['Spy x Family', 'Spy Family', 'SpyxFamily'],
+  66: ['JoJo Parte 1', 'Phantom Blood', 'JoJos Bizarre Adventure Part 1'],
+  67: ['JoJo Parte 2', 'Battle Tendency', 'JoJos Bizarre Adventure Part 2'],
+  68: ['JoJo Parte 3', 'Stardust Crusaders', 'JoJos Bizarre Adventure Part 3'],
+  69: ['JoJo Parte 4', 'Diamond Is Unbreakable', 'JoJos Bizarre Adventure Part 4'],
+  70: ['JoJo Parte 5', 'Golden Wind', 'Vento Aureo', 'JoJos Bizarre Adventure Part 5'],
+  71: ['JoJo Parte 6', 'Stone Ocean', 'JoJos Bizarre Adventure Part 6'],
+  72: ['Dragon Ball Original', 'DB'],
+  73: ['DBZ'],
+  74: ['Deathnote'],
+  75: ['FMA', 'Full Metal Alchemist'],
+  76: ['Yu Yu Hakusho', 'Yuyu Hakusho'],
+  77: ['Los Caballeros del Zodiaco', 'Caballeros del Zodiaco', 'Saint Seiya'],
+  78: ['Mashle'],
+  81: ['Hanako-kun', 'Hanako kun', 'Toilet-Bound Hanako-kun'],
+  84: ['MHA Vigilantes', 'Vigilantes', 'My Hero Academia Vigilantes'],
+  85: ['JJK Modulo', 'Jujutsu Kaisen Modulo'],
+  86: ['Baki', 'Grappler Baki'],
+  87: ['JoJo Parte 7', 'Steel Ball Run', 'SBR'],
+  88: ['JoJo Parte 8', 'JoJolion', 'Jojolion'],
+  89: ['JoJo Parte 9', 'The JOJOLands', 'Jojolands'],
+  90: ['Oshi no Ko', 'Oshinoko'],
+  92: ['One Punch Man', 'OPM', 'Saitama'],
+  94: ['Record of Ragnarok', 'Shuumatsu no Valkyrie'],
+  95: ['Los diarios de la boticaria', 'The Apothecary Diaries', 'Kusuriya no Hitorigoto'],
+  96: ['Solo Leveling', 'Sololeveling'],
+  97: ['Sailor Moon', 'Bishojo Senshi Sailor Moon'],
+};
+
+function buildTitleVariants(rawTitle: string, catalogId?: number): string[] {
   const withoutParens = rawTitle.replace(/\s*\([^)]*\)/g, '').trim();
   const parenMatch = rawTitle.match(/\(([^)]+)\)/);
   const parenPart = parenMatch?.[1]?.trim() || '';
+  const extras = catalogId ? EXTRA_CATALOG_ALIASES[catalogId] || [] : [];
   const variants = [
     rawTitle,
     withoutParens,
     withoutParens.replace(/×/g, 'x'),
     parenPart,
+    ...extras,
   ].filter((t) => t.length >= 2);
   return Array.from(new Set(variants));
 }
 
+function buildVolumeList(totalVolumes: number): number[] {
+  const count = Math.max(1, Math.floor(totalVolumes || 1));
+  return Array.from({ length: count }, (_, idx) => idx + 1);
+}
+
 function buildRegionOffersForTitle(
   seriesTitle: string,
-  volumeNumber: number,
+  volumeNumber: number | null,
   region: RegionCode
 ): StoreOffer[] {
   const links = buildVolumePurchaseLinks(seriesTitle, volumeNumber, region);
@@ -48,7 +93,7 @@ export function findMatchingSeriesGroup(
   catalogItem: CatalogMangaItem,
   seriesGroups: SeriesGroup[]
 ): SeriesGroup | null {
-  const variants = buildTitleVariants(catalogItem.title).map(normalizeText);
+  const variants = buildTitleVariants(catalogItem.title, catalogItem.id).map(normalizeText);
   const aliasDict = SERIES_ALIASES as Record<string, string[]>;
 
   for (const group of seriesGroups) {
@@ -70,17 +115,21 @@ export function findMatchingSeriesGroup(
 }
 
 /**
- * Convierte un elemento de MANGA_CATALOG (50 mangas) en un SeriesGroup completo
- * para abrir su ficha dedicada con selector de tomos en vivo y enlaces por tienda.
+ * Convierte un elemento de MANGA_CATALOG en un SeriesGroup completo
+ * con sinopsis en español, rango completo de tomos y paquetes disponibles (si existen).
  */
 export function buildSeriesGroupFromCatalogItem(
   item: CatalogMangaItem
 ): SeriesGroup {
   const cleanTitle = item.title.replace(/\s*\([^)]*\)/g, '').trim();
-  const variants = buildTitleVariants(item.title);
+  const variants = buildTitleVariants(item.title, item.id);
   const cachedCover = getCachedCatalogBookCover(item.id) || '';
   const genre = mapCategoryToGenre(item.category);
   const seriesId = `catalog-${item.id}`;
+  const fullVolumes = buildVolumeList(item.totalVolumes);
+  const spanishSynopsis =
+    CATALOG_SYNOPSES_ES[item.id] ||
+    `Descubre la historia de ${item.title} (${item.creator}). Selecciona cualquiera de sus ${item.totalVolumes} tomos publicados para ver su portada oficial y acceder a tiendas disponibles en tu región.`;
 
   const baseItem: MangaItem = {
     id: `${seriesId}-1`,
@@ -101,15 +150,42 @@ export function buildSeriesGroupFromCatalogItem(
     cover: cachedCover,
     accentColor: '#7C3AED',
     badge: item.salesBadge,
-    popularity: 100 - item.id,
+    popularity: 200 - item.id,
     verifiedAt: new Date().toISOString().slice(0, 10),
-    synopsis: `Explora los tomos a la venta de ${item.title} (${item.creator}). Selecciona el volumen exacto que buscas para ver su portada oficial, comprobar precios en vivo y abrir enlaces directos de compra.`,
+    synopsis: spanishSynopsis,
     offers: {
       ES: buildRegionOffersForTitle(cleanTitle, 1, 'ES'),
       MX: buildRegionOffersForTitle(cleanTitle, 1, 'MX'),
       LATAM: buildRegionOffersForTitle(cleanTitle, 1, 'LATAM'),
     },
   };
+
+  const packDefs = CATALOG_SERIES_PACKS[item.id] || [];
+  const packEditions = packDefs.map((pack, idx) => {
+    const packItem: MangaItem = {
+      ...baseItem,
+      id: `${seriesId}-pack-${idx + 1}`,
+      editionName: pack.editionName,
+      volumeNumber: 1,
+      title: `${cleanTitle} — ${pack.editionName}`,
+      volumeLabel: pack.editionName,
+      editorial: pack.editorial || 'Norma',
+      format: pack.format,
+      pages: pack.pages || 576,
+      badge: 'Paquete',
+      offers: {
+        ES: buildRegionOffersForTitle(pack.searchQuery, null, 'ES'),
+        MX: buildRegionOffersForTitle(pack.searchQuery, null, 'MX'),
+        LATAM: buildRegionOffersForTitle(pack.searchQuery, null, 'LATAM'),
+      },
+    };
+    return {
+      editionName: pack.editionName,
+      editorial: pack.editorial || 'Editorial oficial',
+      format: pack.format,
+      items: [packItem],
+    };
+  });
 
   return {
     seriesId,
@@ -120,10 +196,12 @@ export function buildSeriesGroupFromCatalogItem(
     subgenre: item.category,
     malId: 0,
     cover: cachedCover,
-    popularity: 100 - item.id,
+    popularity: 200 - item.id,
     releaseYear: null,
+    totalVolumes: item.totalVolumes,
+    publicationStatus: item.status,
     aliases: variants,
-    items: [baseItem],
+    items: [baseItem, ...packEditions.flatMap((e) => e.items)],
     editions: [
       {
         editionName: 'Edición Tankōbon',
@@ -131,23 +209,36 @@ export function buildSeriesGroupFromCatalogItem(
         format: 'Tomo individual',
         items: [baseItem],
       },
+      ...packEditions,
     ],
-    availableVolumes: [1],
+    availableVolumes: fullVolumes,
   };
 }
 
 /**
- * Devuelve la lista unificada de series verificadas (18 series curadas + el resto de los 50 de MANGA_CATALOG)
- * para que todas se puedan buscar, abrir en MangaDetailView y seleccionar cualquier tomo.
+ * Devuelve la lista unificada de series verificadas (curadas + todo MANGA_CATALOG)
+ * garantizando que todas muestren su rango completo de tomos registrados.
  */
 export function mergeCatalogWithSeriesGroups(
   curatedGroups: SeriesGroup[],
-  catalog50: CatalogMangaItem[] = MANGA_CATALOG
+  catalogItems: CatalogMangaItem[] = MANGA_CATALOG
 ): SeriesGroup[] {
-  const merged = [...curatedGroups];
-  for (const catItem of catalog50) {
-    const existing = findMatchingSeriesGroup(catItem, curatedGroups);
-    if (!existing) {
+  const merged = curatedGroups.map((g) => ({
+    ...g,
+    availableVolumes: [...g.availableVolumes],
+  }));
+
+  for (const catItem of catalogItems) {
+    const existing = findMatchingSeriesGroup(catItem, merged);
+    if (existing) {
+      const mergedVolSet = new Set<number>([
+        ...existing.availableVolumes,
+        ...buildVolumeList(catItem.totalVolumes),
+      ]);
+      existing.availableVolumes = Array.from(mergedVolSet).sort((a, b) => a - b);
+      existing.totalVolumes = Math.max(existing.totalVolumes ?? 0, catItem.totalVolumes);
+      existing.publicationStatus = catItem.status;
+    } else {
       merged.push(buildSeriesGroupFromCatalogItem(catItem));
     }
   }

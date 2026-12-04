@@ -99,6 +99,23 @@ const MANGA_CATALOG_50: CatalogMangaInput[] = [
   { manga_slug: 'teasing-master-takagi-san', title: 'Teasing Master Takagi-san', volume_number: 1, region: 'ES', currency: 'EUR' },
   { manga_slug: 'my-love-story-with-yamada-kun-at-lv999', title: 'My Love Story with Yamada-kun at Lv999', volume_number: 1, region: 'ES', currency: 'EUR' },
   { manga_slug: 'fly-me-to-the-moon', title: 'Fly Me to the Moon', volume_number: 1, region: 'ES', currency: 'EUR' },
+
+  // Seinen (15)
+  { manga_slug: 'berserk', title: 'Berserk', volume_number: 1, region: 'ES', currency: 'EUR' },
+  { manga_slug: 'vinland-saga', title: 'Vinland Saga', volume_number: 1, region: 'ES', currency: 'EUR' },
+  { manga_slug: 'vagabond', title: 'Vagabond', volume_number: 1, region: 'ES', currency: 'EUR' },
+  { manga_slug: 'monster', title: 'Monster', volume_number: 1, region: 'ES', currency: 'EUR' },
+  { manga_slug: 'kingdom', title: 'Kingdom', volume_number: 1, region: 'ES', currency: 'EUR' },
+  { manga_slug: 'tokyo-ghoul', title: 'Tokyo Ghoul', volume_number: 1, region: 'ES', currency: 'EUR' },
+  { manga_slug: 'goodnight-punpun', title: 'Goodnight Punpun', volume_number: 1, region: 'ES', currency: 'EUR' },
+  { manga_slug: '20th-century-boys', title: '20th Century Boys', volume_number: 1, region: 'ES', currency: 'EUR' },
+  { manga_slug: 'dorohedoro', title: 'Dorohedoro', volume_number: 1, region: 'ES', currency: 'EUR' },
+  { manga_slug: 'golden-kamuy', title: 'Golden Kamuy', volume_number: 1, region: 'ES', currency: 'EUR' },
+  { manga_slug: 'witch-hat-atelier', title: 'Witch Hat Atelier', volume_number: 1, region: 'ES', currency: 'EUR' },
+  { manga_slug: 'pluto', title: 'Pluto', volume_number: 1, region: 'ES', currency: 'EUR' },
+  { manga_slug: 'hellsing', title: 'Hellsing', volume_number: 1, region: 'ES', currency: 'EUR' },
+  { manga_slug: 'gantz', title: 'Gantz', volume_number: 1, region: 'ES', currency: 'EUR' },
+  { manga_slug: 'blame', title: 'Blame!', volume_number: 1, region: 'ES', currency: 'EUR' },
 ];
 
 function sleep(ms: number): Promise<void> {

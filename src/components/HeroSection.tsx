@@ -17,9 +17,6 @@ interface HeroSectionProps {
   region: RegionCode;
   onSelectManga: (manga: MangaItem) => void;
   onSelectCatalogItem?: (item: CatalogMangaItem) => void;
-  onQuickFilter: (
-    action: 'deportes' | 'shonen' | 'comedia-romantica' | 'seinen' | 'ofertas' | 'filtro' | 'guias'
-  ) => void;
   onQuickSearch: (queryText: string) => void;
   onFocusSearch?: () => void;
 }
@@ -381,7 +378,6 @@ export function HeroSection({
   liveCatalogCovers = {},
   onSelectManga,
   onSelectCatalogItem,
-  onQuickFilter,
   onQuickSearch,
   onFocusSearch,
 }: HeroSectionProps) {
@@ -452,12 +448,12 @@ export function HeroSection({
       </motion.div>
 
       {/* Texto principal debajo de los mangas en movimiento */}
-      <div className="relative z-20 mx-auto mt-3 max-w-[1600px] px-2 text-center sm:mt-6 sm:px-6">
+      <div className="relative z-20 mx-auto mt-3 max-w-[1720px] px-1.5 text-center sm:mt-6 sm:px-4">
         <motion.h1
           initial={{ opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
-          className="font-display mx-auto w-full text-center text-[clamp(1rem,4.95vw,5.25rem)] font-extrabold uppercase leading-[1.04] tracking-[-0.025em] text-white"
+          className="font-display mx-auto w-full text-center text-[clamp(1.38rem,7.1vw,6.15rem)] font-extrabold uppercase leading-[1.01] tracking-[-0.028em] text-white"
         >
           <motion.span
             initial={{ opacity: 0, y: 14, filter: 'blur(6px)' }}
@@ -514,57 +510,6 @@ export function HeroSection({
               {sample}
             </button>
           ))}
-        </motion.div>
-
-        {/* Filtros de categoría incluyendo Comedia romántica y Seinen */}
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.55, delay: 0.52, ease: [0.16, 1, 0.3, 1] }}
-          className="mt-5 flex flex-wrap items-center justify-center gap-2 sm:mt-6 sm:gap-2.5"
-        >
-          <button
-            type="button"
-            onClick={() => onQuickFilter('deportes')}
-            className="min-h-[38px] rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-xs font-semibold text-white transition-colors hover:border-violet-400/50 hover:bg-[#7C3AED]/20 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
-          >
-            Deportes
-          </button>
-          <button
-            type="button"
-            onClick={() => onQuickFilter('shonen')}
-            className="min-h-[38px] rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-xs font-semibold text-white transition-colors hover:border-violet-400/50 hover:bg-[#7C3AED]/20 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
-          >
-            Shonen
-          </button>
-          <button
-            type="button"
-            onClick={() => onQuickFilter('comedia-romantica')}
-            className="min-h-[38px] rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-xs font-semibold text-white transition-colors hover:border-violet-400/50 hover:bg-[#7C3AED]/20 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
-          >
-            Comedia romántica
-          </button>
-          <button
-            type="button"
-            onClick={() => onQuickFilter('seinen')}
-            className="min-h-[38px] rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-xs font-semibold text-white transition-colors hover:border-violet-400/50 hover:bg-[#7C3AED]/20 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
-          >
-            Seinen
-          </button>
-          <button
-            type="button"
-            onClick={() => onQuickFilter('ofertas')}
-            className="min-h-[38px] rounded-xl border border-violet-400/35 bg-[#7C3AED]/20 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#7C3AED]/35 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
-          >
-            Mejores ofertas
-          </button>
-          <button
-            type="button"
-            onClick={() => onQuickFilter('guias')}
-            className="min-h-[38px] rounded-xl border border-white/10 bg-white/5 px-4 py-2 text-xs font-semibold text-white transition-colors hover:border-violet-400/50 hover:bg-[#7C3AED]/20 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
-          >
-            Guías de compra
-          </button>
         </motion.div>
       </div>
     </section>

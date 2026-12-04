@@ -2,15 +2,20 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
+  ArrowUpDown,
   ArrowUpRight,
   Bookmark,
+  Check,
+  ChevronDown,
   Globe,
   Layers,
   Loader2,
   PencilLine,
   RotateCcw,
   Star,
+  Tags,
   TrendingDown,
+  Wallet,
 } from 'lucide-react';
 import {
   REGIONS,
@@ -20,6 +25,7 @@ import {
   matchesBudgetFilter,
   matchesFormatFilter,
 } from '../data/mangas.js';
+import { findCatalogMangaByTitle } from '../data/mangaCatalog';
 import { SeriesGroup, searchMangaCatalog, searchSeriesGroups } from '../lib/mangaSearch';
 import { buildSeriesGroupFromExternalTitle } from '../lib/catalogAdapter';
 import {
@@ -47,6 +53,10 @@ import {
   LiveSeriesVolumesInfo,
 } from '../services/volumeCatalogService';
 import { searchMangaWithGoogle } from '../services/geminiSearch';
+import {
+  isLikelyEnglishText,
+  translateSynopsisToSpanish,
+} from '../services/translateService';
 import {
   BudgetFilter,
   FormatFilter,
@@ -80,6 +90,8 @@ type ResultFilterTab =
   | 'Deportes'
   | 'Comedia romántica'
   | 'Seinen'
+  | 'Shōjo'
+  | 'Acción / Fantasía'
   | 'Packs y Especiales';
 
 const FILTER_TABS: ResultFilterTab[] = [
@@ -88,6 +100,8 @@ const FILTER_TABS: ResultFilterTab[] = [
   'Deportes',
   'Comedia romántica',
   'Seinen',
+  'Shōjo',
+  'Acción / Fantasía',
   'Packs y Especiales',
 ];
 
@@ -167,6 +181,7 @@ function ExternalMangaResultCard({
   });
   const [livePrices, setLivePrices] = useState<LivePricesResult>({ prices: [], source: 'none' });
   const [loadingPrices, setLoadingPrices] = useState(false);
+  const [translatedSynopsisMap, setTranslatedSynopsisMap] = useState<Record<string, string>>({});
 
   const handleCoverStatusChange = useCallback(
     (status: { phase: CoverLoadPhase; activeSrc: string | null; hasError: boolean }) => {
@@ -182,12 +197,26 @@ function ExternalMangaResultCard({
     setVolCoverRes(null);
   }, [item.id, item.volumeNumber]);
 
+  const catalogFallbackMeta = useMemo(
+    () => findCatalogMangaByTitle(item.seriesTitle),
+    [item.seriesTitle]
+  );
+
   useEffect(() => {
     const controller = new AbortController();
     setLoadingVolumes(true);
+    const minFromKnown = Math.max(
+      1,
+      item.volumeNumber && item.volumeNumber > 0 ? item.volumeNumber : 1,
+      catalogFallbackMeta?.totalVolumes || 0
+    );
 
     fetchLiveSeriesVolumes(item.seriesTitle, {
-      minKnownVolumes: item.volumeNumber && item.volumeNumber > 0 ? item.volumeNumber : 1,
+      minKnownVolumes: minFromKnown,
+      knownStatus:
+        catalogFallbackMeta?.status === 'En publicación'
+          ? 'En emisión'
+          : catalogFallbackMeta?.status,
       forceRefresh: refreshNonce > 0,
       signal: controller.signal,
     })
@@ -206,7 +235,7 @@ function ExternalMangaResultCard({
       });
 
     return () => controller.abort();
-  }, [item.seriesTitle, item.volumeNumber, refreshNonce]);
+  }, [item.seriesTitle, item.volumeNumber, catalogFallbackMeta, refreshNonce]);
 
   useEffect(() => {
     const needsCoverUpgrade =
@@ -325,17 +354,21 @@ function ExternalMangaResultCard({
   ]);
 
   const availableVolumes = useMemo(() => {
-    const base = liveVolumes?.availableVolumes?.length
-      ? [...liveVolumes.availableVolumes]
-      : Array.from(
-          { length: item.volumeNumber && item.volumeNumber > 0 ? item.volumeNumber : 1 },
-          (_, i) => i + 1
-        );
-    if ((item.volumeNumber === 0 || selectedVol === 0) && !base.includes(0)) {
-      base.unshift(0);
+    const baselineMax = Math.max(
+      item.volumeNumber && item.volumeNumber > 0 ? item.volumeNumber : 1,
+      catalogFallbackMeta?.totalVolumes || 0
+    );
+    const volSet = new Set<number>(
+      Array.from({ length: baselineMax }, (_, i) => i + 1)
+    );
+    if (liveVolumes?.availableVolumes?.length) {
+      for (const v of liveVolumes.availableVolumes) volSet.add(v);
     }
-    return base;
-  }, [liveVolumes?.availableVolumes, item.volumeNumber, selectedVol]);
+    if (item.volumeNumber === 0 || selectedVol === 0) {
+      volSet.add(0);
+    }
+    return Array.from(volSet).sort((a, b) => a - b);
+  }, [liveVolumes?.availableVolumes, catalogFallbackMeta, item.volumeNumber, selectedVol]);
 
   const coverRawChain = useMemo(() => {
     if (loadingCover && (userChangedVol || item.volumeNumber !== selectedVol)) {
@@ -385,9 +418,41 @@ function ExternalMangaResultCard({
         : Boolean(item.isSeriesCoverFallback));
 
   const displayTitle = liveVolumes?.canonicalTitle || item.seriesTitle;
-  const displaySynopsis = liveVolumes?.synopsis
-    ? `${liveVolumes.synopsis.slice(0, 260)}${liveVolumes.synopsis.length > 260 ? '…' : ''}`
-    : item.synopsis;
+  const rawSynopsisCandidate = useMemo(() => {
+    const itemSyn = item.synopsis?.trim() || '';
+    const liveSyn = liveVolumes?.synopsis?.trim() || '';
+    if (itemSyn && !isLikelyEnglishText(itemSyn)) {
+      return itemSyn;
+    }
+    return itemSyn || liveSyn;
+  }, [item.synopsis, liveVolumes?.synopsis]);
+
+  useEffect(() => {
+    if (!rawSynopsisCandidate || !isLikelyEnglishText(rawSynopsisCandidate)) return;
+    if (translatedSynopsisMap[rawSynopsisCandidate]) return;
+
+    const controller = new AbortController();
+    void translateSynopsisToSpanish(rawSynopsisCandidate, controller.signal)
+      .then((spanish) => {
+        if (!controller.signal.aborted && spanish && spanish !== rawSynopsisCandidate) {
+          setTranslatedSynopsisMap((prev) => ({
+            ...prev,
+            [rawSynopsisCandidate]: spanish,
+          }));
+        }
+      })
+      .catch(() => undefined);
+
+    return () => controller.abort();
+  }, [rawSynopsisCandidate, translatedSynopsisMap]);
+
+  const resolvedSynopsis =
+    (rawSynopsisCandidate && translatedSynopsisMap[rawSynopsisCandidate]) ||
+    rawSynopsisCandidate;
+  const displaySynopsis =
+    resolvedSynopsis.length > 460
+      ? `${resolvedSynopsis.slice(0, 460)}…`
+      : resolvedSynopsis;
   const displayAuthor = liveVolumes?.author || item.author;
   const statusLabel =
     liveVolumes && liveVolumes.publicationStatus !== 'Desconocido'
@@ -711,17 +776,43 @@ export function SearchResultsSection({
   const [formatFilter, setFormatFilter] = useState<FormatFilter>('Todos');
   const [budgetFilter, setBudgetFilter] = useState<BudgetFilter>('all');
   const [sortOrder, setSortOrder] = useState<ResultsSortOrder>('relevance');
-  const [brokenCovers, setBrokenCovers] = useState<Record<string, boolean>>({});
+  const [mobileFilterMenu, setMobileFilterMenu] = useState<
+    'genre' | 'format' | 'budget' | 'sort' | null
+  >(null);
+  const mobileFilterBarRef = useRef<HTMLDivElement>(null);
   const [batchSeriesPrices, setBatchSeriesPrices] = useState<Record<string, MangaPriceRecord[]>>(
     {}
   );
   const [batchSeriesDoneSignature, setBatchSeriesDoneSignature] = useState<string>('');
 
   // Estado del complemento externo (Google Search / Gemini solo manga)
+  const [manualExternalNonce, setManualExternalNonce] = useState(0);
   const [externalResult, setExternalResult] = useState<MangaSearchResult | null>(null);
   const [externalLoading, setExternalLoading] = useState(false);
   const [externalError, setExternalError] = useState<string | null>(null);
   const externalAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    if (!mobileFilterMenu) return;
+    function handleOutside(e: MouseEvent) {
+      if (mobileFilterBarRef.current && !mobileFilterBarRef.current.contains(e.target as Node)) {
+        setMobileFilterMenu(null);
+      }
+    }
+    function handleKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') setMobileFilterMenu(null);
+    }
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleKey);
+    };
+  }, [mobileFilterMenu]);
+
+  useEffect(() => {
+    setManualExternalNonce(0);
+  }, [query]);
 
   useEffect(() => {
     externalAbortRef.current?.abort();
@@ -729,7 +820,7 @@ export function SearchResultsSection({
     setFormatFilter('Todos');
     setBudgetFilter('all');
     setSortOrder('relevance');
-    setBrokenCovers({});
+    setMobileFilterMenu(null);
     setExternalResult(null);
     setExternalError(null);
     setExternalLoading(false);
@@ -744,7 +835,6 @@ export function SearchResultsSection({
 
     setExternalLoading(true);
     setExternalError(null);
-    setBrokenCovers({});
     try {
       const res = await searchMangaWithGoogle(clean, region, controller.signal);
       if (!controller.signal.aborted) {
@@ -765,14 +855,17 @@ export function SearchResultsSection({
   };
 
   useEffect(() => {
-    if (externalSearchNonce > 0 && outcome.status === 'no_match' && query.trim().length >= 2) {
+    if (
+      query.trim().length >= 2 &&
+      ((externalSearchNonce > 0 && outcome.status === 'no_match') || manualExternalNonce > 0)
+    ) {
       void runExternalSearch(query);
     }
     return () => {
       externalAbortRef.current?.abort();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [externalSearchNonce, outcome.status, query, region]);
+  }, [externalSearchNonce, manualExternalNonce, outcome.status, query, region]);
 
   const budgetPresets = getBudgetPresetLabels(region);
 
@@ -1035,129 +1128,378 @@ export function SearchResultsSection({
             : `Sin coincidencias directas en el catálogo local para ${outcome.parsed.rawQuery}.`}
         </div>
 
-        {/* Filtros rápidos estilo /find + Formato, Presupuesto y Ordenar por menor precio */}
+        {/* Filtros rápidos: botones compactos con icono en responsiva (< md), barra completa en escritorio */}
         {outcome.matches.length > 0 && (
-          <div className="mt-4 space-y-3 border-b border-white/10 pb-4">
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-              <div
-                role="tablist"
-                aria-label="Filtrar resultados de manga"
-                className="flex flex-wrap items-center gap-1.5"
-              >
-                {FILTER_TABS.map((tab) => {
-                  const active = activeFilter === tab;
-                  return (
-                    <button
-                      key={tab}
-                      type="button"
-                      role="tab"
-                      aria-selected={active}
-                      onClick={() => setActiveFilter(tab)}
-                      className={`min-h-[34px] rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
-                        active
-                          ? 'bg-[#7C3AED] text-white shadow-sm'
-                          : 'border border-white/10 bg-white/[0.04] text-[#9CA3AF] hover:border-white/20 hover:text-white'
-                      }`}
-                    >
-                      {tab}
-                    </button>
-                  );
-                })}
+          <div className="mt-4 border-b border-white/10 pb-4">
+            {/* Barra responsiva (< md) con botones de icono desplegables */}
+            <div ref={mobileFilterBarRef} className="relative md:hidden">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMobileFilterMenu((prev) => (prev === 'genre' ? null : 'genre'))
+                  }
+                  aria-expanded={mobileFilterMenu === 'genre'}
+                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    activeFilter !== 'Todos' || mobileFilterMenu === 'genre'
+                      ? 'border-[#7C3AED] bg-[#7C3AED]/25 text-white'
+                      : 'border-white/12 bg-white/[0.04] text-gray-200 hover:text-white'
+                  }`}
+                >
+                  <Tags className="h-3.5 w-3.5 shrink-0 text-violet-300" aria-hidden="true" />
+                  <span>{activeFilter === 'Todos' ? 'Géneros' : activeFilter}</span>
+                  <ChevronDown
+                    className={`h-3 w-3 shrink-0 transition-transform ${
+                      mobileFilterMenu === 'genre' ? 'rotate-180' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMobileFilterMenu((prev) => (prev === 'format' ? null : 'format'))
+                  }
+                  aria-expanded={mobileFilterMenu === 'format'}
+                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    formatFilter !== 'Todos' || mobileFilterMenu === 'format'
+                      ? 'border-[#7C3AED] bg-[#7C3AED]/25 text-white'
+                      : 'border-white/12 bg-white/[0.04] text-gray-200 hover:text-white'
+                  }`}
+                >
+                  <Layers className="h-3.5 w-3.5 shrink-0 text-violet-300" aria-hidden="true" />
+                  <span>{formatFilter === 'Todos' ? 'Edición' : formatFilter}</span>
+                  <ChevronDown
+                    className={`h-3 w-3 shrink-0 transition-transform ${
+                      mobileFilterMenu === 'format' ? 'rotate-180' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMobileFilterMenu((prev) => (prev === 'budget' ? null : 'budget'))
+                  }
+                  aria-expanded={mobileFilterMenu === 'budget'}
+                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    budgetFilter !== 'all' || mobileFilterMenu === 'budget'
+                      ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-100'
+                      : 'border-white/12 bg-white/[0.04] text-gray-200 hover:text-white'
+                  }`}
+                >
+                  <Wallet className="h-3.5 w-3.5 shrink-0 text-emerald-300" aria-hidden="true" />
+                  <span>
+                    {budgetFilter === 'all'
+                      ? 'Precio'
+                      : budgetFilter === 'budget'
+                        ? budgetPresets.budgetLabel
+                        : budgetPresets.midLabel}
+                  </span>
+                  <ChevronDown
+                    className={`h-3 w-3 shrink-0 transition-transform ${
+                      mobileFilterMenu === 'budget' ? 'rotate-180' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setMobileFilterMenu((prev) => (prev === 'sort' ? null : 'sort'))
+                  }
+                  aria-expanded={mobileFilterMenu === 'sort'}
+                  className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+                    sortOrder !== 'relevance' || mobileFilterMenu === 'sort'
+                      ? 'border-[#7C3AED] bg-[#7C3AED]/25 text-white'
+                      : 'border-white/12 bg-white/[0.04] text-gray-200 hover:text-white'
+                  }`}
+                >
+                  <ArrowUpDown className="h-3.5 w-3.5 shrink-0 text-violet-300" aria-hidden="true" />
+                  <span>
+                    {sortOrder === 'relevance'
+                      ? 'Ordenar'
+                      : sortOrder === 'price'
+                        ? 'Menor precio'
+                        : 'Mayor desc.'}
+                  </span>
+                  <ChevronDown
+                    className={`h-3 w-3 shrink-0 transition-transform ${
+                      mobileFilterMenu === 'sort' ? 'rotate-180' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                {(activeFilter !== 'Todos' ||
+                  formatFilter !== 'Todos' ||
+                  budgetFilter !== 'all' ||
+                  sortOrder !== 'relevance') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveFilter('Todos');
+                      setFormatFilter('Todos');
+                      setBudgetFilter('all');
+                      setSortOrder('relevance');
+                      setMobileFilterMenu(null);
+                    }}
+                    aria-label="Restablecer filtros"
+                    title="Restablecer filtros"
+                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/12 bg-white/[0.04] text-gray-300 hover:text-white"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                )}
               </div>
 
-              <label
-                title={
-                  !hasAnyVerifiedPrices || !hasAnyVerifiedDiscounts
-                    ? 'Algunas opciones de orden por precio o descuento están desactivadas porque no hay suficientes ofertas verificadas en estos resultados.'
-                    : undefined
-                }
-                className="flex min-h-[34px] items-center gap-2 self-start rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1 text-xs text-gray-300 sm:self-auto shrink-0"
-              >
-                <span className="text-[#9CA3AF] whitespace-nowrap">Ordenar:</span>
-                <select
-                  value={sortOrder}
-                  onChange={(e) => setSortOrder(e.target.value as ResultsSortOrder)}
-                  aria-label="Ordenar resultados de búsqueda"
-                  className="bg-transparent font-semibold text-white focus:outline-none cursor-pointer"
+              {mobileFilterMenu && (
+                <div
+                  role="listbox"
+                  aria-label="Opciones de filtro"
+                  className="mt-2 rounded-xl border border-white/15 bg-[#121224]/98 p-1.5 shadow-[0_18px_42px_rgba(0,0,0,0.85)] backdrop-blur-xl"
                 >
-                  <option value="relevance" className="bg-[#121222] text-white">
-                    Relevancia
-                  </option>
-                  <option
-                    value="price"
-                    disabled={!hasAnyVerifiedPrices}
-                    title={
-                      !hasAnyVerifiedPrices
-                        ? 'Desactivado: no hay precios verificados en estos resultados'
-                        : 'Ordenar por menor precio total verificado (incluye envío)'
-                    }
-                    className="bg-[#121222] text-white disabled:text-gray-500"
-                  >
-                    Menor precio
-                  </option>
-                  <option
-                    value="discount"
-                    disabled={!hasAnyVerifiedDiscounts}
-                    title={
-                      !hasAnyVerifiedDiscounts
-                        ? 'Desactivado: no hay descuentos verificados en estos resultados'
-                        : 'Ordenar por mayor descuento verificado'
-                    }
-                    className="bg-[#121222] text-white disabled:text-gray-500"
-                  >
-                    Mayor descuento
-                  </option>
-                </select>
-              </label>
+                  {mobileFilterMenu === 'genre' &&
+                    FILTER_TABS.map((tab) => {
+                      const active = activeFilter === tab;
+                      return (
+                        <button
+                          key={`m-tab-${tab}`}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          onClick={() => {
+                            setActiveFilter(tab);
+                            setMobileFilterMenu(null);
+                          }}
+                          className={`flex min-h-[36px] w-full items-center justify-between rounded-lg px-3 py-1.5 text-left text-xs font-semibold transition-colors ${
+                            active ? 'bg-[#7C3AED]/25 text-white' : 'text-gray-300 hover:bg-white/[0.06]'
+                          }`}
+                        >
+                          <span>{tab}</span>
+                          {active && <Check className="h-3.5 w-3.5 text-violet-300" aria-hidden="true" />}
+                        </button>
+                      );
+                    })}
+
+                  {mobileFilterMenu === 'format' &&
+                    FORMAT_FILTERS.map((fmt) => {
+                      const active = formatFilter === fmt;
+                      return (
+                        <button
+                          key={`m-fmt-${fmt}`}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          onClick={() => {
+                            setFormatFilter(fmt);
+                            setMobileFilterMenu(null);
+                          }}
+                          className={`flex min-h-[36px] w-full items-center justify-between rounded-lg px-3 py-1.5 text-left text-xs font-semibold transition-colors ${
+                            active ? 'bg-[#7C3AED]/25 text-white' : 'text-gray-300 hover:bg-white/[0.06]'
+                          }`}
+                        >
+                          <span>{fmt}</span>
+                          {active && <Check className="h-3.5 w-3.5 text-violet-300" aria-hidden="true" />}
+                        </button>
+                      );
+                    })}
+
+                  {mobileFilterMenu === 'budget' &&
+                    (
+                      [
+                        { id: 'all', label: 'Todos los precios' },
+                        { id: 'budget', label: budgetPresets.budgetLabel },
+                        { id: 'mid', label: budgetPresets.midLabel },
+                      ] as Array<{ id: BudgetFilter; label: string }>
+                    ).map((opt) => {
+                      const active = budgetFilter === opt.id;
+                      return (
+                        <button
+                          key={`m-budget-${opt.id}`}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          onClick={() => {
+                            setBudgetFilter(opt.id);
+                            setMobileFilterMenu(null);
+                          }}
+                          className={`flex min-h-[36px] w-full items-center justify-between rounded-lg px-3 py-1.5 text-left text-xs font-semibold transition-colors ${
+                            active
+                              ? 'bg-emerald-500/20 text-emerald-100'
+                              : 'text-gray-300 hover:bg-white/[0.06]'
+                          }`}
+                        >
+                          <span>{opt.label}</span>
+                          {active && <Check className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />}
+                        </button>
+                      );
+                    })}
+
+                  {mobileFilterMenu === 'sort' &&
+                    (
+                      [
+                        { id: 'relevance', label: 'Relevancia', disabled: false },
+                        { id: 'price', label: 'Menor precio', disabled: !hasAnyVerifiedPrices },
+                        {
+                          id: 'discount',
+                          label: 'Mayor descuento',
+                          disabled: !hasAnyVerifiedDiscounts,
+                        },
+                      ] as Array<{ id: ResultsSortOrder; label: string; disabled: boolean }>
+                    ).map((opt) => {
+                      const active = sortOrder === opt.id;
+                      return (
+                        <button
+                          key={`m-sort-${opt.id}`}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          disabled={opt.disabled}
+                          onClick={() => {
+                            if (opt.disabled) return;
+                            setSortOrder(opt.id);
+                            setMobileFilterMenu(null);
+                          }}
+                          className={`flex min-h-[36px] w-full items-center justify-between rounded-lg px-3 py-1.5 text-left text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                            active ? 'bg-[#7C3AED]/25 text-white' : 'text-gray-300 hover:bg-white/[0.06]'
+                          }`}
+                        >
+                          <span>{opt.label}</span>
+                          {active && <Check className="h-3.5 w-3.5 text-violet-300" aria-hidden="true" />}
+                        </button>
+                      );
+                    })}
+                </div>
+              )}
             </div>
 
-            <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="mr-1 text-[11px] font-medium text-[#9CA3AF]">Edición:</span>
-                {FORMAT_FILTERS.map((fmt) => {
-                  const active = formatFilter === fmt;
-                  return (
-                    <button
-                      key={fmt}
-                      type="button"
-                      onClick={() => setFormatFilter(fmt)}
-                      className={`min-h-[30px] rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                        active
-                          ? 'border border-violet-400/50 bg-[#7C3AED]/25 text-white'
-                          : 'border border-white/10 bg-white/[0.03] text-gray-300 hover:text-white'
-                      }`}
+            {/* Vista escritorio (md+): filtros horizontales completos */}
+            <div className="hidden md:block space-y-3">
+              <div className="flex flex-row items-center justify-between gap-3">
+                <div
+                  role="tablist"
+                  aria-label="Filtrar resultados de manga"
+                  className="flex flex-wrap items-center gap-1.5"
+                >
+                  {FILTER_TABS.map((tab) => {
+                    const active = activeFilter === tab;
+                    return (
+                      <button
+                        key={tab}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setActiveFilter(tab)}
+                        className={`min-h-[34px] rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+                          active
+                            ? 'bg-[#7C3AED] text-white shadow-sm'
+                            : 'border border-white/10 bg-white/[0.04] text-[#9CA3AF] hover:border-white/20 hover:text-white'
+                        }`}
+                      >
+                        {tab}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <label
+                  title={
+                    !hasAnyVerifiedPrices || !hasAnyVerifiedDiscounts
+                      ? 'Algunas opciones de orden por precio o descuento están desactivadas porque no hay suficientes ofertas verificadas en estos resultados.'
+                      : undefined
+                  }
+                  className="flex min-h-[34px] items-center gap-2 rounded-lg border border-white/10 bg-white/[0.04] px-3 py-1 text-xs text-gray-300 shrink-0"
+                >
+                  <span className="text-[#9CA3AF] whitespace-nowrap">Ordenar:</span>
+                  <select
+                    value={sortOrder}
+                    onChange={(e) => setSortOrder(e.target.value as ResultsSortOrder)}
+                    aria-label="Ordenar resultados de búsqueda"
+                    className="bg-transparent font-semibold text-white focus:outline-none cursor-pointer"
+                  >
+                    <option value="relevance" className="bg-[#121222] text-white">
+                      Relevancia
+                    </option>
+                    <option
+                      value="price"
+                      disabled={!hasAnyVerifiedPrices}
+                      title={
+                        !hasAnyVerifiedPrices
+                          ? 'Desactivado: no hay precios verificados en estos resultados'
+                          : 'Ordenar por menor precio total verificado (incluye envío)'
+                      }
+                      className="bg-[#121222] text-white disabled:text-gray-500"
                     >
-                      {fmt}
-                    </button>
-                  );
-                })}
+                      Menor precio
+                    </option>
+                    <option
+                      value="discount"
+                      disabled={!hasAnyVerifiedDiscounts}
+                      title={
+                        !hasAnyVerifiedDiscounts
+                          ? 'Desactivado: no hay descuentos verificados en estos resultados'
+                          : 'Ordenar por mayor descuento verificado'
+                      }
+                      className="bg-[#121222] text-white disabled:text-gray-500"
+                    >
+                      Mayor descuento
+                    </option>
+                  </select>
+                </label>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="mr-1 text-[11px] font-medium text-[#9CA3AF]">Presupuesto:</span>
-                {(
-                  [
-                    { id: 'all', label: 'Todos' },
-                    { id: 'budget', label: budgetPresets.budgetLabel },
-                    { id: 'mid', label: budgetPresets.midLabel },
-                  ] as Array<{ id: BudgetFilter; label: string }>
-                ).map((opt) => {
-                  const active = budgetFilter === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => setBudgetFilter(opt.id)}
-                      className={`min-h-[30px] rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                        active
-                          ? 'border border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
-                          : 'border border-white/10 bg-white/[0.03] text-gray-300 hover:text-white'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
+              <div className="flex flex-row flex-wrap items-center justify-between gap-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="mr-1 text-[11px] font-medium text-[#9CA3AF]">Edición:</span>
+                  {FORMAT_FILTERS.map((fmt) => {
+                    const active = formatFilter === fmt;
+                    return (
+                      <button
+                        key={fmt}
+                        type="button"
+                        onClick={() => setFormatFilter(fmt)}
+                        className={`min-h-[30px] rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                          active
+                            ? 'border border-violet-400/50 bg-[#7C3AED]/25 text-white'
+                            : 'border border-white/10 bg-white/[0.03] text-gray-300 hover:text-white'
+                        }`}
+                      >
+                        {fmt}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="mr-1 text-[11px] font-medium text-[#9CA3AF]">Presupuesto:</span>
+                  {(
+                    [
+                      { id: 'all', label: 'Todos' },
+                      { id: 'budget', label: budgetPresets.budgetLabel },
+                      { id: 'mid', label: budgetPresets.midLabel },
+                    ] as Array<{ id: BudgetFilter; label: string }>
+                  ).map((opt) => {
+                    const active = budgetFilter === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setBudgetFilter(opt.id)}
+                        className={`min-h-[30px] rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                          active
+                            ? 'border border-emerald-400/50 bg-emerald-500/20 text-emerald-200'
+                            : 'border border-white/10 bg-white/[0.03] text-gray-300 hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             </div>
           </div>
@@ -1253,10 +1595,24 @@ export function SearchResultsSection({
                       </div>
 
                       <p className="mt-0.5 text-xs text-[#9CA3AF]">
-                        Mangaka: <strong className="text-gray-200">{series.author}</strong> ·{' '}
-                        {meta
-                          ? `${meta.publicationStatus} · ${meta.totalVolumesLabel}`
-                          : `${series.subgenre} · Tomos actualizados en vivo`}
+                        {(() => {
+                          const totalVolCount = Math.max(
+                            series.totalVolumes || 0,
+                            series.availableVolumes.length
+                          );
+                          const statusLabel =
+                            series.publicationStatus || meta?.publicationStatus || 'En publicación';
+                          const volRangeLabel = `${totalVolCount} ${
+                            totalVolCount === 1 ? 'tomo' : 'tomos'
+                          } (Tomo 1${totalVolCount > 1 ? `–${totalVolCount}` : ''})`;
+                          return (
+                            <>
+                              Mangaka: <strong className="text-gray-200">{series.author}</strong> ·{' '}
+                              <span className="font-semibold text-violet-200">{volRangeLabel}</span>{' '}
+                              · {statusLabel}
+                            </>
+                          );
+                        })()}
                       </p>
 
                       {firstItem?.synopsis && (
@@ -1333,7 +1689,7 @@ export function SearchResultsSection({
             </p>
             <button
               type="button"
-              onClick={() => void runExternalSearch(outcome.parsed.rawQuery)}
+              onClick={() => setManualExternalNonce((n) => n + 1)}
               className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-violet-400/40 bg-[#7C3AED]/15 px-3.5 py-1.5 text-xs font-semibold text-violet-100 transition-colors hover:bg-[#7C3AED]/30 hover:text-white whitespace-nowrap shrink-0"
             >
               <Globe className="h-3.5 w-3.5 text-violet-300" aria-hidden="true" />
@@ -1387,7 +1743,7 @@ export function SearchResultsSection({
                 </button>
                 <button
                   type="button"
-                  onClick={() => void runExternalSearch(outcome.parsed.rawQuery)}
+                  onClick={() => setManualExternalNonce((n) => n + 1)}
                   className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#7C3AED] px-4 py-2 text-xs font-semibold text-white hover:bg-[#6D28D9] whitespace-nowrap"
                 >
                   <Globe className="h-3.5 w-3.5" aria-hidden="true" />

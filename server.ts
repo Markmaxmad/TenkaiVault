@@ -3,6 +3,7 @@ import express from 'express';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import type { Request, Response } from 'express';
+import { GoogleGenAI } from '@google/genai';
 import { executeMangaSearch } from './lib/mangaSearchServer';
 import { verifyMangaCoverWithAi } from './lib/coverVerificationServer';
 import {
@@ -27,6 +28,53 @@ async function createServer() {
 
     const result = await executeMangaSearch(rawQuery, rawRegion);
     res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/translate-es', async (req: Request, res: Response) => {
+    const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (!rawText || rawText.length < 3 || rawText.length > 2500) {
+      res.status(400).json({ error: 'Texto inválido para traducir.' });
+      return;
+    }
+
+    const apiKey = process.env.GEMINI_API_KEY?.trim();
+    if (apiKey && apiKey !== 'MY_GEMINI_API_KEY') {
+      try {
+        const ai = new GoogleGenAI({ apiKey });
+        const response = await ai.models.generateContent({
+          model: 'gemini-4-hydrogen',
+          contents: `Traduce la siguiente sinopsis de manga al español natural y fluido. Devuelve ÚNICAMENTE el texto traducido sin comillas, encabezados ni explicaciones:\n\n${rawText}`,
+        });
+        const translated = (response.text || '').trim();
+        if (translated) {
+          res.json({ translatedText: translated, source: 'gemini' });
+          return;
+        }
+      } catch {
+        // Continuar con respaldo automático de traducción
+      }
+    }
+
+    try {
+      const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=es&dt=t&q=${encodeURIComponent(
+        rawText.slice(0, 1800)
+      )}`;
+      const upstream = await fetch(url);
+      if (upstream.ok) {
+        const data = (await upstream.json()) as [Array<[string, string]>];
+        const joined = Array.isArray(data?.[0])
+          ? data[0].map((seg) => seg?.[0] || '').join('').trim()
+          : '';
+        if (joined) {
+          res.json({ translatedText: joined, source: 'translate-api' });
+          return;
+        }
+      }
+    } catch {
+      // Ignorar fallo de red
+    }
+
+    res.json({ translatedText: rawText, source: 'original' });
   });
 
   app.post('/api/verify-cover', async (req: Request, res: Response) => {

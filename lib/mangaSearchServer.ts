@@ -828,7 +828,7 @@ const RESPONSE_SCHEMA = {
           synopsis: {
             type: Type.STRING,
             description:
-              'Sinopsis breve de 2 a 3 líneas; si es un tomo específico, describe la trama de ese tomo.',
+              'Sinopsis extensa y atractiva en español de 3 a 4 frases completas explicando la premisa, protagonistas y conflicto; si es un tomo específico, describe los hechos clave de ese tomo sin spoilers.',
           },
           updatedPriceSummary: {
             type: Type.STRING,
@@ -974,7 +974,8 @@ export async function executeMangaSearch(
     });
 
     const systemInstruction = `Eres un complemento de búsqueda externo para Tenkai Vault (títulos fuera del catálogo principal).
-REGLAS ESTRICTAS DE HONESTIDAD Y PRECISIÓN:
+REGLAS ESTRICTAS DE HONESTIDAD, IDIOMA Y PRECISIÓN:
+- RESPONDE SIEMPRE EN ESPAÑOL NATURAL. Toda sinopsis ("synopsis"), resumen ("summary"), género ("genre") y nota debe redactarse en español incluso si las fuentes encontradas están en inglés o japonés.
 - NO inventes precios, disponibilidad, editoriales, tomos ni enlaces.
 - Solo incluye un precio en "priceText" y marca "priceVerified": true si ese precio exacto para ${regionInfo.label} (${regionInfo.currency}) aparece confirmado en los resultados de Google Search.
 - Si NO encuentras un precio confirmado para una tienda o edición, escribe exactamente "Precio no verificado — consultar en tienda" y marca "priceVerified": false (e "inStock": null si no conoces disponibilidad).
@@ -1061,7 +1062,7 @@ Busca en Google precios vigentes hoy, editorial en español y disponibilidad.`;
               editorialEs: 'Editorial por confirmar en tienda',
               totalVolumes: 'Consultar edición',
               editionType: 'Edición por confirmar',
-              synopsis: (response.text || `Búsqueda externa para ${query}.`).slice(0, 320),
+              synopsis: (response.text || `Búsqueda externa para ${query}.`).slice(0, 600),
               updatedPriceSummary: 'Precio no verificado',
               bestPriceText: 'Consultar en tienda',
               stores: regionInfo.stores.split(',').map((s) => ({

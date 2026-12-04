@@ -41,7 +41,7 @@ import {
   SavedMangaRecord,
   UserProfile,
 } from './types/manga';
-import { Navbar, NavSectionKey, SearchScope } from './components/Navbar';
+import { Navbar, NavSectionKey } from './components/Navbar';
 import { HeroSection } from './components/HeroSection';
 import { StatsBar } from './components/StatsBar';
 import { HowItWorksSection } from './components/HowItWorksSection';
@@ -93,6 +93,13 @@ interface DetailTargetState {
   requestedVolume: number | null;
   cameFromResults: boolean;
   externalSeries?: SeriesGroup | null;
+  syncId?: number;
+}
+
+let nextDetailSyncCounter = 1;
+function createDetailSyncId(): number {
+  nextDetailSyncCounter += 1;
+  return nextDetailSyncCounter;
 }
 
 interface ParsedAppRoute {
@@ -163,6 +170,9 @@ function parseCategoryFromSlug(rawCat: string | null): CatalogFilterCategory {
   if (norm === 'deportes') return 'Deportes';
   if (norm === 'shonen' || norm === 'shōnen') return 'Shōnen';
   if (norm === 'comedia-romantica' || norm === 'comedia romántica') return 'Comedia Romántica';
+  if (norm === 'seinen') return 'Seinen';
+  if (norm === 'shojo' || norm === 'shōjo') return 'Shōjo';
+  if (norm === 'accion-fantasia' || norm === 'acción / fantasía') return 'Acción / Fantasía';
   return 'Todos';
 }
 
@@ -170,6 +180,8 @@ function categoryToNavKey(cat: CatalogFilterCategory): NavSectionKey {
   if (cat === 'Deportes') return 'deportes';
   if (cat === 'Shōnen') return 'shonen';
   if (cat === 'Comedia Romántica') return 'comedia-romantica';
+  if (cat === 'Seinen') return 'seinen';
+  if (cat === 'Shōjo' || cat === 'Acción / Fantasía') return 'catalogo';
   return 'inicio';
 }
 
@@ -278,6 +290,7 @@ function parseAppRouteFromHash(rawHash: string): ParsedAppRoute {
           requestedVolume,
           cameFromResults,
           externalSeries,
+          syncId: createDetailSyncId(),
         },
       };
     }
@@ -321,7 +334,7 @@ function parseAppRouteFromHash(rawHash: string): ParsedAppRoute {
     return {
       ...base,
       activeNav: 'seinen',
-      catalogCategory: 'Todos',
+      catalogCategory: 'Seinen',
       catalogShowAll: allExpanded,
       searchQuery: localFilterQuery,
       scrollTargetId: 'comparativas',
@@ -345,7 +358,7 @@ function parseAppRouteFromHash(rawHash: string): ParsedAppRoute {
     const cat = parseCategoryFromSlug(params.get('cat'));
     return {
       ...base,
-      activeNav: categoryToNavKey(cat),
+      activeNav: cat === 'Todos' ? 'catalogo' : categoryToNavKey(cat),
       catalogCategory: cat,
       catalogShowAll: allExpanded,
       searchQuery: localFilterQuery,
@@ -437,6 +450,9 @@ function buildHashFromAppState(state: {
   }
   if (state.activeNav === 'seinen') {
     return { hash: `#/seinen${qs ? `?${qs}` : ''}`, majorRouteKey: 'nav:seinen' };
+  }
+  if (state.activeNav === 'catalogo') {
+    return { hash: `#/catalogo${qs ? `?${qs}` : ''}`, majorRouteKey: 'nav:catalogo' };
   }
   if (state.activeNav === 'como-funciona') {
     return { hash: '#/como-funciona', majorRouteKey: 'nav:como-funciona' };
@@ -579,7 +595,6 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState(initialRoute.searchQuery);
   const [activeSearchQuery, setActiveSearchQuery] = useState(initialRoute.activeSearchQuery);
   const [recentSearches, setRecentSearches] = useState<string[]>(() => getRecentSearches());
-  const [searchScope, setSearchScope] = useState<SearchScope>('Todos');
   const [externalSearchNonce, setExternalSearchNonce] = useState(initialRoute.externalSearchNonce);
   const [searchOpenNonce, setSearchOpenNonce] = useState(0);
   const [viewMode, setViewMode] = useState<AppViewMode>(initialRoute.viewMode);
@@ -787,6 +802,9 @@ export default function App() {
     if (genre === 'Shonen') return 'Shōnen';
     if (genre === 'Deportes') return 'Deportes';
     if (genre === 'Comedia romántica') return 'Comedia Romántica';
+    if (genre === 'Seinen') return 'Seinen';
+    if (genre === 'Shōjo') return 'Shōjo';
+    if (genre === 'Acción / Fantasía') return 'Acción / Fantasía';
     return 'Todos';
   };
 
@@ -807,6 +825,11 @@ export default function App() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
+    if (section === 'catalogo') {
+      setCatalogCategory('Todos');
+      window.setTimeout(() => scrollToSection('comparativas'), 50);
+      return;
+    }
     if (section === 'deportes') {
       setCatalogCategory('Deportes');
       window.setTimeout(() => scrollToSection('comparativas'), 50);
@@ -823,7 +846,7 @@ export default function App() {
       return;
     }
     if (section === 'seinen') {
-      setCatalogCategory('Todos');
+      setCatalogCategory('Seinen');
       window.setTimeout(() => scrollToSection('comparativas'), 50);
       return;
     }
@@ -836,41 +859,8 @@ export default function App() {
     }
   };
 
-  const handleQuickFilter = (
-    action: 'deportes' | 'shonen' | 'comedia-romantica' | 'seinen' | 'ofertas' | 'filtro' | 'guias'
-  ) => {
-    if (action === 'guias') {
-      setActiveNav('guias');
-      scrollToSection('guias');
-      return;
-    }
-    if (action === 'deportes') {
-      setActiveNav('deportes');
-      setCatalogCategory('Deportes');
-      scrollToSection('comparativas');
-      return;
-    }
-    if (action === 'shonen') {
-      setActiveNav('shonen');
-      setCatalogCategory('Shōnen');
-      scrollToSection('comparativas');
-      return;
-    }
-    if (action === 'comedia-romantica') {
-      setActiveNav('comedia-romantica');
-      setCatalogCategory('Comedia Romántica');
-      scrollToSection('comparativas');
-      return;
-    }
-    if (action === 'seinen' || action === 'ofertas') {
-      setCatalogCategory('Todos');
-      scrollToSection('comparativas');
-      return;
-    }
-    scrollToSection('comparativas');
-  };
-
   const handleResetFilters = () => {
+    setActiveNav('catalogo');
     setCatalogCategory('Todos');
     setSearchQuery('');
     setActiveSearchQuery('');
@@ -879,8 +869,21 @@ export default function App() {
   // BLOQUEO 1: Guardar en Mi Vault exclusivo para usuarios autenticados
   const handleToggleSave = async (manga: MangaItem) => {
     if (!user) {
+      const safePendingCover =
+        (manga.cover && !manga.cover.startsWith('data:') ? manga.cover : '') ||
+        liveCovers[manga.malId] ||
+        '';
       try {
         sessionStorage.setItem('tenkai_pending_save_id', manga.id);
+        sessionStorage.setItem(
+          'tenkai_pending_save_v1',
+          JSON.stringify({
+            mangaId: manga.id,
+            mangaTitle: manga.title,
+            coverUrl: safePendingCover,
+            region,
+          })
+        );
       } catch {
         // Ignore storage errors
       }
@@ -935,6 +938,15 @@ export default function App() {
     if (!user) {
       try {
         sessionStorage.setItem('tenkai_pending_save_id', catalogId);
+        sessionStorage.setItem(
+          'tenkai_pending_save_v1',
+          JSON.stringify({
+            mangaId: catalogId,
+            mangaTitle: item.title,
+            coverUrl: safeCover || '',
+            region,
+          })
+        );
       } catch {
         // Ignore storage errors
       }
@@ -1004,6 +1016,7 @@ export default function App() {
         requestedVolume: outcome.parsed.requestedVolume,
         cameFromResults: false,
         externalSeries: null,
+        syncId: createDetailSyncId(),
       });
       setViewMode('detail');
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1025,6 +1038,7 @@ export default function App() {
       requestedVolume: null,
       cameFromResults: false,
       externalSeries: null,
+      syncId: createDetailSyncId(),
     });
     setViewMode('detail');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1043,6 +1057,7 @@ export default function App() {
       requestedVolume: volumeNumber > 1 ? volumeNumber : null,
       cameFromResults: false,
       externalSeries: matched ? null : targetSeries,
+      syncId: createDetailSyncId(),
     });
     setViewMode('detail');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1058,8 +1073,14 @@ export default function App() {
   };
 
   const handleClearSearch = () => {
+    if (activeSearchQuery.trim()) {
+      setRecentSearches(addRecentSearch(activeSearchQuery.trim()));
+    }
     setSearchQuery('');
     setActiveSearchQuery('');
+    if (viewMode === 'results') {
+      setViewMode('catalog');
+    }
   };
 
   const handleBackToCatalog = () => {
@@ -1077,21 +1098,38 @@ export default function App() {
 
   // Guardar resultado externo en Mi Vault (también protegido por cuenta)
   const handleToggleSaveExternalManga = async (item: GroundedMangaResult) => {
+    const volNum =
+      item.volumeNumber !== null && item.volumeNumber >= 0 ? item.volumeNumber : 1;
+    const fullTitle = `${item.seriesTitle} Tomo #${volNum}`;
+    const safeCover = item.coverUrl || item.fallbackCoverUrl || '';
+
     if (!user) {
+      try {
+        sessionStorage.setItem('tenkai_pending_save_id', item.id);
+        sessionStorage.setItem(
+          'tenkai_pending_save_v1',
+          JSON.stringify({
+            mangaId: item.id,
+            mangaTitle: fullTitle,
+            coverUrl: safeCover.startsWith('data:') ? '' : safeCover,
+            region,
+          })
+        );
+      } catch {
+        // Ignore storage errors
+      }
       setAuthModal({
         open: true,
         mode: 'register',
-        reasonMessage: `Crea tu cuenta gratis en segundos para guardar "${item.seriesTitle}" en Mi Vault y sincronizar tus mangas en la nube.`,
+        reasonMessage: `Crea tu cuenta gratis en segundos para guardar "${fullTitle}" en Mi Vault y sincronizar tus mangas en la nube.`,
         pendingSaveManga: null,
+        pendingSaveCatalog: null,
       });
       window.scrollTo({ top: 0 });
       return;
     }
 
     const exists = savedRecords.some((r) => r.manga_id === item.id);
-    const volNum =
-      item.volumeNumber !== null && item.volumeNumber >= 0 ? item.volumeNumber : 1;
-    const fullTitle = `${item.seriesTitle} Tomo #${volNum}`;
 
     if (exists) {
       try {
@@ -1121,6 +1159,34 @@ export default function App() {
   // Completa el guardado pendiente tras iniciar sesión (incluso tras redirección Google OAuth)
   useEffect(() => {
     if (!user) return;
+    type PendingSavePayload = {
+      mangaId: string;
+      mangaTitle: string;
+      coverUrl?: string;
+      region?: RegionCode;
+    };
+
+    const readPendingPayload = (): PendingSavePayload | null => {
+      try {
+        const rawPayload = sessionStorage.getItem('tenkai_pending_save_v1');
+        if (!rawPayload) return null;
+        sessionStorage.removeItem('tenkai_pending_save_v1');
+        const parsed = JSON.parse(rawPayload) as Partial<PendingSavePayload> | null;
+        if (parsed && typeof parsed.mangaId === 'string' && typeof parsed.mangaTitle === 'string') {
+          return {
+            mangaId: parsed.mangaId,
+            mangaTitle: parsed.mangaTitle,
+            coverUrl: parsed.coverUrl,
+            region: parsed.region,
+          };
+        }
+      } catch {
+        // Ignore storage errors
+      }
+      return null;
+    };
+
+    const pendingPayload = readPendingPayload();
     let pendingId: string | null = null;
     try {
       pendingId = sessionStorage.getItem('tenkai_pending_save_id');
@@ -1128,25 +1194,23 @@ export default function App() {
     } catch {
       return;
     }
-    if (!pendingId) return;
 
-    if (pendingId.startsWith('catalog-')) {
-      const pendingCatalog = MANGA_CATALOG.find((c) => `catalog-${c.id}` === pendingId);
-      if (!pendingCatalog) return;
-      const catalogMangaId = `catalog-${pendingCatalog.id}`;
+    if (pendingPayload) {
       void saveMangaToVault({
         userId: user.id,
-        mangaId: catalogMangaId,
-        mangaTitle: pendingCatalog.title,
-        coverUrl: getCachedCatalogBookCover(pendingCatalog.id) || '',
-        region,
+        mangaId: pendingPayload.mangaId,
+        mangaTitle: pendingPayload.mangaTitle,
+        coverUrl: pendingPayload.coverUrl || '',
+        region: pendingPayload.region || region,
       })
         .then((created) => {
           setSavedRecords((prev) => [
             created,
-            ...prev.filter((r) => r.manga_id !== catalogMangaId),
+            ...prev.filter((r) => r.manga_id !== pendingPayload.mangaId),
           ]);
-          showToast(`¡Bienvenido, ${user.name}! "${pendingCatalog.title}" se guardó en Mi Vault.`);
+          showToast(
+            `¡Bienvenido, ${user.name}! "${pendingPayload.mangaTitle}" se guardó en Mi Vault.`
+          );
         })
         .catch(() => {
           // Ignore silent errors
@@ -1154,19 +1218,56 @@ export default function App() {
       return;
     }
 
-    const pendingManga = CATALOG.find((m) => m.id === pendingId);
+    if (!pendingId) return;
+
+    const catalogMatch = pendingId.match(/^catalog-(\d+)(?:-vol-(\d+))?$/);
+    if (catalogMatch) {
+      const pendingCatalog = MANGA_CATALOG.find((c) => String(c.id) === catalogMatch[1]);
+      if (!pendingCatalog) return;
+      const volNum = catalogMatch[2] ? Number(catalogMatch[2]) : null;
+      const saveTitle =
+        volNum !== null ? `${pendingCatalog.title} Tomo #${volNum}` : pendingCatalog.title;
+      void saveMangaToVault({
+        userId: user.id,
+        mangaId: pendingId,
+        mangaTitle: saveTitle,
+        coverUrl: getCachedCatalogBookCover(pendingCatalog.id) || '',
+        region,
+      })
+        .then((created) => {
+          setSavedRecords((prev) => [
+            created,
+            ...prev.filter((r) => r.manga_id !== pendingId),
+          ]);
+          showToast(`¡Bienvenido, ${user.name}! "${saveTitle}" se guardó en Mi Vault.`);
+        })
+        .catch(() => {
+          // Ignore silent errors
+        });
+      return;
+    }
+
+    const baseSeriesId = pendingId.replace(/-vol-\d+$/, '');
+    const volSuffixMatch = pendingId.match(/-vol-(\d+)$/);
+    const pendingManga =
+      CATALOG.find((m) => m.id === pendingId) ||
+      CATALOG.find((m) => m.seriesId === baseSeriesId);
     if (!pendingManga) return;
+
+    const saveTitle = volSuffixMatch
+      ? `${pendingManga.seriesTitle} Tomo #${volSuffixMatch[1]}`
+      : pendingManga.title;
 
     void saveMangaToVault({
       userId: user.id,
-      mangaId: pendingManga.id,
-      mangaTitle: pendingManga.title,
+      mangaId: pendingId,
+      mangaTitle: saveTitle,
       coverUrl: liveCovers[pendingManga.malId] || pendingManga.cover,
       region,
     })
       .then((created) => {
-        setSavedRecords((prev) => [created, ...prev.filter((r) => r.manga_id !== pendingManga.id)]);
-        showToast(`¡Bienvenido, ${user.name}! "${pendingManga.title}" se guardó en Mi Vault.`);
+        setSavedRecords((prev) => [created, ...prev.filter((r) => r.manga_id !== pendingId)]);
+        showToast(`¡Bienvenido, ${user.name}! "${saveTitle}" se guardó en Mi Vault.`);
       })
       .catch(() => {
         // Ignore silent errors
@@ -1177,14 +1278,44 @@ export default function App() {
     setUser(profile);
     await loadVaultForUser(profile);
 
+    type PendingSavePayload = {
+      mangaId: string;
+      mangaTitle: string;
+      coverUrl?: string;
+      region?: RegionCode;
+    };
+
+    const readPendingDirectPayload = (): PendingSavePayload | null => {
+      try {
+        const rawPayload = sessionStorage.getItem('tenkai_pending_save_v1');
+        if (!rawPayload) return null;
+        sessionStorage.removeItem('tenkai_pending_save_v1');
+        const parsed = JSON.parse(rawPayload) as Partial<PendingSavePayload> | null;
+        if (parsed && typeof parsed.mangaId === 'string' && typeof parsed.mangaTitle === 'string') {
+          return {
+            mangaId: parsed.mangaId,
+            mangaTitle: parsed.mangaTitle,
+            coverUrl: parsed.coverUrl,
+            region: parsed.region,
+          };
+        }
+      } catch {
+        // Ignore
+      }
+      return null;
+    };
+
     let pending = authModal.pendingSaveManga || null;
     let pendingCatalog = authModal.pendingSaveCatalog || null;
-    if (!pending && !pendingCatalog) {
-      try {
+    const pendingDirectPayload = readPendingDirectPayload();
+
+    try {
+      if (!pending && !pendingCatalog && !pendingDirectPayload) {
         const pendingId = sessionStorage.getItem('tenkai_pending_save_id');
         if (pendingId) {
-          if (pendingId.startsWith('catalog-')) {
-            const matched = MANGA_CATALOG.find((c) => `catalog-${c.id}` === pendingId);
+          const catMatch = pendingId.match(/^catalog-(\d+)(?:-vol-(\d+))?$/);
+          if (catMatch) {
+            const matched = MANGA_CATALOG.find((c) => String(c.id) === catMatch[1]);
             if (matched) {
               pendingCatalog = {
                 item: matched,
@@ -1194,17 +1325,11 @@ export default function App() {
           } else {
             pending = CATALOG.find((m) => m.id === pendingId) || null;
           }
-          sessionStorage.removeItem('tenkai_pending_save_id');
         }
-      } catch {
-        // Ignore
       }
-    } else {
-      try {
-        sessionStorage.removeItem('tenkai_pending_save_id');
-      } catch {
-        // Ignore
-      }
+      sessionStorage.removeItem('tenkai_pending_save_id');
+    } catch {
+      // Ignore
     }
 
     setAuthModal({
@@ -1214,6 +1339,28 @@ export default function App() {
       pendingSaveManga: null,
       pendingSaveCatalog: null,
     });
+
+    if (pendingDirectPayload) {
+      try {
+        const created = await saveMangaToVault({
+          userId: profile.id,
+          mangaId: pendingDirectPayload.mangaId,
+          mangaTitle: pendingDirectPayload.mangaTitle,
+          coverUrl: pendingDirectPayload.coverUrl || '',
+          region: pendingDirectPayload.region || region,
+        });
+        setSavedRecords((prev) => [
+          created,
+          ...prev.filter((r) => r.manga_id !== pendingDirectPayload.mangaId),
+        ]);
+        showToast(
+          `¡Bienvenido, ${profile.name}! "${pendingDirectPayload.mangaTitle}" se guardó en Mi Vault.`
+        );
+        return;
+      } catch {
+        // Fallback toast below
+      }
+    }
 
     if (pendingCatalog) {
       const catalogMangaId = `catalog-${pendingCatalog.item.id}`;
@@ -1283,6 +1430,7 @@ export default function App() {
           onBack={() => {
             try {
               sessionStorage.removeItem('tenkai_pending_save_id');
+              sessionStorage.removeItem('tenkai_pending_save_v1');
             } catch {
               // Ignore
             }
@@ -1312,7 +1460,6 @@ export default function App() {
           window.scrollTo({ top: 0 });
         }}
         user={user}
-        onLogout={handleLogout}
         savedCount={savedRecords.length}
         onOpenVault={() => setVaultOpen(true)}
         mangas={UNIFIED_MANGA_ITEMS}
@@ -1320,11 +1467,6 @@ export default function App() {
         liveCatalogCovers={liveCatalogCovers}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
-        searchScope={searchScope}
-        onSearchScopeChange={(scope) => {
-          setSearchScope(scope);
-          setCatalogCategory(mapGenreToCatalogCategory(scope));
-        }}
         onSubmitSearch={(q) => runIntegratedSearch(q, true)}
         onSelectSuggestion={(seriesTitle) => runIntegratedSearch(seriesTitle, true)}
         onClearSearch={handleClearSearch}
@@ -1347,12 +1489,13 @@ export default function App() {
             return (
               <Suspense fallback={<LazyViewFallback />}>
                 <MangaDetailView
-                  key={`${detailTarget.seriesId}-${detailTarget.requestedVolume ?? 'none'}`}
+                  key={detailTarget.seriesId}
                   series={matchedSeries}
                   allSeries={ALL_SERIES_GROUPS}
                   initialEditionName={detailTarget.editionName}
                   initialVolumeNumber={detailTarget.volumeNumber}
                   requestedVolume={detailTarget.requestedVolume}
+                  routeSyncId={detailTarget.syncId ?? 0}
                   cameFromResults={detailTarget.cameFromResults}
                   region={region}
                   onRegionChange={handleRegionChange}
@@ -1367,6 +1510,7 @@ export default function App() {
                         ? {
                             ...prev,
                             volumeNumber,
+                            requestedVolume: volumeNumber,
                             editionName,
                           }
                         : prev
@@ -1383,6 +1527,7 @@ export default function App() {
                       requestedVolume: null,
                       cameFromResults: detailTarget.cameFromResults,
                       externalSeries: null,
+                      syncId: createDetailSyncId(),
                     });
                     setViewMode('detail');
                     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1419,6 +1564,7 @@ export default function App() {
                   requestedVolume: requestedVol,
                   cameFromResults: true,
                   externalSeries: null,
+                  syncId: createDetailSyncId(),
                 });
                 setViewMode('detail');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1432,6 +1578,7 @@ export default function App() {
                   requestedVolume: requestedVol,
                   cameFromResults: true,
                   externalSeries,
+                  syncId: createDetailSyncId(),
                 });
                 setViewMode('detail');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1453,7 +1600,6 @@ export default function App() {
               region={region}
               onSelectManga={openMangaDetailFromItem}
               onSelectCatalogItem={openMangaDetailFromCatalogItem}
-              onQuickFilter={handleQuickFilter}
               onQuickSearch={(q) => runIntegratedSearch(q, true)}
               onFocusSearch={handleCorrectSearch}
             />
@@ -1469,7 +1615,8 @@ export default function App() {
                 if (cat === 'Deportes') setActiveNav('deportes');
                 else if (cat === 'Shōnen') setActiveNav('shonen');
                 else if (cat === 'Comedia Romántica') setActiveNav('comedia-romantica');
-                else setActiveNav('inicio');
+                else if (cat === 'Seinen') setActiveNav('seinen');
+                else setActiveNav('catalogo');
               }}
               searchQuery={searchQuery}
               onSearchChange={setSearchQuery}
@@ -1490,7 +1637,7 @@ export default function App() {
                   open: true,
                   mode,
                   reasonMessage:
-                    'Inicia sesión o crea tu cuenta gratis para ver todo el catálogo de 50 mangas y guardar tus favoritos en Mi Vault.',
+                    'Inicia sesión o crea tu cuenta gratis para ver todo el catálogo de mangas y guardar tus favoritos en Mi Vault.',
                   pendingSaveManga: null,
                   pendingSaveCatalog: null,
                 });
@@ -1522,6 +1669,7 @@ export default function App() {
             open={vaultOpen}
             onClose={() => setVaultOpen(false)}
             user={user}
+            onLogout={handleLogout}
             savedRecords={savedRecords}
             liveCovers={liveCovers}
             liveCatalogCovers={liveCatalogCovers}

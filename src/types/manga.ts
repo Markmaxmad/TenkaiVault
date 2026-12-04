@@ -1,5 +1,11 @@
 export type RegionCode = 'ES' | 'MX' | 'LATAM';
-export type Genre = 'Deportes' | 'Shonen' | 'Comedia romántica' | 'Seinen';
+export type Genre =
+  | 'Deportes'
+  | 'Shonen'
+  | 'Comedia romántica'
+  | 'Seinen'
+  | 'Shōjo'
+  | 'Acción / Fantasía';
 export type Editorial = 'Panini' | 'Ivrea' | 'Norma' | 'Planeta';
 export type FormatFilter =
   | 'Todos'
@@ -58,7 +64,7 @@ export interface MangaItem {
 
 export interface SeriesMetadata {
   releaseYear: number;
-  publicationStatus: 'En emisión' | 'Finalizado' | 'En pausa';
+  publicationStatus: 'En emisión' | 'En publicación' | 'Finalizado' | 'En pausa';
   totalVolumesLabel: string;
   communityScore: number;
   starterGuide: string;

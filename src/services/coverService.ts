@@ -2769,3 +2769,198 @@ export async function fetchCatalogBookCover(
   return promise;
 }
 
+const CARD_VOL_CACHE_PREFIX = 'tenkai_gb_card_vol_v1:';
+const CARD_VOL_MISS_TTL_MS = 30 * 60 * 1000;
+const cardVolMemCache = new Map<string, { url: string | null; timestamp: number }>();
+const inFlightCardVolCovers = new Map<string, Promise<string | null>>();
+
+function buildCardVolCacheKey(seriesTitle: string, volumeNumber: number): string {
+  const cleanTitle = seriesTitle.replace(/\s*\([^)]*\)/g, '').trim();
+  const norm = normalizeText(cleanTitle).replace(/×/g, 'x') || 'manga';
+  return `${CARD_VOL_CACHE_PREFIX}${norm}|${volumeNumber}`;
+}
+
+export function getCachedGoogleBooksCardCover(
+  seriesTitle: string,
+  volumeNumber: number
+): string | null {
+  const key = buildCardVolCacheKey(seriesTitle, volumeNumber);
+  const mem = cardVolMemCache.get(key);
+  if (mem) {
+    const ttl = mem.url ? CACHE_TTL_MS : CARD_VOL_MISS_TTL_MS;
+    if (Date.now() - mem.timestamp < ttl) {
+      return mem.url;
+    }
+  }
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { url?: string | null; timestamp?: number };
+    const ts = parsed?.timestamp || 0;
+    const ttl = parsed?.url ? CACHE_TTL_MS : CARD_VOL_MISS_TTL_MS;
+    if (Date.now() - ts > ttl) {
+      localStorage.removeItem(key);
+      return null;
+    }
+    const url = parsed?.url && !parsed.url.startsWith('data:') ? parsed.url : null;
+    cardVolMemCache.set(key, { url, timestamp: ts });
+    return url;
+  } catch {
+    return null;
+  }
+}
+
+function writeCardVolCache(key: string, url: string | null): void {
+  const record = { url, timestamp: Date.now() };
+  cardVolMemCache.set(key, record);
+  try {
+    localStorage.setItem(key, JSON.stringify(record));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+/**
+ * Consulta Google Books API para obtener la portada específica de un tomo
+ * (`"${title} Vol. ${volumeNumber} manga"`) con almacenamiento en localStorage.
+ * Devuelve null si ese tomo no tiene portada disponible para activar el respaldo morado.
+ */
+export async function fetchGoogleBooksVolumeCardCover(
+  seriesTitle: string,
+  volumeNumber: number,
+  signal?: AbortSignal
+): Promise<string | null> {
+  const cleanTitle = seriesTitle.replace(/\s*\([^)]*\)/g, '').trim() || seriesTitle.trim();
+  const cacheKey = buildCardVolCacheKey(cleanTitle, volumeNumber);
+
+  const mem = cardVolMemCache.get(cacheKey);
+  if (mem) {
+    const ttl = mem.url ? CACHE_TTL_MS : CARD_VOL_MISS_TTL_MS;
+    if (Date.now() - mem.timestamp < ttl) {
+      return mem.url;
+    }
+  }
+
+  try {
+    const raw = localStorage.getItem(cacheKey);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { url?: string | null; timestamp?: number };
+      const ts = parsed?.timestamp || 0;
+      const ttl = parsed?.url ? CACHE_TTL_MS : CARD_VOL_MISS_TTL_MS;
+      if (Date.now() - ts < ttl) {
+        const hitUrl = parsed?.url && !parsed.url.startsWith('data:') ? parsed.url : null;
+        cardVolMemCache.set(cacheKey, { url: hitUrl, timestamp: ts });
+        return hitUrl;
+      }
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+
+  const existing = !signal ? inFlightCardVolCovers.get(cacheKey) : undefined;
+  if (existing) return existing;
+
+  const task = (async (): Promise<string | null> => {
+    const candidates = Array.from(
+      new Set([cleanTitle, ...getLocalizedSeriesAliases(cleanTitle)].filter(Boolean))
+    );
+
+    if (!isGoogleBooksRateLimited()) {
+      try {
+        const gbUrl = buildGoogleBooksVolumesUrl({
+          q: `${cleanTitle} Vol. ${volumeNumber} manga`,
+          maxResults: '10',
+        });
+        const res = await fetchWithTimeoutAndSignal(gbUrl, {}, signal);
+        if (res.status === 429 || res.status === 403) {
+          markGoogleBooksRateLimited();
+        } else if (res.ok) {
+          const json = (await res.json()) as { items?: Array<any> };
+          const items = json?.items || [];
+
+          const exactMatch = items.find((entry) => {
+            const info = entry?.volumeInfo;
+            return (
+              info?.imageLinks &&
+              matchesSeriesAndExactVolume(
+                info.title || '',
+                info.subtitle,
+                candidates,
+                volumeNumber
+              )
+            );
+          });
+
+          const volTokenRe = new RegExp(`(?:^|\\D)0*${volumeNumber}(?:\\D|$)`);
+          const titleWords = normalizeText(cleanTitle)
+            .split(' ')
+            .filter((w) => w.length >= 3);
+
+          const looseMatch =
+            exactMatch ||
+            items.find((entry) => {
+              const info = entry?.volumeInfo;
+              if (!info?.imageLinks) return false;
+              const combined = normalizeText(`${info.title || ''} ${info.subtitle || ''}`);
+              if (EXCLUDED_BUNDLE_REGEX.test(combined)) return false;
+              const hasWord =
+                titleWords.length === 0 || titleWords.some((w) => combined.includes(w));
+              return hasWord && volTokenRe.test(combined);
+            });
+
+          if (looseMatch) {
+            const { zoom2, standard } = extractCleanGoogleUrls(looseMatch);
+            for (const cand of [zoom2, standard].filter((u): u is string => Boolean(u))) {
+              const check = await validateCoverImage(cand, {
+                seriesTitle: cleanTitle,
+                requestedVolume: volumeNumber,
+                signal,
+              });
+              if (check.isValid) {
+                const finalUrl = check.coverUrl || cand;
+                writeCardVolCache(cacheKey, finalUrl);
+                return finalUrl;
+              }
+            }
+          }
+        }
+      } catch (err) {
+        if (isExternalAbort(err, signal)) throw err;
+      }
+    }
+
+    // Respaldo secundario por si Google Books estuvo limitado o no devolvió imagen para ese tomo
+    try {
+      const volRes = await fetchVolumeCover(cleanTitle, volumeNumber, {
+        signal,
+        alternateTitles: candidates,
+        skipAiVerification: true,
+      });
+      if (
+        volRes.isExactVolume &&
+        volRes.source !== 'fallback' &&
+        volRes.coverUrl &&
+        !volRes.coverUrl.startsWith('data:')
+      ) {
+        writeCardVolCache(cacheKey, volRes.coverUrl);
+        return volRes.coverUrl;
+      }
+    } catch (err) {
+      if (isExternalAbort(err, signal)) throw err;
+    }
+
+    if (!signal?.aborted) {
+      writeCardVolCache(cacheKey, null);
+    }
+    return null;
+  })().finally(() => {
+    inFlightCardVolCovers.delete(cacheKey);
+  });
+
+  if (!signal) {
+    inFlightCardVolCovers.set(cacheKey, task);
+  }
+  return task;
+}
+
+
