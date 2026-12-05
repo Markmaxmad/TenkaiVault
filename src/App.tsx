@@ -793,6 +793,50 @@ export default function App() {
   }, [region]);
 
   useEffect(() => {
+    if (typeof document === 'undefined' || typeof window === 'undefined') return;
+    const baseTitle = 'Tenkai Vault — Comparador y Catálogo de Manga en Español';
+    if (viewMode === 'admin') {
+      document.title = 'Tenkai Vault';
+      return;
+    }
+    if (viewMode === 'detail' && detailTarget) {
+      const matched =
+        detailTarget.externalSeries ||
+        ALL_SERIES_GROUPS.find((s) => s.seriesId === detailTarget.seriesId);
+      if (matched) {
+        const volSuffix =
+          detailTarget.volumeNumber !== null ? ` Tomo ${detailTarget.volumeNumber}` : '';
+        document.title = `${matched.seriesTitle}${volSuffix} — Precios y Tomos | Tenkai Vault`;
+      } else {
+        document.title = baseTitle;
+      }
+    } else if (viewMode === 'results' && activeSearchQuery.trim()) {
+      document.title = `Buscar: ${activeSearchQuery.trim()} | Tenkai Vault`;
+    } else if (catalogCategory !== 'Todos') {
+      document.title = `${catalogCategory} — Catálogo de Manga | Tenkai Vault`;
+    } else {
+      document.title = baseTitle;
+    }
+
+    const canonicalUrl = `${window.location.origin}${window.location.pathname}`;
+    let canonicalLink = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+    if (!canonicalLink) {
+      canonicalLink = document.createElement('link');
+      canonicalLink.setAttribute('rel', 'canonical');
+      document.head.appendChild(canonicalLink);
+    }
+    canonicalLink.setAttribute('href', canonicalUrl);
+
+    let ogUrlMeta = document.querySelector('meta[property="og:url"]') as HTMLMetaElement | null;
+    if (!ogUrlMeta) {
+      ogUrlMeta = document.createElement('meta');
+      ogUrlMeta.setAttribute('property', 'og:url');
+      document.head.appendChild(ogUrlMeta);
+    }
+    ogUrlMeta.setAttribute('content', canonicalUrl);
+  }, [viewMode, detailTarget, activeSearchQuery, catalogCategory]);
+
+  useEffect(() => {
     if (!toastMessage) return;
     const timer = window.setTimeout(() => setToastMessage(null), 3000);
     return () => window.clearTimeout(timer);

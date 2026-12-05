@@ -121,25 +121,25 @@ const LEGAL_CONTENT: Record<LegalTopic, { title: string; body: string[] }> = {
   afiliados: {
     title: 'Divulgación de Afiliados',
     body: [
-      'Tenkai Vault participa en programas de afiliados de librerías y tiendas oficiales como Amazon, Buscalibre, Casa del Libro y distribuidores autorizados.',
-      'Cuando haces clic en "Ver oferta" y realizas una compra, podemos recibir una pequeña comisión sin que ello suponga ningún costo adicional para ti.',
-      'Ordenamos las tiendas de forma objetiva mostrando primero la opción con el menor precio final para tu región.',
+      'Tenkai Vault puede participar en programas de afiliados de librerías y tiendas oficiales como Amazon, Buscalibre, Casa del Libro y distribuidores autorizados.',
+      'En calidad de Afiliado de Amazon, obtengo ingresos por las compras adscritas que cumplen los requisitos aplicables, sin que ello suponga ningún costo adicional para ti.',
+      'Ordenamos las ofertas de forma objetiva mostrando primero la opción con el menor precio final verificado en tu región y divisa, sin posiciones patrocinadas.',
     ],
   },
   privacidad: {
     title: 'Política de Privacidad',
     body: [
-      'Tu selección de país, tus mangas guardados en Mi Vault y tu sesión se gestionan de forma segura mediante Supabase (o almacenamiento local en modo demostración).',
-      'No vendemos ni cedemos tus datos personales a terceros.',
-      'Al visitar una librería externa desde un enlace de tienda, aplicará la política de privacidad propia de esa tienda.',
+      'Tu selección de país, búsquedas recientes y caché de portadas se almacenan localmente en tu navegador.',
+      'Si creas una cuenta o inicias sesión con correo o Google, tus datos básicos de autenticación y los mangas guardados en Mi Vault se almacenan en Supabase bajo políticas de acceso exclusivas para tu cuenta.',
+      'Puedes eliminar cualquier manga de Mi Vault en todo momento desde tu panel lateral. No vendemos ni cedemos tus datos personales a terceros; al visitar una tienda externa, aplica su propia política de privacidad.',
     ],
   },
   aviso: {
     title: 'Aviso Legal',
     body: [
-      'Tenkai Vault es una plataforma independiente de recomendación y comparación de precios de manga en español.',
-      'Todas las obras y marcas editoriales mencionadas (Planeta Cómic, Norma Editorial, Ivrea, Panini Manga) pertenecen a sus respectivos autores y licenciatarios oficiales.',
-      'Los precios mostrados son orientativos y pueden variar según promociones puntuales de cada tienda.',
+      'Tenkai Vault es una plataforma independiente de catálogo y comparación de precios de manga en español (Shōnen, Seinen, Deportes, Comedia Romántica, Shōjo y Acción / Fantasía).',
+      'Todas las obras, portadas y marcas editoriales mencionadas (Planeta Cómic, Norma Editorial, Ivrea, Panini Manga y demás sellos) pertenecen a sus respectivos autores y licenciatarios oficiales.',
+      'Cuando existe un precio guardado, se indica la fecha de su última verificación; los precios y el stock pueden cambiar en la tienda final según promociones vigentes.',
     ],
   },
 };

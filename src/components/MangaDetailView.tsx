@@ -7,6 +7,7 @@ import {
   BellRing,
   Bookmark,
   BookOpen,
+  ChevronUp,
   Clock,
   Compass,
   Mail,
@@ -17,6 +18,7 @@ import {
   TrendingDown,
   X,
 } from 'lucide-react';
+import { useSubtle3DTilt } from '../lib/useSubtle3DTilt';
 import {
   REGIONS,
   RELATED_SERIES_GRAPH,
@@ -93,6 +95,82 @@ const REGION_MAP = REGIONS as Record<
 >;
 
 const METADATA_DICT = SERIES_METADATA as Record<string, SeriesMetadata>;
+
+interface RelatedMangaCardProps {
+  relSeries: SeriesGroup;
+  reason: string;
+  coverUrl?: string;
+  onSelect: (series: SeriesGroup) => void;
+}
+
+function RelatedMangaCard({
+  relSeries,
+  reason,
+  coverUrl,
+  onSelect,
+}: RelatedMangaCardProps) {
+  const { surfaceRef, glareRef, tiltHandlers } = useSubtle3DTilt({
+    maxTiltDeg: 3,
+    scale: 1,
+    liftPx: 0,
+    perspectivePx: 1000,
+  });
+  const primaryItem = relSeries.items[0];
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        onSelect(relSeries);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }}
+      className="group flex flex-col justify-between rounded-2xl border border-white/10 bg-[#0B0B14]/85 p-3.5 text-left transition-[border-color,background-color,box-shadow] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:border-violet-400/50 hover:bg-[#16142A] hover:shadow-[0_14px_32px_-10px_rgba(124,58,237,0.35),0_0_0_1px_rgba(167,139,250,0.16)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+    >
+      <div className="w-full">
+        <div
+          ref={surfaceRef}
+          {...tiltHandlers}
+          className="relative w-full overflow-hidden rounded-xl transition-shadow duration-300 group-hover:shadow-[0_12px_24px_rgba(124,58,237,0.24)]"
+        >
+          <MangaCoverArt
+            manga={primaryItem}
+            coverUrl={coverUrl}
+            displayVolumeNumber={1}
+            sizes="md"
+            loading="lazy"
+            showBadge={false}
+            className="w-full border border-white/10 shadow-md"
+          />
+          <div
+            ref={glareRef}
+            aria-hidden="true"
+            className="pointer-events-none absolute inset-0 z-20 rounded-xl opacity-0 transition-opacity duration-200"
+          />
+        </div>
+
+        <p className="mt-3 text-[11px] font-semibold leading-snug text-violet-300">
+          {reason}
+        </p>
+        <h3 className="mt-1 line-clamp-1 text-base font-bold text-white transition-colors group-hover:text-violet-200">
+          {relSeries.seriesTitle}
+        </h3>
+        <p className="mt-0.5 line-clamp-1 text-xs text-[#B4B9C7]">
+          {relSeries.author}
+        </p>
+      </div>
+
+      <div className="mt-3 flex w-full items-center justify-between border-t border-white/10 pt-2.5">
+        <span className="font-mono-nums text-xs font-semibold text-gray-300">
+          Ver tomos a la venta
+        </span>
+        <span className="inline-flex items-center gap-1 text-xs font-semibold text-violet-300 transition-colors group-hover:text-white">
+          <span>Ver ficha</span>
+          <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+        </span>
+      </div>
+    </button>
+  );
+}
 
 export function MangaDetailView({
   series,
@@ -698,13 +776,24 @@ export function MangaDetailView({
     });
   }, [regionLivePrices]);
 
+  const [showFloatingActions, setShowFloatingActions] = useState(false);
+
+  useEffect(() => {
+    const handleScroll = () => {
+      setShowFloatingActions(window.scrollY > 380);
+    };
+    handleScroll();
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
+
   return (
     <motion.section
       initial={{ opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
       aria-labelledby="manga-detail-title"
-      className="relative mx-auto max-w-6xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8"
+      className="relative mx-auto max-w-6xl px-4 pb-24 pt-6 sm:px-6 sm:pb-10 sm:pt-8 lg:px-8"
     >
       {/* Barra superior: Volver al catálogo (izq.) + Selector de región (der.) en una fila */}
       <div className="mb-5 flex flex-nowrap items-center justify-between gap-2">
@@ -1025,7 +1114,7 @@ export function MangaDetailView({
                   </span>
                 </h1>
 
-                <p className="mt-1.5 text-xs text-[#9CA3AF] sm:text-sm">
+                <p className="mt-1.5 text-xs text-[#B4B9C7] sm:text-sm">
                   {series.japaneseTitle}
                   {resolvedReleaseYear ? ` · Estreno del manga: ${resolvedReleaseYear}` : ''} ·{' '}
                   <strong className="text-violet-200">{meta.totalVolumesLabel}</strong>
@@ -1033,7 +1122,13 @@ export function MangaDetailView({
               </div>
 
               {/* Puntuación y mejor precio / disponibilidad */}
-              <div className="flex flex-col items-center gap-2 rounded-xl border border-violet-400/25 bg-[#16152B] px-4 py-3 text-center md:items-start md:text-left lg:items-end lg:text-right lg:shrink-0">
+              <div
+                className={`flex flex-col items-center gap-2 rounded-xl border px-4 py-3 text-center md:items-start md:text-left lg:items-end lg:text-right lg:shrink-0 ${
+                  bestLivePrice
+                    ? 'border-emerald-400/35 bg-gradient-to-br from-[#16192E] to-[#101A24]'
+                    : 'border-violet-400/25 bg-[#16152B]'
+                }`}
+              >
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-violet-200">
                   <Star
                     className="h-4 w-4 fill-amber-400 text-amber-400"
@@ -1051,7 +1146,7 @@ export function MangaDetailView({
                 {bestLivePrice ? (
                   <div className="flex flex-col items-start gap-1 lg:items-end">
                     <div className="flex flex-wrap items-baseline gap-2">
-                      <span className="text-[11px] text-[#9CA3AF]">
+                      <span className="text-[11px] text-[#B4B9C7]">
                         {bestLivePrice.store_name}:
                       </span>
                       {bestLiveDrop.hasDrop && bestLivePrice.previous_price !== null && (
@@ -1072,7 +1167,7 @@ export function MangaDetailView({
                         </span>
                       )}
                     </div>
-                    <span className="text-[11px] text-[#9CA3AF]">
+                    <span className="text-[11px] text-[#B4B9C7]">
                       {formatRelativeHours(bestLivePrice.verified_at)}
                     </span>
                   </div>
@@ -1081,7 +1176,7 @@ export function MangaDetailView({
                     <span className="text-sm font-bold text-violet-200">
                       Ver precio en tienda
                     </span>
-                    <span className="text-[11px] text-[#9CA3AF]">
+                    <span className="text-[11px] text-[#B4B9C7]">
                       {dynamicStoreLinks.length} tiendas en {regionCfg.label}
                     </span>
                   </div>
@@ -1104,7 +1199,7 @@ export function MangaDetailView({
               {/* Datos clave en línea: Mangaka, Editorial, Formato, Páginas */}
               <dl className="grid grid-cols-2 gap-3 rounded-xl border border-white/10 bg-[#0B0B14]/75 p-4 sm:grid-cols-4">
                 <div>
-                  <dt className="text-[11px] uppercase tracking-wider text-[#9CA3AF]">
+                  <dt className="text-[11px] uppercase tracking-wider text-[#B4B9C7]">
                     Mangaka
                   </dt>
                   <dd className="mt-0.5 text-xs font-bold text-white sm:text-sm">
@@ -1112,7 +1207,7 @@ export function MangaDetailView({
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[11px] uppercase tracking-wider text-[#9CA3AF]">
+                  <dt className="text-[11px] uppercase tracking-wider text-[#B4B9C7]">
                     Editorial
                   </dt>
                   <dd className="mt-0.5 text-xs font-bold text-white sm:text-sm">
@@ -1120,7 +1215,7 @@ export function MangaDetailView({
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[11px] uppercase tracking-wider text-[#9CA3AF]">
+                  <dt className="text-[11px] uppercase tracking-wider text-[#B4B9C7]">
                     Formato
                   </dt>
                   <dd className="mt-0.5 text-xs font-bold text-white sm:text-sm">
@@ -1128,7 +1223,7 @@ export function MangaDetailView({
                   </dd>
                 </div>
                 <div>
-                  <dt className="text-[11px] uppercase tracking-wider text-[#9CA3AF]">
+                  <dt className="text-[11px] uppercase tracking-wider text-[#B4B9C7]">
                     Páginas
                   </dt>
                   <dd className="mt-0.5 text-xs font-bold text-white sm:text-sm">
@@ -1391,65 +1486,85 @@ export function MangaDetailView({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {relatedRecommendations.map(({ series: relSeries, reason }) => {
               const primaryItem = relSeries.items[0];
+              const relCatId = relSeries.seriesId.startsWith('catalog-')
+                ? Number(relSeries.seriesId.replace('catalog-', ''))
+                : 0;
+              const resolvedRelCover =
+                liveCovers[relSeries.malId] ||
+                (relCatId
+                  ? liveCatalogCovers[relCatId] || getCachedCatalogBookCover(relCatId)
+                  : '') ||
+                primaryItem.cover ||
+                undefined;
 
               return (
-                <button
+                <RelatedMangaCard
                   key={relSeries.seriesId}
-                  type="button"
-                  onClick={() => {
-                    onSelectRelatedSeries(relSeries);
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                  className="group flex flex-col justify-between rounded-2xl border border-white/10 bg-[#0B0B14]/85 p-3.5 text-left transition-[transform,border-color,background-color,box-shadow] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:-translate-y-1 hover:border-violet-400/50 hover:bg-[#16142A] hover:shadow-[0_14px_32px_-10px_rgba(124,58,237,0.35),0_0_0_1px_rgba(167,139,250,0.16)] motion-reduce:hover:translate-y-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
-                >
-                  <div>
-                    <MangaCoverArt
-                      manga={primaryItem}
-                      coverUrl={(() => {
-                        const relCatId = relSeries.seriesId.startsWith('catalog-')
-                          ? Number(relSeries.seriesId.replace('catalog-', ''))
-                          : 0;
-                        return (
-                          liveCovers[relSeries.malId] ||
-                          (relCatId
-                            ? liveCatalogCovers[relCatId] || getCachedCatalogBookCover(relCatId)
-                            : '') ||
-                          primaryItem.cover ||
-                          undefined
-                        );
-                      })()}
-                      displayVolumeNumber={1}
-                      sizes="md"
-                      loading="lazy"
-                      showBadge={false}
-                      className="w-full border border-white/10 shadow-md"
-                    />
-
-                    <p className="mt-3 text-[11px] font-semibold leading-snug text-violet-300">
-                      {reason}
-                    </p>
-                    <h3 className="mt-1 line-clamp-1 text-base font-bold text-white transition-colors group-hover:text-violet-200">
-                      {relSeries.seriesTitle}
-                    </h3>
-                    <p className="mt-0.5 line-clamp-1 text-xs text-[#9CA3AF]">
-                      {relSeries.author}
-                    </p>
-                  </div>
-
-                  <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-2.5">
-                    <span className="font-mono-nums text-xs font-semibold text-gray-300">
-                      Ver tomos a la venta
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-xs font-semibold text-violet-300 transition-colors group-hover:text-white">
-                      <span>Ver ficha</span>
-                      <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
-                    </span>
-                  </div>
-                </button>
+                  relSeries={relSeries}
+                  reason={reason}
+                  coverUrl={resolvedRelCover}
+                  onSelect={onSelectRelatedSeries}
+                />
               );
             })}
           </div>
         </section>
+      )}
+
+      {/* Barra rápida fija inferior en móvil al hacer scroll */}
+      {showFloatingActions && !alertFormOpen && (
+        <div className="fixed inset-x-3 bottom-3 z-30 flex items-center justify-between gap-2 rounded-xl border border-violet-400/35 bg-[#121124]/95 px-3.5 py-2.5 shadow-[0_14px_34px_rgba(0,0,0,0.75)] backdrop-blur-md md:hidden">
+          <div className="min-w-0">
+            <p className="truncate text-[11px] font-semibold text-[#B4B9C7]">
+              {isPackActive ? activeEdition.editionName : effectiveVolumeLabel}
+            </p>
+            {bestLivePrice ? (
+              <p className="font-mono-nums truncate text-sm font-extrabold text-emerald-300">
+                {formatCurrencyPrice(bestLivePrice.price, bestLivePrice.currency)}
+              </p>
+            ) : (
+              <p className="truncate text-xs font-bold text-violet-200">
+                Ver precio en tienda
+              </p>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+              aria-label="Volver arriba"
+              className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-gray-200 transition-colors hover:text-white"
+            >
+              <ChevronUp className="h-4 w-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                document
+                  .getElementById('donde-comprar-manga')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              }
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#7C3AED] px-3.5 py-1.5 text-xs font-bold text-white shadow-[0_0_14px_rgba(124,58,237,0.45)] transition-colors hover:bg-[#6D28D9] whitespace-nowrap"
+            >
+              <ShoppingBag className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Ver tiendas</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Botón flotante discreto "Volver arriba" en escritorio/tablet */}
+      {showFloatingActions && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+          aria-label="Volver arriba"
+          className="fixed bottom-6 right-6 z-30 hidden h-10 items-center gap-1.5 rounded-xl border border-violet-400/35 bg-[#121124]/90 px-3.5 text-xs font-semibold text-gray-200 shadow-[0_12px_28px_rgba(0,0,0,0.65)] backdrop-blur-md transition-colors hover:border-violet-400 hover:bg-[#191734] hover:text-white md:inline-flex"
+        >
+          <ChevronUp className="h-4 w-4 text-violet-300" aria-hidden="true" />
+          <span>Arriba</span>
+        </button>
       )}
     </motion.section>
   );

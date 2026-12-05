@@ -121,7 +121,7 @@ export function StoreOfferRow({
     <li
       className={`flex flex-col gap-3.5 px-4 py-4 transition-colors sm:flex-row sm:items-center sm:justify-between ${
         row.isBestPrice
-          ? 'bg-[#7C3AED]/14 ring-1 ring-inset ring-violet-400/35'
+          ? 'bg-gradient-to-r from-[#7C3AED]/15 via-[#15182C] to-emerald-500/[0.08] ring-1 ring-inset ring-emerald-400/40'
           : 'hover:bg-white/[0.025]'
       }`}
     >
@@ -168,7 +168,7 @@ export function StoreOfferRow({
                 </strong>
                 <span
                   className={`inline-flex items-center gap-1 text-[11px] ${
-                    isStale ? 'text-amber-300' : 'text-[#9CA3AF]'
+                    isStale ? 'text-amber-300' : 'text-[#B4B9C7]'
                   }`}
                 >
                   <Clock
@@ -188,7 +188,7 @@ export function StoreOfferRow({
             )}
 
             {shippingLabel && (
-              <span className="text-[11px] text-[#9CA3AF]">· {shippingLabel}</span>
+              <span className="text-[11px] text-[#B4B9C7]">· {shippingLabel}</span>
             )}
 
             {hasPrice && row.inStock === true && (
@@ -592,7 +592,7 @@ export function StoreOfferList({
           </button>
         </div>
 
-        <span className="text-[11px] text-[#9CA3AF]">
+        <span className="text-[11px] text-[#B4B9C7]">
           {activeMedium === 'digital'
             ? `${regionCfg.flag} ${regionCfg.label} · Digital`
             : `${regionCfg.flag} ${regionCfg.label}`}
@@ -602,8 +602,26 @@ export function StoreOfferList({
       {/* Lista vertical semántica de tiendas de la región elegida (agrupada por moneda) */}
       <div className="overflow-hidden rounded-xl border border-white/10 bg-[#0B0B14]/90">
         {liveLoading && !hasAnyVerifiedPrimary && (
-          <div className="border-b border-white/[0.08] px-4 py-3 text-xs text-[#9CA3AF]">
-            Comprobando precios...
+          <div
+            role="status"
+            aria-label="Comprobando precios"
+            className="divide-y divide-white/[0.06] border-b border-white/[0.08]"
+          >
+            {[0, 1].map((idx) => (
+              <div
+                key={idx}
+                className="flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="flex items-center gap-3">
+                  <div className="animate-tenkai-shimmer h-10 w-10 shrink-0 rounded-xl bg-white/[0.05]" />
+                  <div className="space-y-2">
+                    <div className="animate-tenkai-shimmer h-3.5 w-36 rounded bg-white/[0.07]" />
+                    <div className="animate-tenkai-shimmer h-3 w-52 rounded bg-white/[0.05]" />
+                  </div>
+                </div>
+                <div className="animate-tenkai-shimmer h-10 w-full rounded-xl bg-white/[0.06] sm:w-32" />
+              </div>
+            ))}
           </div>
         )}
 

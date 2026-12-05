@@ -99,7 +99,7 @@ export function MangaCoverArt({
         <div
           role="status"
           aria-label="Buscando portada del tomo"
-          className="absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-[#0B0B14]/70 backdrop-blur-sm"
+          className="animate-tenkai-shimmer absolute inset-0 z-20 flex flex-col items-center justify-center gap-2 bg-[#0B0B14]/80 backdrop-blur-sm"
         >
           <Loader2 className="h-6 w-6 animate-spin text-violet-400" aria-hidden="true" />
           <span className="text-[10px] font-semibold tracking-wide text-violet-200">

@@ -1567,7 +1567,7 @@ export function SearchResultsSection({
                         )}
                       </div>
 
-                      <p className="mt-0.5 text-xs text-[#9CA3AF]">
+                      <p className="mt-0.5 text-xs text-[#B4B9C7]">
                         {(() => {
                           const totalVolCount = Math.max(
                             series.totalVolumes || 0,
@@ -1601,7 +1601,7 @@ export function SearchResultsSection({
                       {bestBatchRow ? (
                         <>
                           <div className="flex flex-wrap items-center gap-1.5 sm:justify-end">
-                            <span className="text-[11px] text-[#9CA3AF]">
+                            <span className="text-[11px] text-[#B4B9C7]">
                               {bestBatchRow.store_name}
                             </span>
                             {batchDrop.hasDrop && (
@@ -1649,7 +1649,7 @@ export function SearchResultsSection({
         {/* Acceso rápido a búsqueda externa aunque haya coincidencias parciales locales */}
         {outcome.matches.length > 0 && !externalLoading && !externalResult && !externalError && (
           <div className="mt-5 flex flex-col items-start justify-between gap-3 rounded-xl border border-white/10 bg-[#0B0B14]/70 px-4 py-3.5 sm:flex-row sm:items-center">
-            <p className="text-xs text-[#9CA3AF]">
+            <p className="text-xs text-[#B4B9C7]">
               ¿Buscas otra serie o edición distinta para{' '}
               <strong className="text-gray-200">“{outcome.parsed.rawQuery}”</strong>?
             </p>
@@ -1692,7 +1692,7 @@ export function SearchResultsSection({
                 <h2 className="text-base font-bold text-white">
                   No encontramos “{outcome.parsed.rawQuery}” en el catálogo verificado
                 </h2>
-                <p className="mt-1 text-xs leading-relaxed text-[#9CA3AF]">
+                <p className="mt-1 text-xs leading-relaxed text-[#B4B9C7]">
                   Prueba otro título de manga (ej. Hunter x Hunter, Naruto, Kaguya-sama, Berserk) o
                   usa los enlaces directos de abajo para buscarlo en todas las tiendas de{' '}
                   {regionCfg.label}.
@@ -1746,12 +1746,23 @@ export function SearchResultsSection({
             {externalLoading && (
               <div
                 role="status"
-                className="flex items-center gap-3 rounded-xl border border-white/10 bg-[#0B0B14]/75 p-5 text-sm text-gray-300"
+                className="space-y-4 rounded-xl border border-white/10 bg-[#0B0B14]/75 p-5 text-sm text-gray-300"
               >
-                <Loader2 className="h-5 w-5 animate-spin text-violet-400" aria-hidden="true" />
-                <span>
-                  Buscando sinopsis, ediciones y librerías para “{query}” en {regionCfg.label}...
-                </span>
+                <div className="flex items-center gap-3">
+                  <Loader2 className="h-5 w-5 animate-spin text-violet-400" aria-hidden="true" />
+                  <span>
+                    Buscando sinopsis, ediciones y librerías para “{query}” en {regionCfg.label}...
+                  </span>
+                </div>
+                <div className="flex flex-col gap-4 sm:flex-row" aria-hidden="true">
+                  <div className="animate-tenkai-shimmer h-36 w-24 shrink-0 rounded-xl border border-white/10" />
+                  <div className="flex-1 space-y-2.5 pt-1">
+                    <div className="animate-tenkai-shimmer h-4 w-48 rounded-md" />
+                    <div className="animate-tenkai-shimmer h-3 w-32 rounded-md" />
+                    <div className="animate-tenkai-shimmer h-3 w-full rounded-md" />
+                    <div className="animate-tenkai-shimmer h-3 w-4/5 rounded-md" />
+                  </div>
+                </div>
               </div>
             )}
 
