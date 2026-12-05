@@ -1,56 +1,84 @@
 import { getSupabaseClient, isSupabaseConfigured, supabaseConfig } from '../lib/supabase.js';
-import { buildStoreSearchUrl, getStoresForRegion } from '../data/stores';
 import {
-  buildGoogleBooksVolumesUrl,
-  isGoogleBooksRateLimited,
-  markGoogleBooksRateLimited,
-} from '../lib/googleBooks';
+  buildStoreSearchUrl,
+  findStoreDefinition,
+  getStoresForRegion,
+  StoreMedium,
+} from '../data/stores';
+import { RegionCode } from '../types/manga';
+
+export type PriceMedium = 'physical' | 'digital';
+export type PriceRegion = RegionCode;
+export type PriceCurrency = 'EUR' | 'MXN' | 'USD' | 'ARS' | 'COP' | 'CLP' | 'PEN';
+
+export const ALLOWED_PRICE_MEDIA: readonly PriceMedium[] = ['physical', 'digital'];
+export const ALLOWED_PRICE_REGIONS: readonly PriceRegion[] = ['ES', 'MX', 'LATAM'];
+export const ALLOWED_PRICE_CURRENCIES: readonly PriceCurrency[] = [
+  'EUR',
+  'MXN',
+  'USD',
+  'ARS',
+  'COP',
+  'CLP',
+  'PEN',
+];
 
 export interface MangaPriceRecord {
   id: string;
+  series_id: string;
+  series_title: string | null;
+  volume: number | null;
+  store_id: string;
+  medium: PriceMedium;
+  region: PriceRegion;
+  price: number;
+  currency: string;
+  shipping_cost: number | null;
+  in_stock: boolean | null;
+  product_url?: string;
+  verified_at: string;
+  updated_by: string | null;
+  previous_price: number | null;
+  // Campos de compatibilidad para vistas existentes
   manga_id: string;
   manga_slug?: string | null;
   volume_number?: number | null;
-  series_id?: string | null;
   store_name: string;
-  product_url: string;
-  buy_url?: string;
+  buy_url?: string | null;
   current_price: number;
-  previous_price: number | null;
-  currency: string;
-  in_stock: boolean | null;
   last_updated: string;
   updated_at?: string;
   is_google_fallback?: boolean;
 }
 
-export interface LivePricesResult {
-  prices: MangaPriceRecord[];
-  source: 'supabase' | 'google-books-fallback' | 'none';
+export interface AdminPriceUpsertInput {
+  series_id: string;
+  series_title: string;
+  volume: number | null;
+  store_id: string;
+  medium: PriceMedium;
+  region: PriceRegion;
+  price: number;
+  currency: PriceCurrency;
+  shipping_cost: number | null;
+  in_stock: boolean | null;
+  product_url: string | null;
+  verified_at?: string;
 }
 
-const GOOGLE_PRICE_CACHE_PREFIX = 'tenkai_gb_price_v2:';
-const GOOGLE_PRICE_TTL_MS = 60 * 60 * 1000; // 60 minutos
-const GOOGLE_PRICE_MISS_TTL_MS = 15 * 60 * 1000; // 15 minutos para resultados vacíos
-const SUPABASE_PRICE_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutos en memoria por clave
-const MAX_GOOGLE_PRICE_CONCURRENCY = 2;
-const SUPABASE_BATCH_WINDOW_MS = 25;
-const SUPABASE_BATCH_CHUNK_SIZE = 100;
+export interface LivePricesResult {
+  prices: MangaPriceRecord[];
+  source: 'supabase' | 'none';
+}
 
-let activePriceRequests = 0;
-const priceQueue: Array<() => void> = [];
-const inFlightGooglePrices = new Map<string, Promise<MangaPriceRecord[]>>();
+const SUPABASE_PRICE_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutos en memoria por serie
 
 interface CachedSupabaseBucket {
   rows: MangaPriceRecord[];
   fetchedAt: number;
 }
 
-const supabasePricesByKey = new Map<string, CachedSupabaseBucket>();
 const supabasePricesBySeriesId = new Map<string, CachedSupabaseBucket>();
-const pendingBatchKeys = new Set<string>();
-let pendingBatchWaiters: Array<() => void> = [];
-let batchFlushTimer: ReturnType<typeof globalThis.setTimeout> | null = null;
 const inFlightSeriesBatches = new Map<string, Promise<Record<string, MangaPriceRecord[]>>>();
 
 export function getSeriesTitleSlug(seriesTitle: string): string {
@@ -64,31 +92,12 @@ export function getSeriesTitleSlug(seriesTitle: string): string {
     .replace(/^-+|-+$/g, '');
 }
 
-function runInPriceQueue<T>(task: () => Promise<T>): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const exec = () => {
-      activePriceRequests += 1;
-      task()
-        .then(resolve, reject)
-        .finally(() => {
-          activePriceRequests = Math.max(0, activePriceRequests - 1);
-          const next = priceQueue.shift();
-          if (next) next();
-        });
-    };
-
-    if (activePriceRequests < MAX_GOOGLE_PRICE_CONCURRENCY) {
-      exec();
-    } else {
-      priceQueue.push(exec);
-    }
-  });
-}
-
 export function sanitizeHttpUrl(rawUrl: string | null | undefined): string | null {
   if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
   try {
-    const parsed = new URL(rawUrl.trim());
+    const parsed = new URL(trimmed);
     if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
       return parsed.toString();
     }
@@ -122,38 +131,40 @@ export function calculatePriceDrop(
 }
 
 export function formatRelativeHours(isoTimestamp: string | null | undefined): string {
-  if (!isoTimestamp) return 'Actualizado recientemente';
+  if (!isoTimestamp) return 'Verificado recientemente';
   const ts = Date.parse(isoTimestamp);
-  if (!Number.isFinite(ts)) return 'Actualizado recientemente';
+  if (!Number.isFinite(ts)) return 'Verificado recientemente';
 
   const diffMs = Math.max(0, Date.now() - ts);
-  const diffHours = Math.floor(diffMs / (1000 * 60 * 60));
-
-  if (diffHours < 1) return 'Actualizado hace menos de 1 hora';
-  if (diffHours === 1) return 'Actualizado hace 1 hora';
-  if (diffHours < 24) return `Actualizado hace ${diffHours} horas`;
-
-  const diffDays = Math.floor(diffHours / 24);
-  return diffDays === 1 ? 'Actualizado hace 1 día' : `Actualizado hace ${diffDays} días`;
+  const diffDays = Math.floor(diffMs / (1000 * 60 * 60 * 24));
+  if (diffDays === 0) return 'Verificado hace 0 días';
+  if (diffDays === 1) return 'Verificado hace 1 día';
+  return `Verificado hace ${diffDays} días`;
 }
 
-export function formatCurrencyPrice(amount: number, currency = 'USD'): string {
-  const safeCurrency = (currency || 'USD').toUpperCase();
+export function formatCurrencyPrice(amount: number, currency = 'EUR'): string {
+  const safeCurrency = (currency || 'EUR').toUpperCase();
   try {
-    return new Intl.NumberFormat('es-ES', {
+    const formatted = new Intl.NumberFormat('es-ES', {
       style: 'currency',
       currency: safeCurrency,
       minimumFractionDigits: 2,
       maximumFractionDigits: 2,
     }).format(amount);
+    return formatted.toUpperCase().includes(safeCurrency)
+      ? formatted
+      : `${formatted} ${safeCurrency}`;
   } catch {
     return `${amount.toFixed(2)} ${safeCurrency}`;
   }
 }
 
-function isSupabaseBucketFresh(key: string): boolean {
-  const bucket = supabasePricesByKey.get(key);
-  return Boolean(bucket && Date.now() - bucket.fetchedAt < SUPABASE_PRICE_CACHE_TTL_MS);
+export function invalidateSeriesPricesCache(seriesId?: string): void {
+  if (seriesId) {
+    supabasePricesBySeriesId.delete(seriesId);
+  } else {
+    supabasePricesBySeriesId.clear();
+  }
 }
 
 function getSupabaseRestHeaders(): Record<string, string> {
@@ -169,95 +180,17 @@ function encodePostgrestInList(values: string[]): string {
   return `(${escaped.join(',')})`;
 }
 
-async function flushSupabaseBatch(): Promise<void> {
-  const keysToFetch = Array.from(pendingBatchKeys);
-  const waiters = pendingBatchWaiters;
-  pendingBatchKeys.clear();
-  pendingBatchWaiters = [];
-  batchFlushTimer = null;
-
-  if (!isSupabaseConfigured || !supabaseConfig.url || keysToFetch.length === 0) {
-    for (const resolve of waiters) resolve();
-    return;
-  }
-
-  const flushTask = (async () => {
-    const now = Date.now();
-    try {
-      for (let i = 0; i < keysToFetch.length; i += SUPABASE_BATCH_CHUNK_SIZE) {
-        const chunk = keysToFetch.slice(i, i + SUPABASE_BATCH_CHUNK_SIZE);
-        const params = new URLSearchParams({
-          select: '*',
-          manga_id: `in.${encodePostgrestInList(chunk)}`,
-          order: 'current_price.asc',
-        });
-        let res = await fetch(`${supabaseConfig.url}/rest/v1/manga_prices?${params.toString()}`, {
-          headers: getSupabaseRestHeaders(),
-        });
-
-        if (res.status === 400) {
-          const slugParams = new URLSearchParams({
-            select: '*',
-            manga_slug: `in.${encodePostgrestInList(chunk)}`,
-            order: 'current_price.asc',
-          });
-          res = await fetch(`${supabaseConfig.url}/rest/v1/manga_prices?${slugParams.toString()}`, {
-            headers: getSupabaseRestHeaders(),
-          });
-        }
-        if (!res.ok) continue;
-
-        const data = (await res.json()) as Array<Record<string, unknown>>;
-
-        const grouped = new Map<string, MangaPriceRecord[]>();
-        for (const k of chunk) grouped.set(k, []);
-
-        if (Array.isArray(data)) {
-          for (const rawRow of data) {
-            const record = normalizePriceRow(rawRow);
-            if (!record) continue;
-
-            const bucketKey = grouped.has(record.manga_id)
-              ? record.manga_id
-              : record.manga_slug && grouped.has(record.manga_slug)
-                ? record.manga_slug
-                : record.manga_id;
-            const list = grouped.get(bucketKey) || [];
-            list.push(record);
-            grouped.set(bucketKey, list);
-          }
-        }
-
-        for (const [k, rows] of grouped.entries()) {
-          rows.sort((a, b) => a.current_price - b.current_price);
-          supabasePricesByKey.set(k, { rows, fetchedAt: now });
-        }
-      }
-    } catch {
-      // Fallback limpio a Google Books si la tabla aún no existe o hay fallo de red
-    } finally {
-      for (const resolve of waiters) resolve();
-    }
-  })();
-
-  await flushTask;
-}
-
 function isSeriesBucketFresh(seriesId: string): boolean {
   const bucket = supabasePricesBySeriesId.get(seriesId);
   return Boolean(bucket && Date.now() - bucket.fetchedAt < SUPABASE_PRICE_CACHE_TTL_MS);
 }
 
-function deriveSeriesIdFromRow(row: {
-  manga_slug?: unknown;
-  series_id?: unknown;
-  manga_id?: unknown;
-}): string {
-  if (typeof row.manga_slug === 'string' && row.manga_slug.trim()) {
-    return row.manga_slug.trim();
-  }
+function deriveSeriesIdFromRow(row: Record<string, unknown>): string {
   if (typeof row.series_id === 'string' && row.series_id.trim()) {
     return row.series_id.trim();
+  }
+  if (typeof row.manga_slug === 'string' && row.manga_slug.trim()) {
+    return row.manga_slug.trim();
   }
   const mid = String(row.manga_id || '').trim();
   if (/^catalog-\d+$/.test(mid)) return mid;
@@ -265,61 +198,136 @@ function deriveSeriesIdFromRow(row: {
   return stripped || mid;
 }
 
-function parseRowVolumeNumber(row: Record<string, unknown>): number | null {
-  if (typeof row.volume_number === 'number' && Number.isFinite(row.volume_number)) {
-    return Math.max(0, Math.floor(row.volume_number));
+function parseRowVolume(row: Record<string, unknown>): number | null {
+  if (row.volume === null) return null;
+  if (typeof row.volume === 'number' && Number.isFinite(row.volume)) {
+    return Math.max(0, Math.floor(row.volume));
   }
-  const parsed = Number(row.volume_number);
-  if (row.volume_number !== null && row.volume_number !== undefined && Number.isFinite(parsed)) {
-    return Math.max(0, Math.floor(parsed));
+  if (typeof row.volume === 'string' && row.volume.trim() !== '') {
+    const parsedVol = Number(row.volume);
+    if (Number.isFinite(parsedVol)) return Math.max(0, Math.floor(parsedVol));
   }
-  const mid = typeof row.manga_id === 'string' ? row.manga_id.trim() : '';
-  const match = mid.match(/-(\d+)$/);
-  return match ? Number(match[1]) : null;
+
+  // Respaldo solo si no existe la columna nueva `volume`
+  if (!('volume' in row)) {
+    if (typeof row.volume_number === 'number' && Number.isFinite(row.volume_number)) {
+      return Math.max(0, Math.floor(row.volume_number));
+    }
+    const mid = typeof row.manga_id === 'string' ? row.manga_id.trim() : '';
+    const match = mid.match(/-(\d+)$/);
+    return match ? Number(match[1]) : null;
+  }
+
+  return null;
+}
+
+function inferRegionFromCurrencyOrStore(currency: string, storeId: string): PriceRegion {
+  if (currency === 'EUR' || storeId.endsWith('-es') || storeId === 'casa-del-libro' || storeId === 'norma-comics') {
+    return 'ES';
+  }
+  if (currency === 'MXN' || storeId.endsWith('-mx') || storeId === 'mercado-libre') {
+    return 'MX';
+  }
+  return 'LATAM';
 }
 
 function normalizePriceRow(row: Record<string, unknown>): MangaPriceRecord | null {
-  const rawUrl =
-    typeof row.buy_url === 'string' && row.buy_url.trim()
-      ? row.buy_url
-      : typeof row.product_url === 'string'
-        ? row.product_url
-        : null;
-  const safeUrl = sanitizeHttpUrl(rawUrl);
-  const currentPrice = Number(row.current_price);
+  const rawPrice = row.price ?? row.current_price;
+  const priceNum = Number(rawPrice);
+  if (!Number.isFinite(priceNum) || priceNum < 0) return null;
+
   const prevRaw =
-    row.previous_price !== null && row.previous_price !== undefined
+    row.previous_price !== null && row.previous_price !== undefined && row.previous_price !== ''
       ? Number(row.previous_price)
       : null;
-  if (!safeUrl || !Number.isFinite(currentPrice)) return null;
 
-  const derivedSlug = deriveSeriesIdFromRow(row);
-  const volNum = parseRowVolumeNumber(row);
+  const shippingRaw =
+    row.shipping_cost !== null && row.shipping_cost !== undefined && row.shipping_cost !== ''
+      ? Number(row.shipping_cost)
+      : null;
+
+  const rawUrl =
+    typeof row.product_url === 'string' && row.product_url.trim()
+      ? row.product_url
+      : typeof row.buy_url === 'string' && row.buy_url.trim()
+        ? row.buy_url
+        : null;
+  const safeUrl = sanitizeHttpUrl(rawUrl);
+
+  const seriesId = deriveSeriesIdFromRow(row);
+  if (!seriesId) return null;
+
+  const volNum = parseRowVolume(row);
+  const currency = String(row.currency || 'EUR').trim().toUpperCase();
+
+  const rawStoreId = typeof row.store_id === 'string' ? row.store_id.trim() : '';
+  const rawStoreName = typeof row.store_name === 'string' ? row.store_name.trim() : '';
+  const regionCandidate =
+    row.region === 'ES' || row.region === 'MX' || row.region === 'LATAM'
+      ? row.region
+      : inferRegionFromCurrencyOrStore(currency, rawStoreId);
+
+  const matchedStore = findStoreDefinition(rawStoreId || rawStoreName, regionCandidate);
+  const storeId = rawStoreId || matchedStore?.id || 'amazon-es';
+  const storeName = matchedStore?.name || rawStoreName || storeId;
+
+  const medium: PriceMedium =
+    row.medium === 'digital' || row.medium === 'physical'
+      ? row.medium
+      : matchedStore?.medium === 'digital'
+        ? 'digital'
+        : 'physical';
+
+  const verifiedAt = String(
+    row.verified_at || row.updated_at || row.last_updated || new Date().toISOString()
+  );
+
   const fallbackMangaId =
     typeof row.manga_id === 'string' && row.manga_id.trim()
       ? row.manga_id.trim()
       : volNum !== null
-        ? `${derivedSlug}-${volNum}`
-        : derivedSlug;
-  const timestamp = String(row.updated_at || row.last_updated || new Date().toISOString());
+        ? `${seriesId}-${volNum}`
+        : seriesId;
 
   return {
-    id: String(row.id),
-    manga_id: fallbackMangaId,
-    manga_slug: derivedSlug || null,
-    volume_number: volNum,
-    series_id: derivedSlug,
-    store_name: String(row.store_name),
-    product_url: safeUrl,
-    buy_url: safeUrl,
-    current_price: currentPrice,
-    previous_price: prevRaw !== null && Number.isFinite(prevRaw) ? prevRaw : null,
-    currency: String(row.currency || 'USD').toUpperCase(),
+    id: String(row.id || `${seriesId}-${volNum ?? 'all'}-${storeId}-${medium}-${regionCandidate}`),
+    series_id: seriesId,
+    series_title: typeof row.series_title === 'string' ? row.series_title : null,
+    volume: volNum,
+    store_id: storeId,
+    medium,
+    region: regionCandidate,
+    price: priceNum,
+    currency,
+    shipping_cost:
+      shippingRaw !== null && Number.isFinite(shippingRaw) && shippingRaw >= 0
+        ? shippingRaw
+        : null,
     in_stock: typeof row.in_stock === 'boolean' ? row.in_stock : null,
-    last_updated: timestamp,
-    updated_at: timestamp,
+    product_url: safeUrl || undefined,
+    verified_at: verifiedAt,
+    updated_by: typeof row.updated_by === 'string' ? row.updated_by : null,
+    previous_price:
+      prevRaw !== null && Number.isFinite(prevRaw) && prevRaw >= 0 ? prevRaw : null,
+    // Alias de compatibilidad
+    manga_id: fallbackMangaId,
+    manga_slug: seriesId,
+    volume_number: volNum,
+    store_name: storeName,
+    buy_url: safeUrl,
+    current_price: priceNum,
+    last_updated: verifiedAt,
+    updated_at: verifiedAt,
     is_google_fallback: false,
   };
+}
+
+function sortRecordsByTotalAsc(rows: MangaPriceRecord[]): MangaPriceRecord[] {
+  return [...rows].sort((a, b) => {
+    const totalA = a.price + (a.shipping_cost ?? 0);
+    const totalB = b.price + (b.shipping_cost ?? 0);
+    return totalA - totalB;
+  });
 }
 
 function indexBatchRows(
@@ -328,7 +336,6 @@ function indexBatchRows(
 ): Record<string, MangaPriceRecord[]> {
   const now = Date.now();
   const bySeries = new Map<string, Map<string, MangaPriceRecord>>();
-  const byMangaId = new Map<string, Map<string, MangaPriceRecord>>();
 
   for (const sid of requestedSeriesIds) {
     bySeries.set(sid, new Map());
@@ -338,15 +345,10 @@ function indexBatchRows(
     const record = normalizePriceRow(raw);
     if (!record) continue;
 
-    if (!byMangaId.has(record.manga_id)) {
-      byMangaId.set(record.manga_id, new Map());
-    }
-    byMangaId.get(record.manga_id)!.set(record.id, record);
-
-    const rowSeriesId = record.series_id || '';
     for (const sid of requestedSeriesIds) {
       if (
-        rowSeriesId === sid ||
+        record.series_id === sid ||
+        record.manga_slug === sid ||
         record.manga_id === sid ||
         record.manga_id.startsWith(`${sid}-`)
       ) {
@@ -357,25 +359,18 @@ function indexBatchRows(
 
   const output: Record<string, MangaPriceRecord[]> = {};
   for (const sid of requestedSeriesIds) {
-    const rows = Array.from(bySeries.get(sid)?.values() || []).sort(
-      (a, b) => a.current_price - b.current_price
-    );
+    const rows = sortRecordsByTotalAsc(Array.from(bySeries.get(sid)?.values() || []));
     supabasePricesBySeriesId.set(sid, { rows, fetchedAt: now });
     output[sid] = rows;
-  }
-
-  for (const [mid, map] of byMangaId.entries()) {
-    const rows = Array.from(map.values()).sort((a, b) => a.current_price - b.current_price);
-    supabasePricesByKey.set(mid, { rows, fetchedAt: now });
   }
 
   return output;
 }
 
 /**
- * Consulta precios en lote en Supabase por `series_id` en una única llamada RPC
- * (`get_manga_prices_by_series_ids`), con respaldo automático en una única consulta `.or()`
- * si la función RPC aún no fue creada en el proyecto de Supabase.
+ * Lee los precios reales de `manga_prices` en Supabase por `series_id` en una única
+ * consulta de red y los guarda en caché en memoria. Si Supabase no está configurado o
+ * falla, devuelve silencio limpio sin errores visibles ni datos inventados.
  */
 export async function fetchMangaPricesBySeriesIds(
   seriesIds: string[],
@@ -412,67 +407,23 @@ export async function fetchMangaPricesBySeriesIds(
   if (!batchPromise) {
     batchPromise = (async () => {
       try {
-        let rows: Array<Record<string, unknown>> = [];
+        const params = new URLSearchParams({
+          select: '*',
+          series_id: `in.${encodePostgrestInList(missingIds)}`,
+        });
 
-        const rpcRes = await fetch(
-          `${supabaseConfig.url}/rest/v1/rpc/get_manga_prices_by_series_ids`,
-          {
-            method: 'POST',
-            headers: getSupabaseRestHeaders(),
-            body: JSON.stringify({ p_series_ids: missingIds }),
-          }
-        );
+        const res = await fetch(`${supabaseConfig.url}/rest/v1/manga_prices?${params.toString()}`, {
+          headers: getSupabaseRestHeaders(),
+        });
 
-        if (rpcRes.ok) {
-          const rpcData = await rpcRes.json().catch(() => null);
-          if (Array.isArray(rpcData)) {
-            rows = rpcData as Array<Record<string, unknown>>;
-          }
-        } else {
-          const slugParams = new URLSearchParams({
-            select: '*',
-            manga_slug: `in.${encodePostgrestInList(missingIds)}`,
-            order: 'current_price.asc',
-          });
-          const slugRes = await fetch(
-            `${supabaseConfig.url}/rest/v1/manga_prices?${slugParams.toString()}`,
-            { headers: getSupabaseRestHeaders() }
-          );
-          if (slugRes.ok) {
-            const slugData = await slugRes.json().catch(() => null);
-            if (Array.isArray(slugData)) {
-              rows = slugData as Array<Record<string, unknown>>;
-            }
-          } else {
-            const safeFilters = missingIds
-              .map((sid) => sid.replace(/[^a-zA-Z0-9_-]/g, ''))
-              .filter(Boolean);
-
-            if (safeFilters.length > 0) {
-              const orClause = safeFilters
-                .flatMap((sid) => [`manga_id.eq.${sid}`, `manga_id.like.${sid}-%`])
-                .join(',');
-              const params = new URLSearchParams({
-                select: '*',
-                or: `(${orClause})`,
-                order: 'current_price.asc',
-              });
-              const fallbackRes = await fetch(
-                `${supabaseConfig.url}/rest/v1/manga_prices?${params.toString()}`,
-                { headers: getSupabaseRestHeaders() }
-              );
-              if (fallbackRes.ok) {
-                const fbData = await fallbackRes.json().catch(() => null);
-                if (Array.isArray(fbData)) {
-                  rows = fbData as Array<Record<string, unknown>>;
-                }
-              }
-            }
-          }
+        if (!res.ok) {
+          return indexBatchRows(missingIds, []);
         }
 
-        return indexBatchRows(missingIds, rows);
+        const data = (await res.json().catch(() => null)) as Array<Record<string, unknown>> | null;
+        return indexBatchRows(missingIds, Array.isArray(data) ? data : []);
       } catch {
+        // Silencio limpio en página pública si hay error de red o tabla no configurada
         const empty: Record<string, MangaPriceRecord[]> = {};
         for (const sid of missingIds) empty[sid] = [];
         return empty;
@@ -511,405 +462,48 @@ export async function fetchMangaPricesBySeriesIds(
 }
 
 /**
- * Filtra localmente precios de un lote por `series_id` para un tomo o clave específica.
+ * Filtra localmente precios cacheados de una serie para un tomo concreto (o `null` para serie/pack).
  */
 export function resolveVolumePricesFromSeriesRows(
   seriesRows: MangaPriceRecord[],
-  keys: string[],
+  _keys: string[],
   volumeNumber?: number | null
 ): MangaPriceRecord[] {
   if (!seriesRows || seriesRows.length === 0) return [];
-  const keySet = new Set(keys.map((k) => (k || '').trim()).filter(Boolean));
-  const exact = seriesRows.filter((row) => keySet.has(row.manga_id));
-  if (exact.length > 0) {
-    return [...exact].sort((a, b) => a.current_price - b.current_price);
+
+  if (volumeNumber === null) {
+    return sortRecordsByTotalAsc(seriesRows.filter((row) => row.volume === null));
   }
+
   if (typeof volumeNumber === 'number' && volumeNumber >= 0) {
-    const suffix = `-${volumeNumber}`;
-    const byVolumeOrSuffix = seriesRows.filter(
-      (row) =>
-        row.volume_number === volumeNumber ||
-        row.manga_id.endsWith(suffix) ||
-        (volumeNumber === 1 && /^catalog-\d+$/.test(row.manga_id))
-    );
-    if (byVolumeOrSuffix.length > 0) {
-      return [...byVolumeOrSuffix].sort((a, b) => a.current_price - b.current_price);
-    }
+    return sortRecordsByTotalAsc(seriesRows.filter((row) => row.volume === volumeNumber));
   }
+
   return [];
 }
 
 /**
- * Consulta directa de `manga_prices` usando el cliente oficial de Supabase
- * filtrando por `manga_slug` (o identificadores equivalentes) y ordenando por `current_price` ascendente.
- */
-export async function fetchStorePricesByMangaSlug(options: {
-  mangaSlug: string;
-  volumeNumber?: number | null;
-  fallbackSlugs?: string[];
-  signal?: AbortSignal;
-}): Promise<MangaPriceRecord[]> {
-  const { mangaSlug, volumeNumber = null, fallbackSlugs = [], signal } = options;
-  if (!isSupabaseConfigured) return [];
-
-  if (signal?.aborted) {
-    throw new DOMException('Aborted', 'AbortError');
-  }
-
-  const candidates = Array.from(
-    new Set([mangaSlug, ...fallbackSlugs].map((s) => (s || '').trim()).filter(Boolean))
-  );
-  if (candidates.length === 0) return [];
-
-  const supabase = await getSupabaseClient();
-  if (!supabase || signal?.aborted) return [];
-
-  let rawRows: Array<Record<string, unknown>> = [];
-
-  // 1. Consulta principal sobre `manga_slug` ordenada por `current_price` ascendente
-  const slugQuery = supabase
-    .from('manga_prices')
-    .select('*')
-    .in('manga_slug', candidates)
-    .order('current_price', { ascending: true });
-
-  const slugRes = await slugQuery;
-  if (!slugRes.error && Array.isArray(slugRes.data)) {
-    rawRows = slugRes.data as Array<Record<string, unknown>>;
-  }
-
-  // 2. Respaldo compatible si la tabla existente usa `series_id` o `manga_id`
-  if (rawRows.length === 0) {
-    const idCandidates = Array.from(
-      new Set([
-        ...candidates,
-        ...(volumeNumber !== null ? candidates.map((c) => `${c}-${volumeNumber}`) : []),
-      ])
-    );
-    const idRes = await supabase
-      .from('manga_prices')
-      .select('*')
-      .in('manga_id', idCandidates)
-      .order('current_price', { ascending: true });
-
-    if (!idRes.error && Array.isArray(idRes.data)) {
-      rawRows = idRes.data as Array<Record<string, unknown>>;
-    }
-  }
-
-  if (signal?.aborted) {
-    throw new DOMException('Aborted', 'AbortError');
-  }
-
-  const normalized = rawRows
-    .map(normalizePriceRow)
-    .filter((r): r is MangaPriceRecord => r !== null)
-    .sort((a, b) => a.current_price - b.current_price);
-
-  if (volumeNumber === null || normalized.length === 0) {
-    return normalized;
-  }
-
-  const matchingVol = normalized.filter(
-    (r) =>
-      r.volume_number === volumeNumber ||
-      r.manga_id.endsWith(`-${volumeNumber}`)
-  );
-  return matchingVol;
-}
-
-const PRICE_STALE_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 horas
-const ON_DEMAND_SYNC_COOLDOWN_MS = 10 * 60 * 1000; // 10 minutos por sesión/clave
-const ON_DEMAND_TIMEOUT_MS = 12_000;
-
-const onDemandSyncInFlight = new Map<string, Promise<boolean>>();
-const onDemandSyncLastAttemptAt = new Map<string, number>();
-
-export function isPriceRecordsStale(
-  rows: MangaPriceRecord[],
-  maxAgeHours = 24
-): boolean {
-  if (!Array.isArray(rows) || rows.length === 0) return true;
-
-  let newestTs = 0;
-  for (const row of rows) {
-    const rawTs = row.updated_at || row.last_updated;
-    const parsed = rawTs ? Date.parse(rawTs) : NaN;
-    if (Number.isFinite(parsed) && parsed > newestTs) {
-      newestTs = parsed;
-    }
-  }
-
-  if (newestTs <= 0) return true;
-  const maxAgeMs = maxAgeHours === 24 ? PRICE_STALE_MAX_AGE_MS : maxAgeHours * 60 * 60 * 1000;
-  return Date.now() - newestTs > maxAgeMs;
-}
-
-export function shouldAttemptOnDemandPriceSync(
-  slug: string,
-  volumeNumber: number | null | undefined = 1
-): boolean {
-  if (!isSupabaseConfigured) return false;
-  const cleanSlug = (slug || '').trim().toLowerCase();
-  if (!cleanSlug) return false;
-  const vol = typeof volumeNumber === 'number' && volumeNumber >= 0 ? volumeNumber : 1;
-  const key = `${cleanSlug}::${vol}`;
-  const lastAttempt = onDemandSyncLastAttemptAt.get(key);
-  if (lastAttempt && Date.now() - lastAttempt < ON_DEMAND_SYNC_COOLDOWN_MS) {
-    return false;
-  }
-  return true;
-}
-
-/**
- * Llama automáticamente a la Edge Function `update-manga-prices` en modo individual
- * cuando un manga no tiene precios en Supabase o su `updated_at` supera las 24 horas.
- * Maneja errores y timeouts de forma silenciosa para no congelar la interfaz.
- */
-export async function triggerOnDemandPriceUpdate(options: {
-  slug: string;
-  title: string;
-  volumeNumber?: number | null;
-  region?: 'ES' | 'MX' | 'LATAM';
-  fallbackSlugs?: string[];
-  signal?: AbortSignal;
-}): Promise<boolean> {
-  if (!isSupabaseConfigured) return false;
-
-  const cleanSlug = getSeriesTitleSlug(options.slug || options.title);
-  const cleanTitle = (options.title || '').replace(/\s*\([^)]*\)/g, '').trim() || options.title;
-  const vol =
-    typeof options.volumeNumber === 'number' && Number.isFinite(options.volumeNumber) && options.volumeNumber >= 0
-      ? Math.floor(options.volumeNumber)
-      : 1;
-
-  if (!cleanSlug || !cleanTitle || options.signal?.aborted) return false;
-
-  const dedupeKey = `${cleanSlug}::${vol}`;
-  const lastAttempt = onDemandSyncLastAttemptAt.get(dedupeKey);
-  if (lastAttempt && Date.now() - lastAttempt < ON_DEMAND_SYNC_COOLDOWN_MS) {
-    return false;
-  }
-
-  const existingPromise = onDemandSyncInFlight.get(dedupeKey);
-  if (existingPromise) {
-    return existingPromise;
-  }
-
-  const syncTask = (async (): Promise<boolean> => {
-    onDemandSyncLastAttemptAt.set(dedupeKey, Date.now());
-    try {
-      const supabase = await getSupabaseClient();
-      if (!supabase || options.signal?.aborted) return false;
-
-      let timeoutId: ReturnType<typeof globalThis.setTimeout> | null = null;
-      const invokePromise = supabase.functions
-        .invoke('update-manga-prices', {
-          body: {
-            slug: cleanSlug,
-            title: cleanTitle,
-            volume_number: vol,
-            ...(options.region ? { region: options.region } : {}),
-          },
-        })
-        .catch(() => ({ data: null, error: new Error('invoke_failed') }));
-
-      const timeoutPromise = new Promise<{ data: null; error: Error }>((resolve) => {
-        timeoutId = globalThis.setTimeout(() => {
-          resolve({ data: null, error: new Error('timeout') });
-        }, ON_DEMAND_TIMEOUT_MS);
-      });
-
-      const result = await Promise.race([invokePromise, timeoutPromise]);
-      if (timeoutId !== null) {
-        globalThis.clearTimeout(timeoutId);
-      }
-
-      if (options.signal?.aborted || result.error) {
-        return false;
-      }
-
-      const payload = result.data as { ok?: boolean; upsertedOffers?: number } | null;
-      const updated = Boolean(payload?.ok);
-      if (updated) {
-        supabasePricesByKey.delete(cleanSlug);
-        supabasePricesByKey.delete(`${cleanSlug}-${vol}`);
-        supabasePricesBySeriesId.delete(cleanSlug);
-        for (const fb of options.fallbackSlugs || []) {
-          if (!fb) continue;
-          supabasePricesByKey.delete(fb);
-          supabasePricesBySeriesId.delete(fb);
-        }
-      }
-      return updated && (payload?.upsertedOffers ?? 0) > 0;
-    } catch {
-      return false;
-    }
-  })().finally(() => {
-    onDemandSyncInFlight.delete(dedupeKey);
-  });
-
-  onDemandSyncInFlight.set(dedupeKey, syncTask);
-  return syncTask;
-}
-
-/**
- * Precarga en un solo lote Supabase los precios de múltiples mangas visibles simultáneamente.
+ * Precarga precios en lote desde `manga_prices` a partir de claves de serie/catálogo.
  */
 export async function prefetchMangaPricesBatch(
   keys: string[],
   signal?: AbortSignal
 ): Promise<void> {
   if (!isSupabaseConfigured || keys.length === 0) return;
-
-  const missingKeys = Array.from(
-    new Set(keys.map((k) => (k || '').trim()).filter((k) => k && !isSupabaseBucketFresh(k)))
+  const seriesIds = Array.from(
+    new Set(
+      keys
+        .map((k) => (k || '').trim())
+        .filter((k) => Boolean(k) && (k.startsWith('catalog-') || !/^\d+$/.test(k)))
+    )
   );
-  if (missingKeys.length === 0) return;
-
-  if (signal?.aborted) {
-    throw new DOMException('Aborted', 'AbortError');
-  }
-
-  for (const key of missingKeys) {
-    pendingBatchKeys.add(key);
-  }
-
-  await new Promise<void>((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new DOMException('Aborted', 'AbortError'));
-      return;
-    }
-
-    const onAbort = () => {
-      reject(new DOMException('Aborted', 'AbortError'));
-    };
-    signal?.addEventListener('abort', onAbort, { once: true });
-
-    pendingBatchWaiters.push(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    });
-
-    if (!batchFlushTimer) {
-      batchFlushTimer = globalThis.setTimeout(() => {
-        void flushSupabaseBatch();
-      }, SUPABASE_BATCH_WINDOW_MS);
-    }
-  });
-}
-
-function readGooglePriceCache(cacheKey: string): MangaPriceRecord[] | null {
-  try {
-    const raw = localStorage.getItem(`${GOOGLE_PRICE_CACHE_PREFIX}${cacheKey}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as { timestamp?: number; prices?: MangaPriceRecord[] };
-    if (!parsed?.timestamp || !Array.isArray(parsed.prices)) return null;
-    const ttl = parsed.prices.length > 0 ? GOOGLE_PRICE_TTL_MS : GOOGLE_PRICE_MISS_TTL_MS;
-    if (Date.now() - parsed.timestamp < ttl) {
-      return parsed.prices;
-    }
-  } catch {
-    // Ignorar errores de almacenamiento
-  }
-  return null;
-}
-
-function writeGooglePriceCache(cacheKey: string, prices: MangaPriceRecord[]): void {
-  try {
-    localStorage.setItem(
-      `${GOOGLE_PRICE_CACHE_PREFIX}${cacheKey}`,
-      JSON.stringify({ timestamp: Date.now(), prices })
-    );
-  } catch {
-    // Ignorar errores de cuota
-  }
-}
-
-async function fetchGoogleBooksPriceFallback(
-  mangaKey: string,
-  isbn?: string | null,
-  fallbackQuery?: string | null,
-  signal?: AbortSignal
-): Promise<MangaPriceRecord[]> {
-  const cleanIsbn = isbn ? isbn.replace(/[^0-9Xx]/g, '') : '';
-  const query = cleanIsbn ? `isbn:${cleanIsbn}` : (fallbackQuery || '').trim();
-  if (!query) return [];
-
-  const cacheKey = cleanIsbn || query.toLowerCase();
-  const cached = readGooglePriceCache(cacheKey);
-  if (cached) return cached;
-
-  if (isGoogleBooksRateLimited()) return [];
-
-  const existing = inFlightGooglePrices.get(cacheKey);
-  if (existing) return existing;
-
-  const promise = runInPriceQueue(async () => {
-    if (isGoogleBooksRateLimited()) return [];
-
-    try {
-      const url = buildGoogleBooksVolumesUrl({
-        q: query,
-        maxResults: '5',
-      });
-      const res = await fetch(url, { signal });
-      if (res.status === 429 || res.status === 403) {
-        markGoogleBooksRateLimited();
-        return [];
-      }
-      if (!res.ok) return [];
-
-      const json = (await res.json()) as { items?: Array<any> };
-      const items = json?.items || [];
-      const results: MangaPriceRecord[] = [];
-
-      for (const item of items) {
-        const saleInfo = item?.saleInfo;
-        const priceObj = saleInfo?.retailPrice || saleInfo?.listPrice;
-        const buyLink = sanitizeHttpUrl(saleInfo?.buyLink || item?.volumeInfo?.infoLink);
-
-        if (
-          priceObj &&
-          typeof priceObj.amount === 'number' &&
-          priceObj.amount > 0 &&
-          buyLink
-        ) {
-          results.push({
-            id: `gb-${item.id || mangaKey}`,
-            manga_id: mangaKey,
-            store_name: 'Google Play Books',
-            product_url: buyLink,
-            current_price: Number(priceObj.amount.toFixed(2)),
-            previous_price: null,
-            currency: String(priceObj.currencyCode || 'USD').toUpperCase(),
-            in_stock:
-              saleInfo?.saleability === 'FOR_SALE' || saleInfo?.saleability === 'FREE',
-            last_updated: new Date().toISOString(),
-            is_google_fallback: true,
-          });
-          break;
-        }
-      }
-
-      writeGooglePriceCache(cacheKey, results);
-      return results;
-    } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') throw err;
-      return [];
-    }
-  }).finally(() => {
-    inFlightGooglePrices.delete(cacheKey);
-  });
-
-  inFlightGooglePrices.set(cacheKey, promise);
-  return promise;
+  if (seriesIds.length === 0) return;
+  await fetchMangaPricesBySeriesIds(seriesIds, signal);
 }
 
 /**
- * Consulta precios reales de `manga_prices` en Supabase agrupando múltiples tarjetas
- * visibles en un único lote `.in('manga_id', ...)`. Si no hay registros en Supabase,
- * hace fallback automático a Google Books API.
+ * Obtiene precios reales guardados en Supabase para una serie/tomo sin inventar ni rellenar
+ * datos de ejemplo cuando no existen registros.
  */
 export async function fetchLiveMangaPrices(options: {
   keys: string[];
@@ -920,71 +514,26 @@ export async function fetchLiveMangaPrices(options: {
   skipGoogleFallback?: boolean;
   signal?: AbortSignal;
 }): Promise<LivePricesResult> {
-  const {
-    keys,
-    seriesId = null,
-    volumeNumber = null,
-    isbn = null,
-    fallbackQuery = null,
-    skipGoogleFallback = false,
-    signal,
-  } = options;
-  const cleanKeys = Array.from(
-    new Set(
-      [...keys, isbn ? isbn.replace(/[^0-9Xx]/g, '') : '']
-        .map((k) => (k || '').trim())
-        .filter(Boolean)
-    )
-  );
+  const { keys, seriesId = null, volumeNumber, signal } = options;
+  const effectiveSeriesId =
+    (seriesId || '').trim() ||
+    keys.find((k) => k.startsWith('catalog-')) ||
+    keys.find((k) => Boolean(k) && !/^\d+$/.test(k)) ||
+    null;
 
-  if (isSupabaseConfigured && (cleanKeys.length > 0 || seriesId)) {
-    if (seriesId && isSeriesBucketFresh(seriesId)) {
-      const seriesRows = supabasePricesBySeriesId.get(seriesId)?.rows || [];
-      const matched = resolveVolumePricesFromSeriesRows(seriesRows, cleanKeys, volumeNumber);
-      if (matched.length > 0) {
-        return { prices: matched, source: 'supabase' };
-      }
-    } else if (seriesId) {
-      const batch = await fetchMangaPricesBySeriesIds([seriesId], signal);
-      const matched = resolveVolumePricesFromSeriesRows(batch[seriesId] || [], cleanKeys, volumeNumber);
-      if (matched.length > 0) {
-        return { prices: matched, source: 'supabase' };
-      }
-    } else {
-      await prefetchMangaPricesBatch(cleanKeys, signal);
-
-      const byRowId = new Map<string, MangaPriceRecord>();
-      for (const key of cleanKeys) {
-        const bucket = supabasePricesByKey.get(key);
-        if (bucket?.rows?.length) {
-          for (const row of bucket.rows) {
-            byRowId.set(row.id, row);
-          }
-        }
-      }
-
-      if (byRowId.size > 0) {
-        const merged = Array.from(byRowId.values()).sort(
-          (a, b) => a.current_price - b.current_price
-        );
-        return { prices: merged, source: 'supabase' };
-      }
-    }
-  }
-
-  if (skipGoogleFallback) {
+  if (!isSupabaseConfigured || !effectiveSeriesId) {
     return { prices: [], source: 'none' };
   }
 
-  const googleFallback = await fetchGoogleBooksPriceFallback(
-    cleanKeys[0] || 'manga',
-    isbn,
-    fallbackQuery,
-    signal
-  );
+  const batch = await fetchMangaPricesBySeriesIds([effectiveSeriesId], signal);
+  const rows = batch[effectiveSeriesId] || [];
+  const matched =
+    volumeNumber === undefined
+      ? sortRecordsByTotalAsc(rows.filter((row) => row.volume === 1 || row.volume === null))
+      : resolveVolumePricesFromSeriesRows(rows, keys, volumeNumber);
 
-  if (googleFallback.length > 0) {
-    return { prices: googleFallback, source: 'google-books-fallback' };
+  if (matched.length > 0) {
+    return { prices: matched, source: 'supabase' };
   }
 
   return { prices: [], source: 'none' };
@@ -1028,3 +577,152 @@ export function buildVolumePurchaseLinks(
   });
 }
 
+// ============================================================================
+// FUNCIONES EXCLUSIVAS DEL PANEL DE ADMINISTRACIÓN (#/admin)
+// ============================================================================
+
+export async function checkIsCurrentUserAdmin(userId: string | null | undefined): Promise<boolean> {
+  if (!isSupabaseConfigured || !userId) return false;
+  try {
+    const supabase = await getSupabaseClient();
+    if (!supabase) return false;
+    const { data, error } = await supabase
+      .from('admins')
+      .select('user_id')
+      .eq('user_id', userId)
+      .maybeSingle();
+
+    if (error || !data) return false;
+    return data.user_id === userId;
+  } catch {
+    return false;
+  }
+}
+
+export async function fetchAdminPricesForSeries(seriesId: string): Promise<MangaPriceRecord[]> {
+  const cleanId = (seriesId || '').trim();
+  if (!isSupabaseConfigured || !cleanId) return [];
+
+  const supabase = await getSupabaseClient();
+  if (!supabase) return [];
+
+  const { data, error } = await supabase
+    .from('manga_prices')
+    .select('*')
+    .eq('series_id', cleanId)
+    .order('volume', { ascending: true, nullsFirst: true })
+    .order('price', { ascending: true });
+
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  return (Array.isArray(data) ? data : [])
+    .map((row) => normalizePriceRow(row as Record<string, unknown>))
+    .filter((r): r is MangaPriceRecord => r !== null);
+}
+
+export async function upsertAdminMangaPrices(
+  inputs: AdminPriceUpsertInput[]
+): Promise<MangaPriceRecord[]> {
+  if (!isSupabaseConfigured || inputs.length === 0) return [];
+  const supabase = await getSupabaseClient();
+  if (!supabase) {
+    throw new Error('Supabase no está configurado en el entorno.');
+  }
+
+  const payloads = inputs.map((item) => {
+    const storeDef = findStoreDefinition(item.store_id, item.region);
+    const medium: PriceMedium =
+      item.medium === 'digital' || item.medium === 'physical'
+        ? item.medium
+        : (storeDef?.medium as StoreMedium) === 'digital'
+          ? 'digital'
+          : 'physical';
+    const safeUrl = sanitizeHttpUrl(item.product_url);
+    return {
+      series_id: item.series_id.trim(),
+      series_title: item.series_title.trim(),
+      volume: item.volume === null ? null : Math.max(0, Math.floor(item.volume)),
+      store_id: item.store_id.trim(),
+      medium,
+      region: item.region,
+      price: Number(item.price.toFixed(2)),
+      currency: item.currency,
+      shipping_cost:
+        item.shipping_cost !== null && Number.isFinite(item.shipping_cost)
+          ? Number(item.shipping_cost.toFixed(2))
+          : null,
+      in_stock: typeof item.in_stock === 'boolean' ? item.in_stock : null,
+      product_url: safeUrl,
+      verified_at: item.verified_at || new Date().toISOString(),
+    };
+  });
+
+  const savedRecords: MangaPriceRecord[] = [];
+  for (let i = 0; i < payloads.length; i += 100) {
+    const chunk = payloads.slice(i, i + 100);
+    const { data, error } = await supabase
+      .from('manga_prices')
+      .upsert(chunk, { onConflict: 'series_id,volume,store_id,medium,region' })
+      .select('*');
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    for (const row of Array.isArray(data) ? data : []) {
+      const normalized = normalizePriceRow(row as Record<string, unknown>);
+      if (normalized) savedRecords.push(normalized);
+    }
+  }
+
+  for (const item of payloads) {
+    invalidateSeriesPricesCache(item.series_id);
+  }
+
+  return savedRecords;
+}
+
+export async function markAdminOfferVerifiedToday(
+  id: string,
+  seriesId: string
+): Promise<MangaPriceRecord> {
+  const supabase = await getSupabaseClient();
+  if (!supabase) {
+    throw new Error('Supabase no está configurado en el entorno.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const { data, error } = await supabase
+    .from('manga_prices')
+    .update({ verified_at: nowIso })
+    .eq('id', id)
+    .select('*')
+    .single();
+
+  if (error || !data) {
+    throw new Error(error?.message || 'No se pudo actualizar la fecha de verificación.');
+  }
+
+  invalidateSeriesPricesCache(seriesId);
+  const normalized = normalizePriceRow(data as Record<string, unknown>);
+  if (!normalized) {
+    throw new Error('La fila actualizada devolvió datos inválidos.');
+  }
+  return normalized;
+}
+
+export async function deleteAdminMangaPrice(id: string, seriesId: string): Promise<void> {
+  const supabase = await getSupabaseClient();
+  if (!supabase) {
+    throw new Error('Supabase no está configurado en el entorno.');
+  }
+
+  const { error } = await supabase.from('manga_prices').delete().eq('id', id);
+  if (error) {
+    throw new Error(error.message);
+  }
+
+  invalidateSeriesPricesCache(seriesId);
+}

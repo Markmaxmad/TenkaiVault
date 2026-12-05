@@ -16,7 +16,7 @@ export interface LiveSeriesVolumesInfo {
   totalVolumes: number;
   hasVolumeZero: boolean;
   availableVolumes: number[];
-  publicationStatus: 'En emisión' | 'Finalizado' | 'En pausa' | 'Desconocido';
+  publicationStatus: 'En emisión' | 'En publicación' | 'Finalizado' | 'En pausa' | 'Desconocido';
   isExactLiveCount: boolean;
   source: 'anilist' | 'mangadex' | 'jikan' | 'google-books' | 'catalog-fallback';
   canonicalTitle: string | null;
@@ -484,7 +484,7 @@ export interface FetchLiveVolumesOptions {
   malId?: number | null;
   alternateTitles?: string[];
   minKnownVolumes?: number;
-  knownStatus?: 'En emisión' | 'Finalizado' | 'En pausa';
+  knownStatus?: 'En emisión' | 'En publicación' | 'Finalizado' | 'En pausa';
   forceRefresh?: boolean;
   signal?: AbortSignal;
 }
@@ -590,7 +590,7 @@ export async function fetchLiveSeriesVolumes(
       isExactLiveCount = true;
 
       // Si sigue en emisión, comprobar en Google Books si acaba de salir el siguiente tomo
-      if (finalStatus === 'En emisión' && totalVolumes > 0) {
+      if ((finalStatus === 'En emisión' || finalStatus === 'En publicación') && totalVolumes > 0) {
         const probed = await probeNextGoogleBooksVolume(
           ani?.canonicalTitle || cleanTitle,
           totalVolumes,

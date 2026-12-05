@@ -52,6 +52,9 @@ import { Footer, LegalTopic } from './components/Footer';
 const AuthPage = lazy(() =>
   import('./components/AuthPage').then((m) => ({ default: m.AuthPage }))
 );
+const AdminPricesPage = lazy(() =>
+  import('./components/AdminPricesPage').then((m) => ({ default: m.AdminPricesPage }))
+);
 
 const VaultDrawer = lazy(() =>
   import('./components/VaultDrawer').then((m) => ({ default: m.VaultDrawer }))
@@ -84,7 +87,7 @@ const SERIES_GROUPS = groupCatalogBySeries(CATALOG);
 const ALL_SERIES_GROUPS = mergeCatalogWithSeriesGroups(SERIES_GROUPS, MANGA_CATALOG);
 const UNIFIED_MANGA_ITEMS = ALL_SERIES_GROUPS.flatMap((g) => g.items);
 
-type AppViewMode = 'catalog' | 'results' | 'detail';
+type AppViewMode = 'catalog' | 'results' | 'detail' | 'admin';
 
 interface DetailTargetState {
   seriesId: string;
@@ -243,6 +246,13 @@ function parseAppRouteFromHash(rawHash: string): ParsedAppRoute {
     };
   }
 
+  if (head === 'admin') {
+    return {
+      ...base,
+      viewMode: 'admin',
+    };
+  }
+
   if (head === 'buscar') {
     const q = (params.get('q') || '').trim();
     if (!q) return base;
@@ -381,6 +391,13 @@ function buildHashFromAppState(state: {
   catalogShowAll: boolean;
   searchQuery: string;
 }): { hash: string; majorRouteKey: string } {
+  if (state.viewMode === 'admin') {
+    return {
+      hash: '#/admin',
+      majorRouteKey: 'admin',
+    };
+  }
+
   if (state.authOpen) {
     return {
       hash: state.authMode === 'register' ? '#/registro' : '#/login',
@@ -537,6 +554,7 @@ export default function App() {
     return (
       initialRoute.authOpen ||
       initialRoute.vaultRequested ||
+      initialRoute.viewMode === 'admin' ||
       isSupabaseOAuthHash(hash) ||
       hasPersistedSessionHint()
     );
@@ -626,10 +644,10 @@ export default function App() {
   activeSearchQueryRef.current = activeSearchQuery;
 
   useEffect(() => {
-    if ((authModal.open || vaultOpen) && !authActivated) {
+    if ((authModal.open || vaultOpen || viewMode === 'admin') && !authActivated) {
       setAuthActivated(true);
     }
-  }, [authModal.open, vaultOpen, authActivated]);
+  }, [authModal.open, vaultOpen, viewMode, authActivated]);
 
   // Al recargar dentro de un apartado específico del catálogo o Mi Vault, restaurar scroll / cajón
   useEffect(() => {
@@ -1443,6 +1461,25 @@ export default function App() {
             });
           }}
           onAuthSuccess={handleAuthSuccess}
+        />
+      </Suspense>
+    );
+  }
+
+  if (viewMode === 'admin') {
+    return (
+      <Suspense fallback={<LazyViewFallback />}>
+        <AdminPricesPage
+          allSeries={ALL_SERIES_GROUPS}
+          user={user}
+          authReady={authReady}
+          onAuthSuccess={handleAuthSuccess}
+          onBackToSite={handleBackToCatalog}
+          onUserSignedOut={() => {
+            setUser(null);
+            setSavedRecords([]);
+            setVaultOpen(false);
+          }}
         />
       </Suspense>
     );

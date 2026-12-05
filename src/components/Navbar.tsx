@@ -173,6 +173,7 @@ export function Navbar({
         subgenre: entry.subgenre,
         author: entry.author,
         releaseYear: metaDict[entry.seriesId]?.releaseYear ?? null,
+        publicationStatus: metaDict[entry.seriesId]?.publicationStatus,
         editionCount: entry.editions.size,
         volumeCount: entry.volumes.size,
       }));

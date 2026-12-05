@@ -21,10 +21,6 @@ import {
   REGIONS,
   RELATED_SERIES_GRAPH,
   SERIES_METADATA,
-  formatPrice,
-  formatVerifiedDate,
-  getBestOffer,
-  getOfferBreakdown,
 } from '../data/mangas.js';
 import { getExtendedCatalogSynopsis } from '../data/mangaCatalog';
 import {
@@ -55,18 +51,12 @@ import {
 import {
   buildVolumePurchaseLinks,
   calculatePriceDrop,
-  fetchLiveMangaPrices,
   fetchMangaPricesBySeriesIds,
-  fetchStorePricesByMangaSlug,
   formatCurrencyPrice,
   formatRelativeHours,
   getSeriesTitleSlug,
-  isPriceRecordsStale,
-  LivePricesResult,
   MangaPriceRecord,
   resolveVolumePricesFromSeriesRows,
-  shouldAttemptOnDemandPriceSync,
-  triggerOnDemandPriceUpdate,
 } from '../services/priceService';
 import {
   fetchLiveSeriesVolumes,
@@ -163,12 +153,6 @@ export function MangaDetailView({
 
   const [seriesSupabasePrices, setSeriesSupabasePrices] = useState<MangaPriceRecord[]>([]);
   const [seriesBatchDoneKey, setSeriesBatchDoneKey] = useState<string | null>(null);
-  const [supabaseStorePrices, setSupabaseStorePrices] = useState<MangaPriceRecord[]>([]);
-  const [livePricesResult, setLivePricesResult] = useState<LivePricesResult>({
-    prices: [],
-    source: 'none',
-  });
-  const [livePricesLoading, setLivePricesLoading] = useState(false);
   const [translatedSynopsisMap, setTranslatedSynopsisMap] = useState<Record<string, string>>({});
 
   const [liveVolumesInfo, setLiveVolumesInfo] = useState<LiveSeriesVolumesInfo | null>(null);
@@ -343,151 +327,6 @@ export function MangaDetailView({
       controller.abort();
     };
   }, [series.seriesId, seriesLookupKeys]);
-
-  useEffect(() => {
-    if (!activeItem) return;
-    const volNum = targetCoverVolume ?? activeItem.volumeNumber;
-    const titleSlug = getSeriesTitleSlug(series.seriesTitle);
-    const lookupKeys = Array.from(
-      new Set(
-        [
-          exactEditionItem?.id || '',
-          `${series.seriesId}-${volNum}`,
-          titleSlug ? `${titleSlug}-${volNum}` : '',
-          volumeCoverResult?.isbn || '',
-        ].filter(Boolean)
-      )
-    );
-
-    const matchedFromBatch = resolveVolumePricesFromSeriesRows(
-      seriesSupabasePrices,
-      lookupKeys,
-      volNum
-    );
-    if (matchedFromBatch.length > 0) {
-      setLivePricesResult({ prices: matchedFromBatch, source: 'supabase' });
-      setLivePricesLoading(false);
-      return;
-    }
-
-    setLivePricesResult({ prices: [], source: 'none' });
-
-    if (seriesBatchDoneKey !== series.seriesId) {
-      setLivePricesLoading(true);
-      return;
-    }
-
-    const controller = new AbortController();
-    setLivePricesLoading(true);
-
-    async function loadFallbackPrice() {
-      try {
-        const res = await fetchLiveMangaPrices({
-          keys: lookupKeys,
-          seriesId: series.seriesId,
-          volumeNumber: volNum,
-          isbn: volumeCoverResult?.isbn || null,
-          fallbackQuery: `${series.seriesTitle.replace(/\([^)]*\)/g, '').trim()} Vol. ${volNum} manga`,
-          signal: controller.signal,
-        });
-        if (!controller.signal.aborted) {
-          setLivePricesResult(res);
-        }
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        if (!controller.signal.aborted) {
-          setLivePricesResult({ prices: [], source: 'none' });
-        }
-      } finally {
-        if (!controller.signal.aborted) {
-          setLivePricesLoading(false);
-        }
-      }
-    }
-
-    void loadFallbackPrice();
-    return () => {
-      controller.abort();
-    };
-  }, [
-    activeItem?.id,
-    exactEditionItem?.id,
-    activeItem?.volumeNumber,
-    series.seriesId,
-    series.seriesTitle,
-    targetCoverVolume,
-    volumeCoverResult?.isbn,
-    seriesSupabasePrices,
-    seriesBatchDoneKey,
-  ]);
-
-  useEffect(() => {
-    const controller = new AbortController();
-    const rawVol = targetCoverVolume ?? activeItem?.volumeNumber ?? 1;
-    const effectiveVol = typeof rawVol === 'number' && rawVol >= 0 ? rawVol : 1;
-    const titleSlug = getSeriesTitleSlug(series.seriesTitle);
-    const primarySlug = titleSlug || series.seriesId;
-    const aliasSlugs = (series.aliases || []).map((a) => getSeriesTitleSlug(a)).filter(Boolean);
-    const fallbackSlugs = Array.from(
-      new Set([series.seriesId, activeItem?.id || '', ...aliasSlugs].filter(Boolean))
-    );
-
-    async function loadAndSyncStorePrices() {
-      setSupabaseStorePrices([]);
-
-      try {
-        const initialRows = await fetchStorePricesByMangaSlug({
-          mangaSlug: primarySlug,
-          volumeNumber: effectiveVol,
-          fallbackSlugs,
-          signal: controller.signal,
-        });
-        if (controller.signal.aborted) return;
-
-        setSupabaseStorePrices(initialRows);
-
-        const needsSync =
-          initialRows.length === 0 || isPriceRecordsStale(initialRows, 24);
-        if (needsSync && shouldAttemptOnDemandPriceSync(primarySlug, effectiveVol)) {
-          const didUpdate = await triggerOnDemandPriceUpdate({
-            slug: primarySlug,
-            title: series.seriesTitle,
-            volumeNumber: effectiveVol,
-            region,
-            fallbackSlugs,
-            signal: controller.signal,
-          });
-          if (didUpdate && !controller.signal.aborted) {
-            const refreshedRows = await fetchStorePricesByMangaSlug({
-              mangaSlug: primarySlug,
-              volumeNumber: effectiveVol,
-              fallbackSlugs,
-              signal: controller.signal,
-            });
-            if (!controller.signal.aborted && refreshedRows.length > 0) {
-              setSupabaseStorePrices(refreshedRows);
-            }
-          }
-        }
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        if (!controller.signal.aborted) {
-          setSupabaseStorePrices([]);
-        }
-      }
-    }
-
-    void loadAndSyncStorePrices();
-    return () => controller.abort();
-  }, [
-    series.seriesId,
-    series.seriesTitle,
-    series.aliases,
-    activeItem?.id,
-    activeItem?.volumeNumber,
-    targetCoverVolume,
-    region,
-  ]);
 
   const relatedRecommendations = useMemo(() => {
     const curated = RELATED_SERIES_GRAPH[series.seriesId] || [];
@@ -701,21 +540,33 @@ export function MangaDetailView({
   };
 
   const regionCfg = REGION_MAP[region];
-  const { bestOffer, maxDiscountPct, sortedOffers } = getBestOffer(activeItem, region);
-  const bestBreakdown = getOfferBreakdown(bestOffer);
-  const hasCuratedPricedOffers = Boolean(
-    exactEditionItem && sortedOffers.some((o) => o.price > 0)
+  const isPackActive = isPackEditionName(activeEdition.editionName, activeEdition.format);
+  const livePricesLoading = seriesBatchDoneKey !== series.seriesId;
+  const livePrices = resolveVolumePricesFromSeriesRows(
+    seriesSupabasePrices,
+    [],
+    isPackActive ? null : effectiveVolumeNumber
   );
-
-  const livePrices =
-    supabaseStorePrices.length > 0 && livePricesResult.source !== 'supabase'
-      ? supabaseStorePrices
-      : livePricesResult.prices;
-  const bestLivePrice = livePrices[0] ?? null;
+  const regionLivePrices = livePrices.filter((row) => row.region === region && row.price > 0);
+  const preferredRegionCurrency =
+    regionLivePrices.find((r) => r.currency === regionCfg.currency)?.currency ||
+    regionLivePrices[0]?.currency ||
+    regionCfg.currency;
+  const comparableSummaryPool = regionLivePrices.filter(
+    (r) => r.currency === preferredRegionCurrency
+  );
+  const bestLivePrice =
+    comparableSummaryPool.find((r) => {
+      const ts = Date.parse(r.verified_at);
+      const isRecent = !Number.isFinite(ts) || Date.now() - ts <= 7 * 24 * 60 * 60 * 1000;
+      return isRecent && r.in_stock !== false;
+    }) ||
+    comparableSummaryPool.find((r) => r.in_stock !== false) ||
+    comparableSummaryPool[0] ||
+    null;
   const bestLiveDrop = bestLivePrice
-    ? calculatePriceDrop(bestLivePrice.current_price, bestLivePrice.previous_price)
+    ? calculatePriceDrop(bestLivePrice.price, bestLivePrice.previous_price)
     : { hasDrop: false, discountPct: 0 };
-  const hasAnyLiveStock = livePrices.some((priceRow) => priceRow.in_stock !== false);
   const currentSaveId = computedSaveId;
   const isSaved =
     savedIds.includes(currentSaveId) ||
@@ -733,11 +584,10 @@ export function MangaDetailView({
     liveVolumesInfo?.coverUrl ||
     '';
   const activeDisplayCoverUrl = volumeCoverResult?.coverUrl || baseSeriesCover || '';
-  const hasAnyStock = hasCuratedPricedOffers
-    ? livePrices.length > 0
-      ? hasAnyLiveStock || sortedOffers.some((offer) => offer.inStock)
-      : sortedOffers.some((offer) => offer.inStock)
-    : true;
+  const hasAnyStock =
+    regionLivePrices.length > 0
+      ? regionLivePrices.some((priceRow) => priceRow.in_stock !== false)
+      : true;
 
   const handleOpenStockAlertForm = () => {
     setAlertError(null);
@@ -796,29 +646,14 @@ export function MangaDetailView({
   };
 
   const getVolumePriceLabel = (volNum: number): string | null => {
-    const curatedMatch = activeEdition.items.find((i) => i.volumeNumber === volNum);
-    const curatedBest =
-      curatedMatch && getBestOffer(curatedMatch, region).bestOffer.price > 0
-        ? getBestOffer(curatedMatch, region).bestOffer
-        : null;
-    const titleSlug = getSeriesTitleSlug(series.seriesTitle);
-    const batchVolBest = resolveVolumePricesFromSeriesRows(
-      seriesSupabasePrices,
-      [
-        curatedMatch?.id || '',
-        `${series.seriesId}-${volNum}`,
-        titleSlug ? `${titleSlug}-${volNum}` : '',
-      ].filter(Boolean),
-      volNum
-    )[0];
-
-    if (batchVolBest) {
-      return formatCurrencyPrice(batchVolBest.current_price, batchVolBest.currency);
-    }
-    if (curatedBest) {
-      return formatPrice(curatedBest.price, region);
-    }
-    return null;
+    const volRows = resolveVolumePricesFromSeriesRows(seriesSupabasePrices, [], volNum).filter(
+      (r) => r.region === region && r.price > 0
+    );
+    if (volRows.length === 0) return null;
+    const preferredCurr =
+      volRows.find((r) => r.currency === regionCfg.currency)?.currency || volRows[0].currency;
+    const bestRow = volRows.find((r) => r.currency === preferredCurr) || volRows[0];
+    return bestRow ? formatCurrencyPrice(bestRow.price, bestRow.currency) : null;
   };
 
   const handleSelectVolumeFromPicker = (volNum: number) => {
@@ -848,7 +683,20 @@ export function MangaDetailView({
     onVolumeOrEditionChange?.(firstPackVol, editionName);
   };
 
-  const isPackActive = isPackEditionName(activeEdition.editionName, activeEdition.format);
+  const latestVerifiedDateLabel = useMemo(() => {
+    if (regionLivePrices.length === 0) return null;
+    let maxTs = 0;
+    for (const row of regionLivePrices) {
+      const ts = Date.parse(row.verified_at);
+      if (Number.isFinite(ts) && ts > maxTs) maxTs = ts;
+    }
+    if (!maxTs) return null;
+    return new Date(maxTs).toLocaleDateString('es-ES', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    });
+  }, [regionLivePrices]);
 
   return (
     <motion.section
@@ -1215,7 +1063,7 @@ export function MangaDetailView({
                         </span>
                       )}
                       <span className="font-mono-nums text-xl font-extrabold text-emerald-300">
-                        {formatCurrencyPrice(bestLivePrice.current_price, bestLivePrice.currency)}
+                        {formatCurrencyPrice(bestLivePrice.price, bestLivePrice.currency)}
                       </span>
                       {bestLiveDrop.hasDrop && (
                         <span className="font-mono-nums inline-flex items-center gap-1 rounded-md border border-emerald-400/60 bg-gradient-to-r from-[#7C3AED] to-emerald-500 px-2 py-0.5 text-[11px] font-extrabold text-white shadow-[0_0_14px_rgba(16,185,129,0.4)]">
@@ -1225,44 +1073,16 @@ export function MangaDetailView({
                       )}
                     </div>
                     <span className="text-[11px] text-[#9CA3AF]">
-                      {formatRelativeHours(bestLivePrice.last_updated)}
+                      {formatRelativeHours(bestLivePrice.verified_at)}
                     </span>
-                  </div>
-                ) : hasCuratedPricedOffers ? (
-                  <div className="flex items-baseline gap-2">
-                    <span className="text-[11px] text-[#9CA3AF]">
-                      {hasAnyStock
-                        ? bestBreakdown.hasKnownTotal
-                          ? 'Mejor total'
-                          : 'Desde'
-                        : 'Precio ref.'}
-                      :
-                    </span>
-                    <span
-                      className={`font-mono-nums text-xl font-extrabold ${
-                        hasAnyStock ? 'text-emerald-300' : 'text-gray-300'
-                      }`}
-                    >
-                      {formatPrice(
-                        bestBreakdown.hasKnownTotal && bestBreakdown.totalPrice !== null
-                          ? bestBreakdown.totalPrice
-                          : bestOffer.price,
-                        region
-                      )}
-                    </span>
-                    {hasAnyStock && maxDiscountPct > 0 && (
-                      <span className="font-mono-nums rounded bg-emerald-500/20 px-1.5 py-0.5 text-xs font-bold text-emerald-300">
-                        -{maxDiscountPct}%
-                      </span>
-                    )}
                   </div>
                 ) : (
                   <div className="flex flex-col items-start gap-0.5 lg:items-end">
                     <span className="text-sm font-bold text-violet-200">
-                      {dynamicStoreLinks.length} tiendas para {effectiveVolumeLabel}
+                      Ver precio en tienda
                     </span>
                     <span className="text-[11px] text-[#9CA3AF]">
-                      Enlaces directos en {regionCfg.label}
+                      {dynamicStoreLinks.length} tiendas en {regionCfg.label}
                     </span>
                   </div>
                 )}
@@ -1365,10 +1185,14 @@ export function MangaDetailView({
               <p className="mt-0.5 flex items-center gap-1.5 text-xs text-[#9CA3AF]">
                 <Clock className="h-3.5 w-3.5 text-violet-400" aria-hidden="true" />
                 <span>
-                  {regionCfg.flag} {regionCfg.label} · Actualizado el{' '}
-                  <strong className="text-gray-200">
-                    {formatVerifiedDate(activeItem.verifiedAt)}
-                  </strong>
+                  {regionCfg.flag} {regionCfg.label} ·{' '}
+                  {latestVerifiedDateLabel ? (
+                    <>
+                      Verificado el <strong className="text-gray-200">{latestVerifiedDateLabel}</strong>
+                    </>
+                  ) : (
+                    'Sin precios guardados aún'
+                  )}
                 </span>
               </p>
             </div>
@@ -1536,9 +1360,9 @@ export function MangaDetailView({
             volumeNumber={isPackActive ? null : effectiveVolumeNumber}
             isbn={isPackActive ? null : volumeCoverResult?.isbn || null}
             region={region}
-            curatedOffers={exactEditionItem ? exactEditionItem.offers[region] : []}
-            livePrices={isPackActive ? [] : livePrices}
-            liveLoading={isPackActive ? false : livePricesLoading}
+            curatedOffers={[]}
+            livePrices={livePrices}
+            liveLoading={livePricesLoading}
             onTrackOfferClick={onTrackOfferClick}
           />
         </div>
@@ -1567,13 +1391,6 @@ export function MangaDetailView({
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {relatedRecommendations.map(({ series: relSeries, reason }) => {
               const primaryItem = relSeries.items[0];
-              const positivePrices = relSeries.items
-                .map((item) => {
-                  const best = getBestOffer(item, region).bestOffer;
-                  return getOfferBreakdown(best).totalPrice ?? best.price;
-                })
-                .filter((p) => p > 0);
-              const relMinPrice = positivePrices.length > 0 ? Math.min(...positivePrices) : 0;
 
               return (
                 <button
@@ -1620,8 +1437,8 @@ export function MangaDetailView({
                   </div>
 
                   <div className="mt-3 flex items-center justify-between border-t border-white/10 pt-2.5">
-                    <span className="font-mono-nums text-xs font-bold text-emerald-300">
-                      {relMinPrice > 0 ? `Desde ${formatPrice(relMinPrice, region)}` : 'Ver tomos a la venta'}
+                    <span className="font-mono-nums text-xs font-semibold text-gray-300">
+                      Ver tomos a la venta
                     </span>
                     <span className="inline-flex items-center gap-1 text-xs font-semibold text-violet-300 transition-colors group-hover:text-white">
                       <span>Ver ficha</span>

@@ -20,7 +20,6 @@ import {
 import {
   REGIONS,
   SERIES_METADATA,
-  formatPrice,
   getBudgetPresetLabels,
   matchesBudgetFilter,
   matchesFormatFilter,
@@ -882,57 +881,32 @@ export function SearchResultsSection({
 
   const getSeriesMinPrice = useCallback(
     (series: SeriesGroup): number | null => {
+      const targetCurrency = REGION_MAP[region]?.currency || 'EUR';
       const totals: number[] = [];
 
-      const matchingItems = series.items.filter(
-        (item) =>
-          matchesFormatFilter(item, formatFilter) &&
-          matchesBudgetFilter(item, budgetFilter, region)
-      );
-      const pool = matchingItems.length > 0 ? matchingItems : series.items;
-
-      for (const item of pool) {
-        for (const offer of item.offers[region] || []) {
-          if (typeof offer.price === 'number' && offer.price > 0) {
-            totals.push(offer.price + (offer.shippingCost !== null ? offer.shippingCost : 0));
-          }
-        }
-      }
-
       for (const row of getSeriesBatchRows(series)) {
-        if (typeof row.current_price === 'number' && row.current_price > 0) {
-          totals.push(row.current_price);
+        if (
+          row.region === region &&
+          row.currency === targetCurrency &&
+          typeof row.price === 'number' &&
+          row.price > 0
+        ) {
+          totals.push(row.price + (row.shipping_cost ?? 0));
         }
       }
 
       return totals.length > 0 ? Math.min(...totals) : null;
     },
-    [formatFilter, budgetFilter, region, getSeriesBatchRows]
+    [region, getSeriesBatchRows]
   );
 
   const getSeriesMaxDiscount = useCallback(
     (series: SeriesGroup): number => {
       let maxPct = 0;
 
-      for (const item of series.items) {
-        for (const offer of item.offers[region] || []) {
-          if (
-            typeof offer.price === 'number' &&
-            offer.price > 0 &&
-            typeof offer.originalPrice === 'number' &&
-            offer.originalPrice > offer.price
-          ) {
-            const pct = Math.round(
-              ((offer.originalPrice - offer.price) / offer.originalPrice) * 100
-            );
-            if (pct > maxPct) maxPct = pct;
-          }
-        }
-      }
-
       for (const row of getSeriesBatchRows(series)) {
-        if (row.current_price > 0) {
-          const drop = calculatePriceDrop(row.current_price, row.previous_price);
+        if (row.region === region && row.price > 0) {
+          const drop = calculatePriceDrop(row.price, row.previous_price);
           if (drop.hasDrop && drop.discountPct > maxPct) {
             maxPct = drop.discountPct;
           }
@@ -1525,27 +1499,26 @@ export function SearchResultsSection({
               );
               const firstItem = displayItems[0] || series.items[0];
               const meta = METADATA_DICT[series.seriesId];
-              const minSeriesPrice = getSeriesMinPrice(series);
               const titleSlug = getSeriesTitleSlug(series.seriesTitle);
               const mergedBatchRows = [
                 ...(batchSeriesPrices[series.seriesId] || []),
                 ...(titleSlug ? batchSeriesPrices[titleSlug] || [] : []),
-              ];
+              ].filter((row) => row.region === region && row.price > 0);
               const reqVol = outcome.parsed.requestedVolume;
+              const volPool =
+                reqVol !== null
+                  ? resolveVolumePricesFromSeriesRows(mergedBatchRows, [], reqVol)
+                  : mergedBatchRows;
+              const preferredCurr =
+                volPool.find((r) => r.currency === regionCfg.currency)?.currency ||
+                volPool[0]?.currency ||
+                regionCfg.currency;
               const bestBatchRow =
-                (reqVol !== null
-                  ? resolveVolumePricesFromSeriesRows(
-                      mergedBatchRows,
-                      [`${series.seriesId}-${reqVol}`, titleSlug ? `${titleSlug}-${reqVol}` : ''].filter(
-                        Boolean
-                      ),
-                      reqVol
-                    )[0]
-                  : null) ||
-                mergedBatchRows[0] ||
+                volPool.find((r) => r.currency === preferredCurr && r.in_stock !== false) ||
+                volPool.find((r) => r.currency === preferredCurr) ||
                 null;
               const batchDrop = bestBatchRow
-                ? calculatePriceDrop(bestBatchRow.current_price, bestBatchRow.previous_price)
+                ? calculatePriceDrop(bestBatchRow.price, bestBatchRow.previous_price)
                 : { hasDrop: false, discountPct: 0 };
 
               return (
@@ -1649,18 +1622,11 @@ export function SearchResultsSection({
                             )}
                             <span className="font-mono-nums text-base font-bold text-emerald-300">
                               {formatCurrencyPrice(
-                                bestBatchRow.current_price,
+                                bestBatchRow.price,
                                 bestBatchRow.currency
                               )}
                             </span>
                           </div>
-                        </>
-                      ) : minSeriesPrice !== null && minSeriesPrice > 0 ? (
-                        <>
-                          <span className="block text-[11px] text-[#9CA3AF]">Desde</span>
-                          <span className="font-mono-nums text-base font-bold text-emerald-300">
-                            {formatPrice(minSeriesPrice, region)}
-                          </span>
                         </>
                       ) : (
                         <span className="text-xs font-semibold text-gray-300">
