@@ -846,8 +846,15 @@ export function AdminPricesPage({
   // 2. Si Supabase no está configurado -> "No tienes acceso"
   if (!isSupabaseConfigured) {
     return (
-      <div className="flex min-h-[100dvh] items-center justify-center bg-[#0B0B14] px-4 text-white">
+      <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-3 bg-[#0B0B14] px-4 text-white">
         <p className="text-sm font-medium text-gray-200">No tienes acceso</p>
+        <button
+          type="button"
+          onClick={onBackToSite}
+          className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-gray-300 transition-colors hover:border-white/30 hover:text-white"
+        >
+          Volver a la tienda
+        </button>
       </div>
     );
   }
@@ -865,11 +872,30 @@ export function AdminPricesPage({
     );
   }
 
-  // 4. Si el usuario autenticado NO existe en la tabla `admins` -> "No tienes acceso" y nada más
+  // 4. Si el usuario autenticado NO existe en la tabla `admins` -> "No tienes acceso"
   if (!isAdmin) {
     return (
-      <div className="flex min-h-[100dvh] items-center justify-center bg-[#0B0B14] px-4 text-white">
+      <div className="flex min-h-[100dvh] flex-col items-center justify-center gap-3 bg-[#0B0B14] px-4 text-white">
         <p className="text-sm font-medium text-gray-200">No tienes acceso</p>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onBackToSite}
+            className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-gray-300 transition-colors hover:border-white/30 hover:text-white"
+          >
+            Volver a la tienda
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              await signOutUser();
+              onUserSignedOut();
+            }}
+            className="rounded-lg border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-gray-300 transition-colors hover:border-rose-400/45 hover:text-rose-200"
+          >
+            Cerrar sesión
+          </button>
+        </div>
       </div>
     );
   }
