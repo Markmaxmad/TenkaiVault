@@ -6,9 +6,12 @@ import {
   Check,
   CopyPlus,
   Download,
+  FileSpreadsheet,
+  HelpCircle,
   Loader2,
   LogOut,
   Plus,
+  RefreshCw,
   Save,
   Search,
   Trash2,
@@ -16,11 +19,18 @@ import {
 } from 'lucide-react';
 import { STORES_REGISTRY, findStoreDefinition } from '../data/stores';
 import { SeriesGroup } from '../lib/mangaSearch';
+import {
+  buildGoogleSheetsTemplateCsv,
+  CSV_HEADERS,
+  escapeCsvCell,
+  fetchGoogleSheetCsvText,
+  parseCsvText,
+  validateAndBuildPricePayloads,
+} from '../lib/sheetPriceSync';
 import { isSupabaseConfigured, signOutUser } from '../lib/supabase.js';
 import {
   AdminPriceUpsertInput,
   ALLOWED_PRICE_CURRENCIES,
-  ALLOWED_PRICE_MEDIA,
   ALLOWED_PRICE_REGIONS,
   checkIsCurrentUserAdmin,
   deleteAdminMangaPrice,
@@ -70,18 +80,7 @@ interface EditableOfferRow {
   rowSuccess: string | null;
 }
 
-const CSV_HEADERS = [
-  'series_id',
-  'volume',
-  'store_id',
-  'medium',
-  'region',
-  'price',
-  'currency',
-  'shipping_cost',
-  'in_stock',
-  'product_url',
-] as const;
+const ADMIN_SHEET_URL_STORAGE_KEY = 'tenkai_admin_sheet_url_v1';
 
 const REGION_DEFAULT_CURRENCY: Record<PriceRegion, PriceCurrency> = {
   ES: 'EUR',
@@ -171,64 +170,7 @@ function createEmptyRow(seriesId: string, volume: number | null): EditableOfferR
   };
 }
 
-function parseCsvText(rawText: string): string[][] {
-  const cleanText = rawText.replace(/^\uFEFF/, '');
-  const rows: string[][] = [];
-  let currentRow: string[] = [];
-  let currentField = '';
-  let inQuotes = false;
 
-  for (let i = 0; i < cleanText.length; i += 1) {
-    const ch = cleanText[i];
-    const next = cleanText[i + 1];
-
-    if (inQuotes) {
-      if (ch === '"' && next === '"') {
-        currentField += '"';
-        i += 1;
-      } else if (ch === '"') {
-        inQuotes = false;
-      } else {
-        currentField += ch;
-      }
-      continue;
-    }
-
-    if (ch === '"') {
-      inQuotes = true;
-    } else if (ch === ',') {
-      currentRow.push(currentField);
-      currentField = '';
-    } else if (ch === '\r' && next === '\n') {
-      currentRow.push(currentField);
-      rows.push(currentRow);
-      currentRow = [];
-      currentField = '';
-      i += 1;
-    } else if (ch === '\n' || ch === '\r') {
-      currentRow.push(currentField);
-      rows.push(currentRow);
-      currentRow = [];
-      currentField = '';
-    } else {
-      currentField += ch;
-    }
-  }
-
-  if (currentField.length > 0 || currentRow.length > 0) {
-    currentRow.push(currentField);
-    rows.push(currentRow);
-  }
-
-  return rows.filter((row) => row.some((cell) => cell.trim() !== ''));
-}
-
-function escapeCsvCell(value: string): string {
-  if (/[",\r\n]/.test(value)) {
-    return `"${value.replace(/"/g, '""')}"`;
-  }
-  return value;
-}
 
 export function AdminPricesPage({
   allSeries,
@@ -314,16 +256,21 @@ export function AdminPricesPage({
   const [csvImporting, setCsvImporting] = useState(false);
   const csvInputRef = useRef<HTMLInputElement | null>(null);
 
+  const [sheetUrl, setSheetUrl] = useState<string>(() => {
+    try {
+      return window.localStorage.getItem(ADMIN_SHEET_URL_STORAGE_KEY) || '';
+    } catch {
+      return '';
+    }
+  });
+  const [sheetSyncing, setSheetSyncing] = useState(false);
+  const [showSheetGuide, setShowSheetGuide] = useState(false);
+
   const seriesById = useMemo(() => {
     const map = new Map<string, SeriesGroup>();
     for (const s of allSeries) map.set(s.seriesId, s);
     return map;
   }, [allSeries]);
-
-  const knownStoreIds = useMemo(
-    () => new Set(STORES_REGISTRY.map((s) => s.id)),
-    []
-  );
 
   const selectedSeries = useMemo(
     () => seriesById.get(selectedSeriesId) || allSeries[0] || null,
@@ -774,163 +721,10 @@ export function AdminPricesPage({
     try {
       const text = await file.text();
       const parsedRows = parseCsvText(text);
-      if (parsedRows.length < 2) {
-        setCsvErrors(['El archivo CSV está vacío o solo contiene la cabecera.']);
-        return;
-      }
-
-      const headerRow = parsedRows[0].map((h) => h.trim().toLowerCase());
-      const expectedHeader = [...CSV_HEADERS];
-      const headerValid =
-        headerRow.length === expectedHeader.length &&
-        expectedHeader.every((col, idx) => headerRow[idx] === col);
-
-      if (!headerValid) {
-        setCsvErrors([
-          `Cabecera CSV inválida. Debe ser exactamente: ${CSV_HEADERS.join(',')}`,
-        ]);
-        return;
-      }
-
-      const errors: string[] = [];
-      const validatedPayloads: AdminPriceUpsertInput[] = [];
-      const seenComposite = new Map<string, number>();
-
-      for (let i = 1; i < parsedRows.length; i += 1) {
-        const lineNum = i + 1;
-        const cells = parsedRows[i];
-        if (cells.length !== CSV_HEADERS.length) {
-          errors.push(
-            `Fila ${lineNum}: se esperaban ${CSV_HEADERS.length} columnas y se encontraron ${cells.length}.`
-          );
-          continue;
-        }
-
-        const [
-          rawSeriesId,
-          rawVolume,
-          rawStoreId,
-          rawMedium,
-          rawRegion,
-          rawPrice,
-          rawCurrency,
-          rawShipping,
-          rawInStock,
-          rawProductUrl,
-        ] = cells.map((c) => c.trim());
-
-        const matchedSeries = seriesById.get(rawSeriesId);
-        if (!rawSeriesId || !matchedSeries) {
-          errors.push(
-            `Fila ${lineNum}: series_id "${rawSeriesId}" no existe en el catálogo.`
-          );
-        }
-
-        let volumeVal: number | null = null;
-        if (rawVolume !== '' && rawVolume.toLowerCase() !== 'null') {
-          const volNum = Number(rawVolume);
-          if (!Number.isInteger(volNum) || volNum < 0 || volNum > 500) {
-            errors.push(
-              `Fila ${lineNum}: volume "${rawVolume}" debe ser un entero >= 0 o estar vacío.`
-            );
-          } else {
-            volumeVal = volNum;
-          }
-        }
-
-        if (!rawStoreId || !knownStoreIds.has(rawStoreId)) {
-          errors.push(
-            `Fila ${lineNum}: store_id "${rawStoreId}" no está registrado en src/data/stores.ts.`
-          );
-        }
-
-        if (!ALLOWED_PRICE_MEDIA.includes(rawMedium as PriceMedium)) {
-          errors.push(
-            `Fila ${lineNum}: medium "${rawMedium}" debe ser "physical" o "digital".`
-          );
-        }
-
-        const normRegion = rawRegion.toUpperCase() as PriceRegion;
-        if (!ALLOWED_PRICE_REGIONS.includes(normRegion)) {
-          errors.push(
-            `Fila ${lineNum}: region "${rawRegion}" debe ser ES, MX o LATAM.`
-          );
-        }
-
-        const priceNum = Number(rawPrice.replace(',', '.'));
-        if (rawPrice === '' || !Number.isFinite(priceNum) || priceNum <= 0) {
-          errors.push(
-            `Fila ${lineNum}: price "${rawPrice}" debe ser un número mayor que 0.`
-          );
-        }
-
-        const normCurrency = rawCurrency.toUpperCase() as PriceCurrency;
-        if (!ALLOWED_PRICE_CURRENCIES.includes(normCurrency)) {
-          errors.push(
-            `Fila ${lineNum}: currency "${rawCurrency}" debe ser EUR, MXN, USD, ARS, COP, CLP o PEN.`
-          );
-        }
-
-        let shippingVal: number | null = null;
-        if (rawShipping !== '' && rawShipping.toLowerCase() !== 'null') {
-          const shipNum = Number(rawShipping.replace(',', '.'));
-          if (!Number.isFinite(shipNum) || shipNum < 0) {
-            errors.push(
-              `Fila ${lineNum}: shipping_cost "${rawShipping}" debe ser >= 0 o estar vacío.`
-            );
-          } else {
-            shippingVal = shipNum;
-          }
-        }
-
-        let inStockVal: boolean | null = null;
-        if (rawInStock !== '' && rawInStock.toLowerCase() !== 'null') {
-          const lowerStock = rawInStock.toLowerCase();
-          if (lowerStock === 'true') inStockVal = true;
-          else if (lowerStock === 'false') inStockVal = false;
-          else {
-            errors.push(
-              `Fila ${lineNum}: in_stock "${rawInStock}" debe ser true, false o estar vacío.`
-            );
-          }
-        }
-
-        let urlVal: string | null = null;
-        if (rawProductUrl !== '') {
-          urlVal = sanitizeHttpUrl(rawProductUrl);
-          if (!urlVal) {
-            errors.push(
-              `Fila ${lineNum}: product_url "${rawProductUrl}" no es una URL http/https válida.`
-            );
-          }
-        }
-
-        const compositeKey = `${rawSeriesId}::${volumeVal ?? 'null'}::${rawStoreId}::${rawMedium}::${normRegion}`;
-        const prevLine = seenComposite.get(compositeKey);
-        if (prevLine) {
-          errors.push(
-            `Fila ${lineNum}: oferta duplicada dentro del CSV (misma combinación que fila ${prevLine}).`
-          );
-        } else {
-          seenComposite.set(compositeKey, lineNum);
-        }
-
-        if (matchedSeries && errors.length === 0) {
-          validatedPayloads.push({
-            series_id: matchedSeries.seriesId,
-            series_title: matchedSeries.seriesTitle,
-            volume: volumeVal,
-            store_id: rawStoreId,
-            medium: rawMedium as PriceMedium,
-            region: normRegion,
-            price: priceNum,
-            currency: normCurrency,
-            shipping_cost: shippingVal,
-            in_stock: inStockVal,
-            product_url: urlVal,
-          });
-        }
-      }
+      const { payloads: validatedPayloads, errors } = validateAndBuildPricePayloads(
+        parsedRows,
+        allSeries
+      );
 
       if (errors.length > 0) {
         setCsvErrors(errors);
@@ -961,6 +755,82 @@ export function AdminPricesPage({
       ]);
     } finally {
       setCsvImporting(false);
+    }
+  };
+
+  const handleDownloadSheetTemplate = () => {
+    const csvContent = buildGoogleSheetsTemplateCsv();
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'tenkaivault-plantilla-google-sheets.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleSyncGoogleSheet = async () => {
+    setCsvErrors([]);
+    setGlobalBanner(null);
+
+    const trimmed = sheetUrl.trim();
+    if (!trimmed) {
+      setGlobalBanner({
+        type: 'error',
+        text: 'Pega primero el enlace CSV publicado (o compartido) de tu Google Sheet.',
+      });
+      return;
+    }
+
+    try {
+      window.localStorage.setItem(ADMIN_SHEET_URL_STORAGE_KEY, trimmed);
+    } catch {
+      // Ignorar si localStorage está restringido
+    }
+
+    setSheetSyncing(true);
+    try {
+      const { csvText } = await fetchGoogleSheetCsvText(trimmed);
+      const parsedRows = parseCsvText(csvText);
+      const { payloads: validatedPayloads, errors } = validateAndBuildPricePayloads(
+        parsedRows,
+        allSeries
+      );
+
+      if (errors.length > 0) {
+        setCsvErrors(errors);
+        setGlobalBanner({
+          type: 'error',
+          text: `Sincronización cancelada: se encontraron ${errors.length} errores en tu Google Sheet. No se guardó ningún registro.`,
+        });
+        return;
+      }
+
+      if (validatedPayloads.length === 0) {
+        setCsvErrors(['Tu Google Sheet no tiene filas de precios válidas para sincronizar.']);
+        return;
+      }
+
+      await upsertAdminMangaPrices(validatedPayloads);
+      if (selectedSeries) {
+        await loadSeriesOffers(selectedSeries.seriesId);
+      }
+      setGlobalBanner({
+        type: 'success',
+        text: `Google Sheet sincronizado: ${validatedPayloads.length} ofertas guardadas/actualizadas en Supabase.`,
+      });
+    } catch (err) {
+      setGlobalBanner({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo sincronizar con Google Sheets.',
+      });
+    } finally {
+      setSheetSyncing(false);
     }
   };
 
@@ -1267,6 +1137,96 @@ export function AdminPricesPage({
             Columnas CSV:{' '}
             <code className="font-mono-nums text-violet-200">{CSV_HEADERS.join(',')}</code>
           </p>
+
+          {/* Sincronización directa desde Google Sheets */}
+          <div className="rounded-xl border border-emerald-400/25 bg-[#0B0B14]/85 p-3.5 sm:p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <FileSpreadsheet className="h-4 w-4 text-emerald-400" aria-hidden="true" />
+                <h2 className="text-xs font-bold uppercase tracking-wider text-emerald-200">
+                  Sincronizar desde Google Sheets
+                </h2>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleDownloadSheetTemplate}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-gray-200 transition-colors hover:border-emerald-400/45 hover:text-white"
+                >
+                  <Download className="h-3 w-3 text-emerald-300" aria-hidden="true" />
+                  <span>Plantilla CSV</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowSheetGuide((v) => !v)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-violet-200 transition-colors hover:border-violet-400/50 hover:text-white"
+                >
+                  <HelpCircle className="h-3 w-3" aria-hidden="true" />
+                  <span>{showSheetGuide ? 'Ocultar guía' : 'Cómo conectarlo'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-2.5 flex flex-col gap-2 sm:flex-row sm:items-center">
+              <label htmlFor="admin-google-sheet-url" className="sr-only">
+                Enlace CSV de Google Sheets
+              </label>
+              <input
+                id="admin-google-sheet-url"
+                type="url"
+                value={sheetUrl}
+                onChange={(e) => setSheetUrl(e.target.value)}
+                placeholder="https://docs.google.com/spreadsheets/d/.../pub?output=csv (o enlace de tu hoja)"
+                className="min-h-[40px] flex-1 rounded-xl border border-white/15 bg-[#111120] px-3 text-xs text-white placeholder-[#9CA3AF] focus:border-emerald-400 focus:outline-none"
+              />
+              <button
+                type="button"
+                disabled={sheetSyncing}
+                onClick={() => void handleSyncGoogleSheet()}
+                className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-emerald-500 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${sheetSyncing ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>{sheetSyncing ? 'Sincronizando...' : 'Sincronizar Google Sheet'}</span>
+              </button>
+            </div>
+
+            {showSheetGuide && (
+              <div className="mt-3 space-y-2 rounded-lg border border-white/10 bg-[#111120] p-3 text-[11px] leading-relaxed text-gray-300">
+                <p className="font-semibold text-white">Pasos rápidos:</p>
+                <ol className="list-decimal space-y-1 pl-4">
+                  <li>
+                    Descarga la <strong>Plantilla CSV</strong> arriba e impórtala en Google Sheets
+                    (puedes poner el título o el ID en{' '}
+                    <code className="text-violet-200">series_id</code>, por ejemplo{' '}
+                    <code className="text-violet-200">
+                      {selectedSeries?.seriesId || 'one-piece'}
+                    </code>{' '}
+                    o <code className="text-violet-200">One Piece</code>).
+                  </li>
+                  <li>
+                    En Google Sheets abre{' '}
+                    <strong>Archivo → Compartir → Publicar en la web</strong>, elige tu hoja y
+                    formato <strong>Valores separados por comas (.csv)</strong> y copia el enlace.
+                  </li>
+                  <li>
+                    Pega ese enlace aquí para sincronizar al instante, o guárdalo en GitHub como
+                    secret <code className="text-emerald-200">GOOGLE_SHEET_CSV_URL</code> junto con{' '}
+                    <code className="text-emerald-200">SUPABASE_SERVICE_ROLE_KEY</code> para que se
+                    actualice automáticamente cada día.
+                  </li>
+                </ol>
+                <p className="pt-1 text-[#B4B9C7]">
+                  <strong className="text-white">Tiendas válidas (store_id):</strong>{' '}
+                  <code className="text-violet-200">
+                    {STORES_REGISTRY.map((s) => s.id).join(', ')}
+                  </code>
+                </p>
+              </div>
+            )}
+          </div>
 
           {globalBanner && (
             <div
