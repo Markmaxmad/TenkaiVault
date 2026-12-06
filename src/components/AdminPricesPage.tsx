@@ -853,7 +853,7 @@ export function AdminPricesPage({
   }
 
   // 3. Si no ha iniciado sesión todavía -> usar el inicio de sesión existente de Supabase
-  if (!user) {
+  if (!user || user.isDemo) {
     return (
       <AuthPage
         mode="login"
