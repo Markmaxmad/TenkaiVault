@@ -206,6 +206,7 @@ export function AdminPricesPage({
 
   const [checkingAdmin, setCheckingAdmin] = useState(true);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [adminAuthMode, setAdminAuthMode] = useState<'login' | 'register'>('login');
 
   useEffect(() => {
     if (!authReady) return;
@@ -863,9 +864,9 @@ export function AdminPricesPage({
   if (!user || user.isDemo) {
     return (
       <AuthPage
-        mode="login"
+        mode={adminAuthMode}
         reasonMessage="Inicia sesión con tu cuenta de administrador de Supabase para acceder al panel."
-        onModeChange={() => undefined}
+        onModeChange={setAdminAuthMode}
         onBack={onBackToSite}
         onAuthSuccess={onAuthSuccess}
       />
