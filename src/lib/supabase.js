@@ -33,6 +33,16 @@ function normalizeValidHttpUrl(raw) {
       (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
       parsed.hostname.includes('.')
     ) {
+      const host = parsed.hostname.toLowerCase();
+      if (host.endsWith('.supabase.co') || host.endsWith('.supabase.in')) {
+        return parsed.origin;
+      }
+      if (host === 'supabase.com' || host === 'app.supabase.com') {
+        const refMatch = parsed.pathname.match(/\/project\/([a-z0-9]{10,40})/i);
+        if (refMatch) {
+          return `https://${refMatch[1]}.supabase.co`;
+        }
+      }
       return parsed.toString().replace(/\/+$/, '');
     }
     return '';
