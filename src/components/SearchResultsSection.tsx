@@ -28,6 +28,15 @@ import { findCatalogMangaByTitle } from '../data/mangaCatalog';
 import { SeriesGroup, searchMangaCatalog, searchSeriesGroups } from '../lib/mangaSearch';
 import { buildSeriesGroupFromExternalTitle } from '../lib/catalogAdapter';
 import {
+  buildFallbackAffiliateSearchUrl,
+  STORE_FALLBACK_SEARCH,
+} from '../lib/affiliate';
+import {
+  buildSpecialFixedPriceRecords,
+  findSpecialCatalogEntry,
+  SPECIAL_STORE_ORDER,
+} from '../data/specialCatalog';
+import {
   buildProfessionalFallbackMessage,
   fetchVolumeCover,
   getCachedCatalogBookCover,
@@ -42,6 +51,7 @@ import {
   fetchMangaPricesBySeriesIds,
   formatCurrencyPrice,
   getSeriesTitleSlug,
+  GroundedPriceSource,
   LivePricesResult,
   MangaPriceRecord,
   resolveVolumePricesFromSeriesRows,
@@ -179,6 +189,7 @@ function ExternalMangaResultCard({
     hasError: false,
   });
   const [livePrices, setLivePrices] = useState<LivePricesResult>({ prices: [], source: 'none' });
+  const [groundedPriceSources, setGroundedPriceSources] = useState<GroundedPriceSource[]>([]);
   const [loadingPrices, setLoadingPrices] = useState(false);
   const [translatedSynopsisMap, setTranslatedSynopsisMap] = useState<Record<string, string>>({});
 
@@ -315,6 +326,7 @@ function ExternalMangaResultCard({
 
     const controller = new AbortController();
     setLoadingPrices(true);
+    setGroundedPriceSources([]);
 
     fetchSpecificVolumePurchaseOptions({
       seriesTitle: cleanSeriesTitle,
@@ -327,11 +339,13 @@ function ExternalMangaResultCard({
       .then((res) => {
         if (!controller.signal.aborted) {
           setLivePrices(res.livePrices);
+          setGroundedPriceSources(res.sources || []);
         }
       })
       .catch(() => {
         if (!controller.signal.aborted) {
           setLivePrices({ prices: [], source: 'none' });
+          setGroundedPriceSources([]);
         }
       })
       .finally(() => {
@@ -619,6 +633,30 @@ function ExternalMangaResultCard({
           liveLoading={loadingPrices}
           onTrackOfferClick={onTrackOfferClick}
         />
+
+        {groundedPriceSources.length > 0 && (
+          <div className="rounded-xl border border-white/10 bg-[#0B0B14]/70 px-3.5 py-2.5">
+            <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-violet-300">
+              <Globe className="h-3 w-3" aria-hidden="true" />
+              <span>Fuentes de precios (Google Search)</span>
+            </p>
+            <ul className="mt-1.5 flex flex-wrap gap-1.5">
+              {groundedPriceSources.map((src) => (
+                <li key={src.url}>
+                  <a
+                    href={src.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2 py-1 text-[11px] font-medium text-gray-200 transition-colors hover:border-violet-400/50 hover:text-white"
+                  >
+                    <span className="max-w-[190px] truncate">{src.title}</span>
+                    <ArrowUpRight className="h-3 w-3 shrink-0 text-violet-300" aria-hidden="true" />
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </div>
     </article>
   );
@@ -1500,11 +1538,20 @@ export function SearchResultsSection({
               const firstItem = displayItems[0] || series.items[0];
               const meta = METADATA_DICT[series.seriesId];
               const titleSlug = getSeriesTitleSlug(series.seriesTitle);
+              const reqVol = outcome.parsed.requestedVolume;
+              const specialEntryForCard = findSpecialCatalogEntry({
+                seriesId: series.seriesId,
+                title: series.seriesTitle,
+                volumeNumber: reqVol ?? 1,
+              });
+              const fallbackSpecialRows = specialEntryForCard
+                ? buildSpecialFixedPriceRecords(specialEntryForCard, series.seriesId, region)
+                : [];
               const mergedBatchRows = [
                 ...(batchSeriesPrices[series.seriesId] || []),
                 ...(titleSlug ? batchSeriesPrices[titleSlug] || [] : []),
+                ...fallbackSpecialRows,
               ].filter((row) => row.region === region && row.price > 0);
-              const reqVol = outcome.parsed.requestedVolume;
               const volPool =
                 reqVol !== null
                   ? resolveVolumePricesFromSeriesRows(mergedBatchRows, [], reqVol)
@@ -1513,9 +1560,12 @@ export function SearchResultsSection({
                 volPool.find((r) => r.currency === regionCfg.currency)?.currency ||
                 volPool[0]?.currency ||
                 regionCfg.currency;
+              const sortedVolPool = [...volPool]
+                .filter((r) => r.currency === preferredCurr)
+                .sort((a, b) => a.price - b.price);
               const bestBatchRow =
-                volPool.find((r) => r.currency === preferredCurr && r.in_stock !== false) ||
-                volPool.find((r) => r.currency === preferredCurr) ||
+                sortedVolPool.find((r) => r.in_stock !== false) ||
+                sortedVolPool[0] ||
                 null;
               const batchDrop = bestBatchRow
                 ? calculatePriceDrop(bestBatchRow.price, bestBatchRow.previous_price)
@@ -1684,37 +1734,66 @@ export function SearchResultsSection({
           </div>
         )}
 
-        {/* Sin coincidencias en el catálogo local — Estado vacío útil con enlaces por tienda */}
+        {/* Sin coincidencias en el catálogo local — Estado vacío útil con respaldo "Consultar precio en la página" */}
         {outcome.status === 'no_match' && !externalLoading && !externalResult && !externalError && (
           <div className="mt-5 space-y-5">
-            <div className="flex flex-col items-start justify-between gap-4 rounded-xl border border-white/10 bg-[#0B0B14]/80 p-5 sm:flex-row sm:items-center">
-              <div>
-                <h2 className="text-base font-bold text-white">
-                  No encontramos “{outcome.parsed.rawQuery}” en el catálogo verificado
-                </h2>
-                <p className="mt-1 text-xs leading-relaxed text-[#B4B9C7]">
-                  Prueba otro título de manga (ej. Hunter x Hunter, Naruto, Kaguya-sama, Berserk) o
-                  usa los enlaces directos de abajo para buscarlo en todas las tiendas de{' '}
-                  {regionCfg.label}.
-                </p>
+            <div className="rounded-xl border border-[#7C3AED]/35 bg-[#0B0B14]/85 p-5">
+              <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
+                <div>
+                  <span className="inline-flex items-center rounded-md border border-violet-400/35 bg-[#7C3AED]/20 px-2 py-0.5 text-[11px] font-bold uppercase tracking-wider text-violet-200">
+                    Consultar precio en la página
+                  </span>
+                  <h2 className="mt-2 text-base font-bold text-white">
+                    No encontramos “{outcome.parsed.rawQuery}” en el catálogo especial
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-[#B4B9C7]">
+                    Puedes consultar el precio en tiempo real buscando{' '}
+                    <strong className="text-white">“{outcome.parsed.rawQuery}”</strong>{' '}
+                    directamente en Buscalibre, Amazon o Mercado Libre:
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={onCorrectSearch}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-white hover:border-violet-400/50 whitespace-nowrap"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Corregir búsqueda</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setManualExternalNonce((n) => n + 1)}
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#7C3AED] px-4 py-2 text-xs font-semibold text-white hover:bg-[#6D28D9] whitespace-nowrap"
+                  >
+                    <Globe className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Buscar ficha externa</span>
+                  </button>
+                </div>
               </div>
-              <div className="flex flex-wrap items-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={onCorrectSearch}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-white hover:border-violet-400/50 whitespace-nowrap"
-                >
-                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Corregir búsqueda</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setManualExternalNonce((n) => n + 1)}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-[#7C3AED] px-4 py-2 text-xs font-semibold text-white hover:bg-[#6D28D9] whitespace-nowrap"
-                >
-                  <Globe className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Buscar ficha externa</span>
-                </button>
+
+              <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                {SPECIAL_STORE_ORDER.map((storeKey) => {
+                  const storeLabel = STORE_FALLBACK_SEARCH[storeKey].nombre;
+                  const href = buildFallbackAffiliateSearchUrl(
+                    storeKey,
+                    outcome.parsed.rawQuery,
+                    region
+                  );
+                  return (
+                    <a
+                      key={storeKey}
+                      href={href}
+                      target="_blank"
+                      rel="nofollow sponsored noopener noreferrer"
+                      onClick={() => onTrackOfferClick(outcome.parsed.rawQuery, storeLabel)}
+                      className="inline-flex min-h-[44px] items-center justify-between gap-2 rounded-xl border border-violet-400/40 bg-[#7C3AED]/18 px-4 py-2.5 text-xs font-bold text-white transition-colors hover:border-violet-300 hover:bg-[#7C3AED]/35"
+                    >
+                      <span>Buscar en {storeLabel}</span>
+                      <ArrowUpRight className="h-4 w-4 shrink-0 text-violet-200" aria-hidden="true" />
+                    </a>
+                  );
+                })}
               </div>
             </div>
 

@@ -68,10 +68,27 @@ export interface AdminPriceUpsertInput {
 
 export interface LivePricesResult {
   prices: MangaPriceRecord[];
-  source: 'supabase' | 'none';
+  source: 'supabase' | 'google-search' | 'none';
+}
+
+export interface GroundedPriceSource {
+  title: string;
+  url: string;
+}
+
+export interface GroundedPriceLookupResult {
+  ok: boolean;
+  prices: MangaPriceRecord[];
+  sources: GroundedPriceSource[];
+  summary: string | null;
+  checkedAt: string;
+  cached: boolean;
+  error?: string;
 }
 
 const SUPABASE_PRICE_CACHE_TTL_MS = 5 * 60 * 1000; // 5 minutos en memoria por serie
+const GROUNDED_PRICE_CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutos en cliente
+const GROUNDED_SESSION_PREFIX = 'tenkai_grounded_prices_v1:';
 
 interface CachedSupabaseBucket {
   rows: MangaPriceRecord[];
@@ -318,7 +335,7 @@ function normalizePriceRow(row: Record<string, unknown>): MangaPriceRecord | nul
     current_price: priceNum,
     last_updated: verifiedAt,
     updated_at: verifiedAt,
-    is_google_fallback: false,
+    is_google_fallback: Boolean(row.is_google_fallback),
   };
 }
 
@@ -577,6 +594,230 @@ export function buildVolumePurchaseLinks(
   });
 }
 
+const groundedPriceMemoryCache = new Map<
+  string,
+  { result: GroundedPriceLookupResult; fetchedAt: number }
+>();
+const inFlightGroundedLookups = new Map<string, Promise<GroundedPriceLookupResult>>();
+
+function readGroundedSessionCache(cacheKey: string): GroundedPriceLookupResult | null {
+  try {
+    const raw = sessionStorage.getItem(`${GROUNDED_SESSION_PREFIX}${cacheKey}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as {
+      result?: GroundedPriceLookupResult;
+      fetchedAt?: number;
+    };
+    if (
+      parsed?.result?.ok &&
+      Array.isArray(parsed.result.prices) &&
+      parsed.fetchedAt &&
+      Date.now() - parsed.fetchedAt < GROUNDED_PRICE_CACHE_TTL_MS
+    ) {
+      return { ...parsed.result, cached: true };
+    }
+  } catch {
+    // Ignorar errores de sessionStorage
+  }
+  return null;
+}
+
+function writeGroundedSessionCache(cacheKey: string, result: GroundedPriceLookupResult): void {
+  if (!result.ok || result.prices.length === 0) return;
+  try {
+    sessionStorage.setItem(
+      `${GROUNDED_SESSION_PREFIX}${cacheKey}`,
+      JSON.stringify({ result, fetchedAt: Date.now() })
+    );
+  } catch {
+    // Ignorar errores de cuota
+  }
+}
+
+/**
+ * Consulta precios reales actualizados usando Google Search Grounding (gemini-4-hydrogen)
+ * en el backend (`/api/manga-prices`) para cualquier manga y tomo del catálogo.
+ */
+export async function fetchGroundedMangaPrices(options: {
+  seriesId: string;
+  seriesTitle: string;
+  volume: number | null;
+  editionName?: string | null;
+  editorial?: string | null;
+  isbn?: string | null;
+  region: PriceRegion;
+  forceRefresh?: boolean;
+  signal?: AbortSignal;
+}): Promise<GroundedPriceLookupResult> {
+  const {
+    seriesId,
+    seriesTitle,
+    volume,
+    editionName = null,
+    editorial = null,
+    isbn = null,
+    region,
+    forceRefresh = false,
+    signal,
+  } = options;
+
+  const cleanTitle = (seriesTitle || '').trim();
+  const cleanSeriesId = (seriesId || getSeriesTitleSlug(cleanTitle) || 'manga').trim();
+  if (!cleanTitle) {
+    return {
+      ok: false,
+      prices: [],
+      sources: [],
+      summary: null,
+      checkedAt: new Date().toISOString(),
+      cached: false,
+      error: 'Título requerido para consultar precios.',
+    };
+  }
+
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError');
+  }
+
+  const cacheKey = `${cleanSeriesId}::${volume ?? editionName ?? 'serie'}::${region}`;
+
+  if (!forceRefresh) {
+    const mem = groundedPriceMemoryCache.get(cacheKey);
+    if (mem && Date.now() - mem.fetchedAt < GROUNDED_PRICE_CACHE_TTL_MS) {
+      return { ...mem.result, cached: true };
+    }
+    const sess = readGroundedSessionCache(cacheKey);
+    if (sess) {
+      groundedPriceMemoryCache.set(cacheKey, { result: sess, fetchedAt: Date.now() });
+      return sess;
+    }
+  }
+
+  let sharedPromise = !forceRefresh ? inFlightGroundedLookups.get(cacheKey) : undefined;
+  if (!sharedPromise) {
+    sharedPromise = (async (): Promise<GroundedPriceLookupResult> => {
+      try {
+        const res = await fetch('/api/manga-prices', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            seriesId: cleanSeriesId,
+            seriesTitle: cleanTitle,
+            volume,
+            editionName,
+            editorial,
+            isbn,
+            region,
+            forceRefresh,
+          }),
+        });
+
+        const contentType = res.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) {
+          return {
+            ok: false,
+            prices: [],
+            sources: [],
+            summary: null,
+            checkedAt: new Date().toISOString(),
+            cached: false,
+            error: 'El servicio de precios de Google Search no está disponible en modo estático.',
+          };
+        }
+
+        const data = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          prices?: Array<Record<string, unknown>>;
+          sources?: Array<{ title?: string; url?: string }>;
+          summary?: string | null;
+          checkedAt?: string;
+          cached?: boolean;
+          error?: string;
+        } | null;
+
+        if (!res.ok || !data || data.ok === false) {
+          return {
+            ok: false,
+            prices: [],
+            sources: [],
+            summary: null,
+            checkedAt: data?.checkedAt || new Date().toISOString(),
+            cached: false,
+            error: data?.error || 'No se pudieron consultar precios en Google Search en este momento.',
+          };
+        }
+
+        const normalizedPrices = (Array.isArray(data.prices) ? data.prices : [])
+          .map((row) => normalizePriceRow({ ...row, is_google_fallback: true }))
+          .filter((r): r is MangaPriceRecord => r !== null && r.price > 0);
+
+        const sources: GroundedPriceSource[] = (Array.isArray(data.sources) ? data.sources : [])
+          .map((s) => {
+            const safe = sanitizeHttpUrl(s?.url);
+            if (!safe) return null;
+            return {
+              title: typeof s?.title === 'string' && s.title.trim() ? s.title.trim() : new URL(safe).hostname,
+              url: safe,
+            };
+          })
+          .filter((s): s is GroundedPriceSource => s !== null);
+
+        const result: GroundedPriceLookupResult = {
+          ok: true,
+          prices: sortRecordsByTotalAsc(normalizedPrices),
+          sources,
+          summary: typeof data.summary === 'string' ? data.summary : null,
+          checkedAt: data.checkedAt || new Date().toISOString(),
+          cached: Boolean(data.cached),
+        };
+
+        if (result.prices.length > 0) {
+          groundedPriceMemoryCache.set(cacheKey, { result, fetchedAt: Date.now() });
+          writeGroundedSessionCache(cacheKey, result);
+        }
+
+        return result;
+      } catch {
+        return {
+          ok: false,
+          prices: [],
+          sources: [],
+          summary: null,
+          checkedAt: new Date().toISOString(),
+          cached: false,
+          error: 'No se pudo conectar con el servidor para consultar precios en Google Search.',
+        };
+      }
+    })().finally(() => {
+      inFlightGroundedLookups.delete(cacheKey);
+    });
+
+    if (!forceRefresh) {
+      inFlightGroundedLookups.set(cacheKey, sharedPromise);
+    }
+  }
+
+  return await new Promise<GroundedPriceLookupResult>((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const onAbort = () => reject(new DOMException('Aborted', 'AbortError'));
+    signal?.addEventListener('abort', onAbort, { once: true });
+
+    sharedPromise!.then(
+      (res) => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve(res);
+      },
+      (err) => {
+        signal?.removeEventListener('abort', onAbort);
+        reject(err);
+      }
+    );
+  });
+}
+
 // ============================================================================
 // FUNCIONES EXCLUSIVAS DEL PANEL DE ADMINISTRACIÓN (#/admin)
 // ============================================================================
@@ -726,3 +967,70 @@ export async function deleteAdminMangaPrice(id: string, seriesId: string): Promi
 
   invalidateSeriesPricesCache(seriesId);
 }
+
+export interface AdminSerpApiSyncResult {
+  ok: boolean;
+  mode: 'individual' | 'batch_all';
+  provider: 'serpapi-google-shopping' | 'google-books-fallback' | 'none';
+  hasPriceApiKey: boolean;
+  skipped: boolean;
+  reason?: string;
+  processedMangas: number;
+  upsertedOffers: number;
+  warnings: string[];
+  timestamp: string;
+}
+
+export async function triggerAdminSerpApiPriceSync(options: {
+  seriesId: string;
+  seriesTitle: string;
+  volume: number | null;
+  region: PriceRegion;
+  force?: boolean;
+}): Promise<AdminSerpApiSyncResult> {
+  const supabase = await getSupabaseClient();
+  if (!supabase) {
+    throw new Error('Supabase no está configurado en el entorno.');
+  }
+
+  const { data, error } = await supabase.functions.invoke('update-manga-prices', {
+    body: {
+      series_id: options.seriesId.trim(),
+      title: options.seriesTitle.trim(),
+      volume: options.volume,
+      region: options.region,
+      force: options.force ?? true,
+    },
+  });
+
+  if (error) {
+    const msg = error.message || 'No se pudo ejecutar la Edge Function update-manga-prices.';
+    if (/failed to send|fetch|404|not found/i.test(msg)) {
+      throw new Error(
+        'La Edge Function "update-manga-prices" aún no está desplegada en tu proyecto de Supabase.'
+      );
+    }
+    throw new Error(msg);
+  }
+
+  const payload = (data || {}) as Partial<AdminSerpApiSyncResult> & { error?: string };
+  if (!payload.ok) {
+    throw new Error(payload.error || 'La actualización automática devolvió un error.');
+  }
+
+  invalidateSeriesPricesCache(options.seriesId.trim());
+
+  return {
+    ok: true,
+    mode: payload.mode === 'batch_all' ? 'batch_all' : 'individual',
+    provider: payload.provider || 'none',
+    hasPriceApiKey: Boolean(payload.hasPriceApiKey),
+    skipped: Boolean(payload.skipped),
+    reason: payload.reason,
+    processedMangas: Number(payload.processedMangas || 0),
+    upsertedOffers: Number(payload.upsertedOffers || 0),
+    warnings: Array.isArray(payload.warnings) ? payload.warnings : [],
+    timestamp: payload.timestamp || new Date().toISOString(),
+  };
+}
+

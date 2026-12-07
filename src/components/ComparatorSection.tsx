@@ -34,12 +34,22 @@ import { ImageWithFallback } from './ImageWithFallback';
 import {
   calculatePriceDrop,
   fetchLiveMangaPrices,
-  formatCurrencyPrice,
   LivePricesResult,
   prefetchMangaPricesBatch,
 } from '../services/priceService';
 import { isSupabaseConfigured } from '../lib/supabase.js';
 import { useSubtle3DTilt } from '../lib/useSubtle3DTilt';
+import {
+  buildAffiliateUrl,
+  buildFallbackAffiliateSearchUrl,
+  STORE_FALLBACK_SEARCH,
+} from '../lib/affiliate';
+import {
+  findSpecialCatalogEntry,
+  getSpecialCheapestStore,
+  SPECIAL_STORE_META,
+  SPECIAL_STORE_ORDER,
+} from '../data/specialCatalog';
 
 export type SortOption = 'discount' | 'popularity' | 'price';
 export type CatalogFilterCategory = 'Todos' | CatalogCategory;
@@ -318,9 +328,37 @@ function CatalogMangaCard({
     }
   }, [bestOfferDrop.hasDrop, bestOfferDrop.discountPct, item.id, onOfferDropChange]);
 
+  const specialFixedEntry = useMemo(
+    () =>
+      findSpecialCatalogEntry({
+        catalogId: item.id,
+        title: cleanTitle,
+        volumeNumber: selectedVol,
+      }),
+    [item.id, cleanTitle, selectedVol]
+  );
+
+  const cheapestSpecialStore = useMemo(
+    () => (specialFixedEntry ? getSpecialCheapestStore(specialFixedEntry.tiendas) : null),
+    [specialFixedEntry]
+  );
+
   const amazonVolumeUrl = `https://www.amazon.com/s?k=${encodeURIComponent(cleanTitle)}+Vol+${selectedVol}+Manga`;
   const effectiveBuyUrl =
-    selectedVol === 1 && bestOffer ? bestOffer.product_url : amazonVolumeUrl;
+    selectedVol === 1 && bestOffer && bestOffer.product_url
+      ? buildAffiliateUrl(bestOffer.product_url, bestOffer.store_id || bestOffer.store_name)
+      : specialFixedEntry && cheapestSpecialStore
+        ? buildAffiliateUrl(
+            specialFixedEntry.tiendas[cheapestSpecialStore].url,
+            cheapestSpecialStore
+          )
+        : buildAffiliateUrl(amazonVolumeUrl, 'amazon');
+  const effectiveBuyStoreLabel =
+    selectedVol === 1 && bestOffer
+      ? bestOffer.store_name
+      : specialFixedEntry && cheapestSpecialStore
+        ? SPECIAL_STORE_META[cheapestSpecialStore].label
+        : 'Amazon';
   const animateStaggerDelay = index >= 5 ? Math.min(index - 5, 10) * 0.02 : 0;
 
   return (
@@ -453,24 +491,6 @@ function CatalogMangaCard({
 
       {/* Selector de volumen + Acciones en una sola fila: Ver tomos y Comprar */}
       <div className="mt-2.5 flex flex-col gap-1.5 border-t border-white/10 pt-2.5">
-        {bestOffer && selectedVol === 1 && (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-[#7C3AED]/35 bg-[#7C3AED]/10 px-2 py-1">
-            <span className="truncate text-[11px] font-semibold text-gray-200">
-              {bestOffer.store_name}
-            </span>
-            <div className="flex items-baseline gap-1.5 shrink-0">
-              {bestOfferDrop.hasDrop && bestOffer.previous_price !== null && (
-                <span className="font-mono-nums text-[10px] text-gray-500 line-through">
-                  {formatCurrencyPrice(bestOffer.previous_price, bestOffer.currency)}
-                </span>
-              )}
-              <span className="font-mono-nums text-xs font-extrabold text-emerald-300">
-                {formatCurrencyPrice(bestOffer.current_price, bestOffer.currency)}
-              </span>
-            </div>
-          </div>
-        )}
-
         {/* Selector de tomo (Tomo 1 hasta Tomo N) */}
         <div className="flex items-center justify-between gap-1 rounded-lg border border-white/12 bg-[#0B0B14]/85 px-1 py-0.5">
           <button
@@ -522,11 +542,11 @@ function CatalogMangaCard({
           <a
             href={effectiveBuyUrl}
             target="_blank"
-            rel="noopener noreferrer"
+            rel="nofollow sponsored noopener noreferrer"
             onClick={() =>
               onTrackBuyClick(
                 `${item.title} Tomo ${selectedVol}`,
-                selectedVol === 1 && bestOffer ? bestOffer.store_name : 'Amazon'
+                effectiveBuyStoreLabel
               )
             }
             aria-label={`Comprar ${item.title} Tomo ${selectedVol}`}
@@ -895,8 +915,39 @@ export function ComparatorSection({
             No encontramos ese manga en los {MANGA_CATALOG.length} títulos locales
           </h3>
           <p className="mt-1 max-w-md text-sm text-[#9CA3AF]">
-            Puedes limpiar los filtros para ver los {MANGA_CATALOG.length} mangas o buscar este título y tomo específico en tiendas externas.
+            Puedes limpiar los filtros para ver los {MANGA_CATALOG.length} mangas o consultar el precio directamente en tiendas oficiales.
           </p>
+
+          {searchQuery.trim() && (
+            <div className="mt-5 w-full max-w-2xl rounded-xl border border-[#7C3AED]/35 bg-[#0B0B14]/80 p-4">
+              <p className="text-xs font-extrabold uppercase tracking-wider text-violet-300">
+                Consultar precio en la página
+              </p>
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                {SPECIAL_STORE_ORDER.map((storeKey) => {
+                  const storeLabel = STORE_FALLBACK_SEARCH[storeKey].nombre;
+                  const href = buildFallbackAffiliateSearchUrl(
+                    storeKey,
+                    searchQuery.trim()
+                  );
+                  return (
+                    <a
+                      key={storeKey}
+                      href={href}
+                      target="_blank"
+                      rel="nofollow sponsored noopener noreferrer"
+                      onClick={() => onTrackOfferClick(searchQuery.trim(), storeLabel)}
+                      className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-violet-400/40 bg-[#7C3AED]/20 px-3 py-2 text-xs font-bold text-white transition-colors hover:border-violet-300 hover:bg-[#7C3AED]/35"
+                    >
+                      <span>{storeLabel}</span>
+                      <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-violet-200" aria-hidden="true" />
+                    </a>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
           <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
             {searchQuery.trim() && onExternalSearch && (
               <button

@@ -1,33 +1,66 @@
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
+type PriceRegion = 'ES' | 'MX' | 'LATAM';
+type PriceMedium = 'physical' | 'digital';
+type PriceCurrency = 'EUR' | 'MXN' | 'USD' | 'ARS' | 'COP' | 'CLP' | 'PEN';
+
 interface CatalogMangaInput {
-  manga_slug: string;
+  series_id: string;
   title: string;
   search_query?: string;
-  volume_number: number;
-  region: 'ES' | 'MX' | 'LATAM';
-  currency: string;
+  volume: number | null;
+  region: PriceRegion;
+  currency: PriceCurrency;
 }
 
 interface ExistingPriceRow {
-  manga_slug: string;
-  volume_number: number;
-  store_name: string;
-  current_price: number;
-  previous_price: number | null;
-  updated_at: string;
+  series_id: string;
+  volume: number | null;
+  store_id: string;
+  medium: PriceMedium;
+  region: PriceRegion;
+  price: number;
+  verified_at: string;
 }
 
 interface StorePriceQuote {
-  store_name: string;
-  current_price: number;
-  currency: string;
-  buy_url: string;
+  store_id: string;
+  medium: PriceMedium;
+  price: number;
+  currency: PriceCurrency;
+  shipping_cost: number | null;
+  in_stock: boolean | null;
+  product_url: string;
+}
+
+interface MangaPriceUpsertRow {
+  series_id: string;
+  series_title: string;
+  volume: number | null;
+  store_id: string;
+  medium: PriceMedium;
+  region: PriceRegion;
+  price: number;
+  currency: PriceCurrency;
+  shipping_cost: number | null;
+  in_stock: boolean | null;
+  product_url: string;
+  verified_at: string;
 }
 
 const ALLOWED_EXTERNAL_HOSTS = new Set([
   'serpapi.com',
   'www.googleapis.com',
+]);
+
+const ALLOWED_CURRENCIES = new Set<PriceCurrency>([
+  'EUR',
+  'MXN',
+  'USD',
+  'ARS',
+  'COP',
+  'CLP',
+  'PEN',
 ]);
 
 const CORS_HEADERS = {
@@ -41,81 +74,82 @@ const BATCH_PAUSE_MS = 500;
 const STALE_THRESHOLD_MS = 24 * 60 * 60 * 1000; // 24 horas
 
 /**
- * Los 50 títulos principales de MANGA_CATALOG sincronizados en modo masivo (`batch_all`).
+ * Títulos principales del catálogo sincronizados en modo automático (`batch_all`),
+ * alineados 1:1 con los `series_id` canónicos de Tenkai Vault.
  */
-const MANGA_CATALOG_50: CatalogMangaInput[] = [
+const MANGA_CATALOG_BATCH: CatalogMangaInput[] = [
   // Shōnen (20)
-  { manga_slug: 'one-piece', title: 'One Piece', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'jujutsu-kaisen', title: 'Jujutsu Kaisen', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'kimetsu-no-yaiba', title: 'Kimetsu no Yaiba', search_query: 'Demon Slayer Kimetsu no Yaiba Vol 1 manga', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'my-hero-academia', title: 'My Hero Academia', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'tokyo-revengers', title: 'Tokyo Revengers', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'chainsaw-man', title: 'Chainsaw Man', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'dandadan', title: 'Dandadan', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'spy-x-family', title: 'Spy × Family', search_query: 'Spy x Family Vol 1 manga', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'frieren-beyond-journey-s-end', title: "Frieren: Beyond Journey's End", volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'sakamoto-days', title: 'Sakamoto Days', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'attack-on-titan', title: 'Attack on Titan', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'hunter-x-hunter', title: 'Hunter × Hunter', search_query: 'Hunter x Hunter Vol 1 manga', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'kaiju-no-8', title: 'Kaiju No. 8', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'black-clover', title: 'Black Clover', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'bleach', title: 'Bleach', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'naruto', title: 'Naruto', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'dragon-ball-super', title: 'Dragon Ball Super', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'dr-stone', title: 'Dr. Stone', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'kagurabachi', title: 'Kagurabachi', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'yomi-no-tsugai', title: 'Yomi no Tsugai', search_query: 'Yomi no Tsugai Daemons of the Shadow Realm Vol 1 manga', volume_number: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'one-piece', title: 'One Piece', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'jujutsu-kaisen', title: 'Jujutsu Kaisen', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-3', title: 'Kimetsu no Yaiba (Demon Slayer)', search_query: 'Kimetsu no Yaiba Demon Slayer Tomo 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'my-hero-academia', title: 'My Hero Academia', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-5', title: 'Tokyo Revengers', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'chainsaw-man', title: 'Chainsaw Man', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-7', title: 'Dandadan', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-8', title: 'Spy × Family', search_query: 'Spy x Family Tomo 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-9', title: "Frieren: Beyond Journey's End", search_query: 'Frieren Tomo 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-10', title: 'Sakamoto Days', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-11', title: 'Attack on Titan (Shingeki no Kyojin)', search_query: 'Ataque a los Titanes Shingeki no Kyojin Tomo 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'hunter-x-hunter', title: 'Hunter × Hunter', search_query: 'Hunter x Hunter Tomo 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-13', title: 'Kaiju No. 8', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-14', title: 'Black Clover', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-15', title: 'Bleach', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'naruto', title: 'Naruto', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'dragon-ball-super', title: 'Dragon Ball Super', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-18', title: 'Dr. Stone', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-19', title: 'Kagurabachi', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-20', title: 'Yomi no Tsugai', search_query: 'Yomi no Tsugai Tomo 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
 
   // Deportes (15)
-  { manga_slug: 'blue-lock', title: 'Blue Lock', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'haikyu', title: 'Haikyu!!', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'slam-dunk', title: 'Slam Dunk', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'ao-ashi', title: 'Ao Ashi', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'hajime-no-ippo', title: 'Hajime no Ippo', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'captain-tsubasa', title: 'Captain Tsubasa', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'major-major-2nd', title: 'Major / Major 2nd', search_query: 'Major 2nd Vol 1 manga', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'the-prince-of-tennis', title: 'The Prince of Tennis', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'ace-of-diamond', title: 'Ace of Diamond', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'kuroko-s-basketball', title: "Kuroko's Basketball", volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'yowamushi-pedal', title: 'Yowamushi Pedal', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'eyeshield-21', title: 'Eyeshield 21', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'ahiru-no-sora', title: 'Ahiru no Sora', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'medalist', title: 'Medalist', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'oblivion-battery', title: 'Oblivion Battery', volume_number: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'blue-lock', title: 'Blue Lock', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'haikyu', title: 'Haikyu!!', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'slam-dunk', title: 'Slam Dunk', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'ao-ashi', title: 'Ao Ashi', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'hajime-no-ippo', title: 'Hajime no Ippo', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-26', title: 'Captain Tsubasa', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-27', title: 'Major / Major 2nd', search_query: 'Major 2nd Vol 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-28', title: 'The Prince of Tennis', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-29', title: 'Ace of Diamond (Daiya no Ace)', search_query: 'Ace of Diamond Vol 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-30', title: "Kuroko's Basketball", volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-31', title: 'Yowamushi Pedal', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-32', title: 'Eyeshield 21', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-33', title: 'Ahiru no Sora', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-34', title: 'Medalist', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-35', title: 'Oblivion Battery (Bōkyaku Battery)', search_query: 'Oblivion Battery Vol 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
 
   // Comedia Romántica (15)
-  { manga_slug: 'blue-box', title: 'Blue Box', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'the-fragrant-flower-blooms-with-dignity', title: 'The Fragrant Flower Blooms with Dignity', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'kaguya-sama-love-is-war', title: 'Kaguya-sama: Love Is War', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'the-quintessential-quintuplets', title: 'The Quintessential Quintuplets', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'komi-can-t-communicate', title: "Komi Can't Communicate", volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'my-dress-up-darling', title: 'My Dress-Up Darling', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'rent-a-girlfriend', title: 'Rent-A-Girlfriend', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'horimiya', title: 'Horimiya', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'wotakoi-love-is-hard-for-otaku', title: 'Wotakoi: Love Is Hard for Otaku', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'kimi-ni-todoke-from-me-to-you', title: 'Kimi ni Todoke: From Me to You', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'the-dangers-in-my-heart', title: 'The Dangers in My Heart', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'don-t-toy-with-me-miss-nagatoro', title: "Don't Toy with Me, Miss Nagatoro", volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'teasing-master-takagi-san', title: 'Teasing Master Takagi-san', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'my-love-story-with-yamada-kun-at-lv999', title: 'My Love Story with Yamada-kun at Lv999', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'fly-me-to-the-moon', title: 'Fly Me to the Moon', volume_number: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-36', title: 'Blue Box (Ao no Hako)', search_query: 'Blue Box Ao no Hako Tomo 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-37', title: 'The Fragrant Flower Blooms with Dignity', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'kaguya-sama', title: 'Kaguya-sama: Love Is War', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-39', title: 'The Quintessential Quintuplets', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'komi-san', title: "Komi Can't Communicate", search_query: 'Komi-san no puede comunicarse Tomo 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'sono-bisque-doll', title: 'My Dress-Up Darling', search_query: 'My Dress-Up Darling Sono Bisque Doll Tomo 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-42', title: 'Rent-A-Girlfriend', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'horimiya', title: 'Horimiya', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-44', title: 'Wotakoi: Love Is Hard for Otaku', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-45', title: 'Kimi ni Todoke: From Me to You', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-46', title: 'The Dangers in My Heart', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-47', title: "Don't Toy with Me, Miss Nagatoro", volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-48', title: 'Teasing Master Takagi-san', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-49', title: 'My Love Story with Yamada-kun at Lv999', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-50', title: 'Fly Me to the Moon (Tonikaku Kawaii)', search_query: 'Fly Me to the Moon Tonikaku Kawaii Tomo 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
 
   // Seinen (15)
-  { manga_slug: 'berserk', title: 'Berserk', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'vinland-saga', title: 'Vinland Saga', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'vagabond', title: 'Vagabond', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'monster', title: 'Monster', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'kingdom', title: 'Kingdom', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'tokyo-ghoul', title: 'Tokyo Ghoul', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'goodnight-punpun', title: 'Goodnight Punpun', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: '20th-century-boys', title: '20th Century Boys', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'dorohedoro', title: 'Dorohedoro', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'golden-kamuy', title: 'Golden Kamuy', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'witch-hat-atelier', title: 'Witch Hat Atelier', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'pluto', title: 'Pluto', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'hellsing', title: 'Hellsing', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'gantz', title: 'Gantz', volume_number: 1, region: 'ES', currency: 'EUR' },
-  { manga_slug: 'blame', title: 'Blame!', volume_number: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'berserk', title: 'Berserk', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'vinland-saga', title: 'Vinland Saga', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-53', title: 'Vagabond', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-54', title: 'Monster', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-55', title: 'Kingdom', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-56', title: 'Tokyo Ghoul', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-57', title: 'Goodnight Punpun (Oyasumi Punpun)', search_query: 'Buenas noches Punpun Oyasumi Punpun Tomo 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-58', title: '20th Century Boys', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-59', title: 'Dorohedoro', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-60', title: 'Golden Kamuy', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-61', title: 'Witch Hat Atelier', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-62', title: 'Pluto', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-63', title: 'Hellsing', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-64', title: 'Gantz', volume: 1, region: 'ES', currency: 'EUR' },
+  { series_id: 'catalog-65', title: 'Blame!', volume: 1, region: 'ES', currency: 'EUR' },
 ];
 
 function sleep(ms: number): Promise<void> {
@@ -132,7 +166,7 @@ function isSafeHttpUrl(rawUrl: unknown): rawUrl is string {
   }
 }
 
-function slugifyTitle(raw: string): string {
+function slugifyId(raw: string, maxLength = 120): string {
   return raw
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
@@ -141,31 +175,116 @@ function slugifyTitle(raw: string): string {
     .replace(/×/g, 'x')
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 120);
+    .slice(0, maxLength);
 }
 
-function normalizeCurrency(rawPriceText: unknown, fallbackCurrency = 'USD'): string {
-  if (typeof rawPriceText !== 'string') return fallbackCurrency.toUpperCase();
-  const upper = rawPriceText.toUpperCase();
-  if (upper.includes('€') || upper.includes('EUR')) return 'EUR';
-  if (upper.includes('MX$') || upper.includes('MXN')) return 'MXN';
-  if (upper.includes('$') || upper.includes('USD')) return 'USD';
-  return fallbackCurrency.toUpperCase();
-}
-
-function defaultCurrencyForRegion(region: 'ES' | 'MX' | 'LATAM'): string {
+function defaultCurrencyForRegion(region: PriceRegion): PriceCurrency {
   if (region === 'ES') return 'EUR';
   if (region === 'MX') return 'MXN';
   return 'USD';
 }
 
+function normalizeCurrency(rawPriceText: unknown, fallbackCurrency: PriceCurrency): PriceCurrency {
+  if (typeof rawPriceText === 'string') {
+    const upper = rawPriceText.trim().toUpperCase();
+    for (const code of ALLOWED_CURRENCIES) {
+      if (upper === code || upper.includes(code)) {
+        return code;
+      }
+    }
+    if (upper.includes('€')) return 'EUR';
+    if (upper.includes('MX$') || upper.includes('MXN')) return 'MXN';
+    if (upper.includes('ARS')) return 'ARS';
+    if (upper.includes('COP')) return 'COP';
+    if (upper.includes('CLP')) return 'CLP';
+    if (upper.includes('PEN') || upper.includes('S/')) return 'PEN';
+    if (upper.includes('$')) {
+      return fallbackCurrency === 'MXN' ? 'MXN' : 'USD';
+    }
+  }
+  return ALLOWED_CURRENCIES.has(fallbackCurrency) ? fallbackCurrency : 'EUR';
+}
+
+function resolveStoreIdAndMedium(
+  sourceName: string,
+  region: PriceRegion
+): { storeId: string; medium: PriceMedium } {
+  const clean = sourceName.trim().toLowerCase();
+
+  if (clean.includes('kindle')) {
+    return { storeId: 'kindle', medium: 'digital' };
+  }
+  if (clean.includes('kobo')) {
+    return { storeId: 'kobo', medium: 'digital' };
+  }
+  if (clean.includes('google play') || clean.includes('google books')) {
+    return { storeId: 'google-play-books', medium: 'digital' };
+  }
+  if (clean.includes('mercadolibre') || clean.includes('mercado libre')) {
+    return { storeId: 'mercado-libre', medium: 'physical' };
+  }
+  if (clean.includes('casa del libro') || clean.includes('casadellibro')) {
+    return { storeId: 'casa-del-libro', medium: 'physical' };
+  }
+  if (clean.includes('norma')) {
+    return { storeId: 'norma-comics', medium: 'physical' };
+  }
+  if (clean.includes('fnac')) {
+    return { storeId: 'fnac-es', medium: 'physical' };
+  }
+  if (clean.includes('panini')) {
+    if (clean.includes('mx') || clean.includes('méxico') || clean.includes('mexico') || region === 'MX') {
+      return { storeId: 'panini-mx', medium: 'physical' };
+    }
+    return { storeId: 'panini-es', medium: 'physical' };
+  }
+  if (clean.includes('buscalibre')) {
+    if (clean.includes('mx') || region === 'MX') {
+      return { storeId: 'buscalibre-mx', medium: 'physical' };
+    }
+    return { storeId: 'buscalibre', medium: 'physical' };
+  }
+  if (clean.includes('amazon')) {
+    if (clean.includes('.es') || clean.includes('amazon es') || (region === 'ES' && !clean.includes('mx'))) {
+      return { storeId: 'amazon-es', medium: 'physical' };
+    }
+    if (clean.includes('.mx') || clean.includes('amazon mx') || region === 'MX') {
+      return { storeId: 'amazon-mx', medium: 'physical' };
+    }
+    return { storeId: 'amazon-global', medium: 'physical' };
+  }
+
+  const slug = slugifyId(sourceName, 64) || 'tienda';
+  const isDigital = /\b(ebook|digital|epub)\b/i.test(clean);
+  return {
+    storeId: slug,
+    medium: isDigital ? 'digital' : 'physical',
+  };
+}
+
+function extractShippingCost(rec: Record<string, unknown>): number | null {
+  if (typeof rec.extracted_shipping === 'number' && Number.isFinite(rec.extracted_shipping) && rec.extracted_shipping >= 0) {
+    return Number(rec.extracted_shipping.toFixed(2));
+  }
+  const deliveryText =
+    typeof rec.delivery === 'string'
+      ? rec.delivery
+      : typeof rec.shipping === 'string'
+        ? rec.shipping
+        : '';
+  if (!deliveryText) return null;
+  if (/gratis|free|gratuito/i.test(deliveryText)) return 0;
+  return null;
+}
+
 function parseSerpApiShoppingResults(
   json: Record<string, unknown>,
-  fallbackCurrency: string
+  region: PriceRegion,
+  fallbackCurrency: PriceCurrency
 ): StorePriceQuote[] {
   const rawList = Array.isArray(json.shopping_results) ? json.shopping_results : [];
   const quotes: StorePriceQuote[] = [];
-  const seenStores = new Set<string>();
+  const seenStoreMedium = new Set<string>();
 
   for (const item of rawList) {
     if (!item || typeof item !== 'object') continue;
@@ -176,6 +295,7 @@ function parseSerpApiShoppingResults(
       typeof rec.extracted_price === 'number'
         ? rec.extracted_price
         : Number(rec.extracted_price);
+
     const buyLink = isSafeHttpUrl(rec.link)
       ? rec.link
       : isSafeHttpUrl(rec.product_link)
@@ -186,15 +306,26 @@ function parseSerpApiShoppingResults(
       continue;
     }
 
-    const storeKey = storeRaw.toLowerCase();
-    if (seenStores.has(storeKey)) continue;
-    seenStores.add(storeKey);
+    const { storeId, medium } = resolveStoreIdAndMedium(storeRaw, region);
+    const dedupeKey = `${storeId}::${medium}`;
+    if (seenStoreMedium.has(dedupeKey)) continue;
+    seenStoreMedium.add(dedupeKey);
+
+    const shippingCost = extractShippingCost(rec);
+    const snippetText = `${typeof rec.snippet === 'string' ? rec.snippet : ''} ${typeof rec.tag === 'string' ? rec.tag : ''}`.toLowerCase();
+    const inStock =
+      snippetText.includes('agotado') || snippetText.includes('out of stock') || snippetText.includes('sin stock')
+        ? false
+        : null;
 
     quotes.push({
-      store_name: storeRaw.slice(0, 80),
-      current_price: Number(priceNum.toFixed(2)),
+      store_id: storeId,
+      medium,
+      price: Number(priceNum.toFixed(2)),
       currency: normalizeCurrency(rec.price, fallbackCurrency),
-      buy_url: buyLink,
+      shipping_cost: shippingCost,
+      in_stock: inStock,
+      product_url: buyLink,
     });
 
     if (quotes.length >= 6) break;
@@ -209,9 +340,10 @@ function parseSerpApiShoppingResults(
 async function fetchPricesFromSerpApi(
   manga: CatalogMangaInput,
   priceApiKey: string
-): Promise<StorePriceQuote[]> {
-  const searchQuery =
-    manga.search_query || `${manga.title} Tomo ${manga.volume_number} manga`;
+): Promise<{ quotes: StorePriceQuote[]; errorMessage?: string }> {
+  const cleanTitle = manga.title.replace(/\s*\([^)]*\)/g, '').trim() || manga.title;
+  const volLabel = manga.volume !== null ? ` Tomo ${manga.volume}` : '';
+  const searchQuery = manga.search_query || `${cleanTitle}${volLabel} manga`;
 
   const endpoint = new URL('https://serpapi.com/search.json');
   endpoint.searchParams.set('engine', 'google_shopping');
@@ -225,7 +357,7 @@ async function fetchPricesFromSerpApi(
   endpoint.searchParams.set('num', '12');
 
   if (!ALLOWED_EXTERNAL_HOSTS.has(endpoint.hostname)) {
-    return [];
+    return { quotes: [], errorMessage: 'Host externo no permitido.' };
   }
 
   const response = await fetch(endpoint.toString(), {
@@ -233,26 +365,32 @@ async function fetchPricesFromSerpApi(
   });
 
   if (!response.ok) {
-    return [];
+    return { quotes: [], errorMessage: `SerpApi respondió con estado ${response.status}.` };
   }
 
   const data = (await response.json()) as Record<string, unknown>;
-  return parseSerpApiShoppingResults(data, manga.currency);
+  if (typeof data.error === 'string' && data.error.trim()) {
+    return { quotes: [], errorMessage: data.error.trim() };
+  }
+
+  return {
+    quotes: parseSerpApiShoppingResults(data, manga.region, manga.currency),
+  };
 }
 
 /**
- * Respaldo silencioso usando Google Books API si no existe `PRICE_API_KEY`
- * o si una consulta no devuelve tiendas físicas.
+ * Respaldo digital con Google Books API si no existe `PRICE_API_KEY`
+ * o si SerpApi no devolvió resultados de tiendas físicas.
  */
 async function fetchPricesFromGoogleBooks(
   manga: CatalogMangaInput,
   googleApiKey?: string
 ): Promise<StorePriceQuote[]> {
+  const cleanTitle = manga.title.replace(/\s*\([^)]*\)/g, '').trim() || manga.title;
+  const volLabel = manga.volume !== null ? ` Vol. ${manga.volume}` : '';
+
   const endpoint = new URL('https://www.googleapis.com/books/v1/volumes');
-  endpoint.searchParams.set(
-    'q',
-    manga.search_query || `${manga.title} Vol. ${manga.volume_number} manga`
-  );
+  endpoint.searchParams.set('q', manga.search_query || `${cleanTitle}${volLabel} manga`);
   endpoint.searchParams.set('maxResults', '5');
   if (googleApiKey) endpoint.searchParams.set('key', googleApiKey);
 
@@ -280,10 +418,13 @@ async function fetchPricesFromGoogleBooks(
     ) {
       return [
         {
-          store_name: 'Google Play Libros',
-          current_price: Number(priceObj.amount.toFixed(2)),
-          currency: String(priceObj.currencyCode || manga.currency || 'USD').toUpperCase(),
-          buy_url: buyUrl,
+          store_id: 'google-play-books',
+          medium: 'digital',
+          price: Number(priceObj.amount.toFixed(2)),
+          currency: normalizeCurrency(String(priceObj.currencyCode || ''), manga.currency),
+          shipping_cost: 0,
+          in_stock: true,
+          product_url: buyUrl,
         },
       ];
     }
@@ -296,47 +437,85 @@ async function fetchStoreQuotesForManga(
   manga: CatalogMangaInput,
   priceApiKey?: string,
   googleBooksKey?: string
-): Promise<StorePriceQuote[]> {
+): Promise<{ quotes: StorePriceQuote[]; provider: 'serpapi-google-shopping' | 'google-books-fallback' | 'none'; warning?: string }> {
   try {
     if (priceApiKey) {
-      const serpQuotes = await fetchPricesFromSerpApi(manga, priceApiKey);
-      if (serpQuotes.length > 0) return serpQuotes;
+      const { quotes: serpQuotes, errorMessage } = await fetchPricesFromSerpApi(manga, priceApiKey);
+      if (serpQuotes.length > 0) {
+        return { quotes: serpQuotes, provider: 'serpapi-google-shopping' };
+      }
+      if (errorMessage) {
+        const gbQuotes = await fetchPricesFromGoogleBooks(manga, googleBooksKey);
+        return {
+          quotes: gbQuotes,
+          provider: gbQuotes.length > 0 ? 'google-books-fallback' : 'none',
+          warning: errorMessage,
+        };
+      }
     }
-    return await fetchPricesFromGoogleBooks(manga, googleBooksKey);
-  } catch {
-    return [];
+
+    const gbQuotes = await fetchPricesFromGoogleBooks(manga, googleBooksKey);
+    return {
+      quotes: gbQuotes,
+      provider: gbQuotes.length > 0 ? 'google-books-fallback' : 'none',
+    };
+  } catch (err) {
+    return {
+      quotes: [],
+      provider: 'none',
+      warning: err instanceof Error ? err.message : 'Error consultando proveedor externo.',
+    };
   }
 }
 
 function sanitizeSingleMangaPayload(body: Record<string, unknown>): CatalogMangaInput | null {
-  const rawTitle = typeof body.title === 'string' ? body.title.trim().slice(0, 140) : '';
-  const rawSlugInput =
-    typeof body.slug === 'string'
-      ? body.slug
-      : typeof body.manga_slug === 'string'
-        ? body.manga_slug
-        : rawTitle;
-  const cleanSlug = slugifyTitle(rawSlugInput);
+  const rawTitle = typeof body.title === 'string'
+    ? body.title.trim().slice(0, 140)
+    : typeof body.series_title === 'string'
+      ? body.series_title.trim().slice(0, 140)
+      : '';
 
-  if (!cleanSlug || !/^[a-z0-9-]{1,120}$/.test(cleanSlug)) return null;
+  const rawSeriesId =
+    typeof body.series_id === 'string' && body.series_id.trim()
+      ? body.series_id.trim().slice(0, 120)
+      : typeof body.slug === 'string' && body.slug.trim()
+        ? slugifyId(body.slug)
+        : typeof body.manga_slug === 'string' && body.manga_slug.trim()
+          ? slugifyId(body.manga_slug)
+          : slugifyId(rawTitle);
 
-  const title = rawTitle || cleanSlug.replace(/-/g, ' ');
-  const volNum =
-    typeof body.volume_number === 'number' && Number.isFinite(body.volume_number)
-      ? Math.min(500, Math.max(0, Math.floor(body.volume_number)))
-      : 1;
+  if (!rawSeriesId || !/^[a-z0-9._-]{1,120}$/i.test(rawSeriesId)) return null;
 
-  const region: 'ES' | 'MX' | 'LATAM' =
+  const title = rawTitle || rawSeriesId.replace(/-/g, ' ');
+
+  let vol: number | null = 1;
+  if (body.volume === null) {
+    vol = null;
+  } else if (typeof body.volume === 'number' && Number.isFinite(body.volume)) {
+    vol = Math.min(500, Math.max(0, Math.floor(body.volume)));
+  } else if (typeof body.volume_number === 'number' && Number.isFinite(body.volume_number)) {
+    vol = Math.min(500, Math.max(0, Math.floor(body.volume_number)));
+  }
+
+  const region: PriceRegion =
     body.region === 'MX' || body.region === 'LATAM' ? body.region : 'ES';
-  const currency =
-    typeof body.currency === 'string' && /^[A-Za-z]{3}$/.test(body.currency.trim())
-      ? body.currency.trim().toUpperCase()
-      : defaultCurrencyForRegion(region);
+
+  const rawCurrency =
+    typeof body.currency === 'string' ? body.currency.trim().toUpperCase() : '';
+  const currency: PriceCurrency = ALLOWED_CURRENCIES.has(rawCurrency as PriceCurrency)
+    ? (rawCurrency as PriceCurrency)
+    : defaultCurrencyForRegion(region);
+
+  const searchQuery =
+    typeof body.search_query === 'string' && body.search_query.trim()
+      ? body.search_query.trim().slice(0, 180)
+      : undefined;
 
   return {
-    manga_slug: cleanSlug,
+    series_id: rawSeriesId,
     title: title.replace(/\s*\([^)]*\)/g, '').trim() || title,
-    volume_number: volNum,
+    search_query: searchQuery,
+    volume: vol,
     region,
     currency,
   };
@@ -376,7 +555,7 @@ Deno.serve(async (req: Request) => {
     auth: { persistSession: false },
   });
 
-  // Leer body opcional (sin fallar si la petición viene vacía desde pg_net / Cron)
+  // Leer body opcional (soporta peticiones vacías desde pg_cron / pg_net)
   let rawBody: Record<string, unknown> | null = null;
   if (req.method === 'POST') {
     try {
@@ -400,31 +579,40 @@ Deno.serve(async (req: Request) => {
 
   const isIndividualMode = Boolean(singleItemInput);
 
-  // Verificar credenciales según el modo:
-  // - Modo masivo (batch_all / Cron): exclusivo para SUPABASE_SERVICE_ROLE_KEY o CRON_SECRET.
-  // - Modo individual (bajo demanda desde frontend): acepta también SUPABASE_ANON_KEY o JWT de usuario válido.
+  // Autenticación:
+  // - Privilegiados: SUPABASE_SERVICE_ROLE_KEY, CRON_SECRET, o un usuario presente en `public.admins`.
+  // - Modo individual no privilegiado: acepta SUPABASE_ANON_KEY / usuario autenticado (con caché 24h).
   const authHeader = req.headers.get('Authorization') || '';
   const bearerToken = authHeader.replace(/^Bearer\s+/i, '').trim();
   const apiKeyHeader = (req.headers.get('apikey') || '').trim();
+  const cronHeader = (req.headers.get('x-cron-secret') || '').trim();
+
+  let isAdminUser = false;
+  let hasAuthenticatedUser = false;
+
+  if (bearerToken && bearerToken !== serviceRoleKey && bearerToken !== supabaseAnonKey) {
+    const { data: userData, error: userError } = await supabase.auth.getUser(bearerToken);
+    if (!userError && userData?.user?.id) {
+      hasAuthenticatedUser = true;
+      const { data: adminRow } = await supabase
+        .from('admins')
+        .select('user_id')
+        .eq('user_id', userData.user.id)
+        .maybeSingle();
+      isAdminUser = Boolean(adminRow?.user_id === userData.user.id);
+    }
+  }
 
   const isPrivilegedCaller =
     bearerToken === serviceRoleKey ||
-    (Boolean(cronSecret) && bearerToken === cronSecret);
+    (Boolean(cronSecret) && (bearerToken === cronSecret || cronHeader === cronSecret)) ||
+    isAdminUser;
 
-  let isIndividualAuthorized = isPrivilegedCaller;
-  if (!isIndividualAuthorized && isIndividualMode) {
-    if (
-      Boolean(supabaseAnonKey) &&
-      (bearerToken === supabaseAnonKey || apiKeyHeader === supabaseAnonKey)
-    ) {
-      isIndividualAuthorized = true;
-    } else if (bearerToken) {
-      const { data: userData, error: userError } = await supabase.auth.getUser(bearerToken);
-      if (!userError && userData?.user) {
-        isIndividualAuthorized = true;
-      }
-    }
-  }
+  const isIndividualAuthorized =
+    isPrivilegedCaller ||
+    hasAuthenticatedUser ||
+    (Boolean(supabaseAnonKey) &&
+      (bearerToken === supabaseAnonKey || apiKeyHeader === supabaseAnonKey));
 
   if (isIndividualMode ? !isIndividualAuthorized : !isPrivilegedCaller) {
     return Response.json(
@@ -433,36 +621,38 @@ Deno.serve(async (req: Request) => {
     );
   }
 
-  // Determinar lista a procesar según modo
+  // Lista objetivo
   let catalogToSync: CatalogMangaInput[] = [];
   if (isIndividualMode && singleItemInput) {
     catalogToSync = [singleItemInput];
   } else if (rawBody && Array.isArray(rawBody.mangas) && rawBody.mangas.length > 0) {
     catalogToSync = sanitizeBatchList(rawBody.mangas);
   } else {
-    catalogToSync = MANGA_CATALOG_50;
+    catalogToSync = MANGA_CATALOG_BATCH;
   }
 
   if (catalogToSync.length === 0) {
-    catalogToSync = MANGA_CATALOG_50;
+    catalogToSync = MANGA_CATALOG_BATCH;
   }
 
-  // Consultar precios existentes para:
-  // 1) Proteger contra consultas repetidas (<24h) en modo individual bajo demanda
-  // 2) Preservar `previous_price` solo cuando `current_price` realmente cambia
-  const targetSlugs = Array.from(new Set(catalogToSync.map((m) => m.manga_slug)));
-  const existingByCompositeKey = new Map<
-    string,
-    Pick<ExistingPriceRow, 'current_price' | 'previous_price' | 'updated_at'>
-  >();
+  // Opcional: limitar tamaño del lote por llamada (útil para cuidar el límite mensual de SerpApi)
+  const rawLimit =
+    typeof rawBody?.limit === 'number' && Number.isFinite(rawBody.limit) && rawBody.limit > 0
+      ? Math.min(catalogToSync.length, Math.floor(rawBody.limit))
+      : null;
+  if (!isIndividualMode && rawLimit) {
+    catalogToSync = catalogToSync.slice(0, rawLimit);
+  }
+
+  // Consultar filas existentes para aplicar caché de 24h en peticiones individuales no forzadas
+  const targetSeriesIds = Array.from(new Set(catalogToSync.map((m) => m.series_id)));
   let newestExistingForSingleMs = 0;
 
-  for (let i = 0; i < targetSlugs.length; i += 50) {
-    const slugChunk = targetSlugs.slice(i, i + 50);
+  if (isIndividualMode && singleItemInput) {
     const { data: existingRows, error: selectError } = await supabase
       .from('manga_prices')
-      .select('manga_slug, volume_number, store_name, current_price, previous_price, updated_at')
-      .in('manga_slug', slugChunk);
+      .select('series_id, volume, store_id, medium, region, price, verified_at')
+      .in('series_id', targetSeriesIds);
 
     if (selectError) {
       return Response.json(
@@ -472,34 +662,24 @@ Deno.serve(async (req: Request) => {
     }
 
     for (const row of (existingRows || []) as Array<Partial<ExistingPriceRow>>) {
-      if (!row.manga_slug || !row.store_name || typeof row.current_price !== 'number') continue;
-      const vol = typeof row.volume_number === 'number' ? row.volume_number : 1;
-      const updatedIso = typeof row.updated_at === 'string' ? row.updated_at : '';
-      const updatedMs = updatedIso ? Date.parse(updatedIso) : 0;
+      const rowVol = row.volume === null || row.volume === undefined ? null : Number(row.volume);
+      const sameVol =
+        singleItemInput.volume === null ? rowVol === null : rowVol === singleItemInput.volume;
+      const sameRegion = row.region === singleItemInput.region;
+      const verifiedMs = typeof row.verified_at === 'string' ? Date.parse(row.verified_at) : 0;
 
       if (
-        isIndividualMode &&
-        singleItemInput &&
-        row.manga_slug === singleItemInput.manga_slug &&
-        vol === singleItemInput.volume_number &&
-        Number.isFinite(updatedMs) &&
-        updatedMs > newestExistingForSingleMs
+        row.series_id === singleItemInput.series_id &&
+        sameVol &&
+        sameRegion &&
+        Number.isFinite(verifiedMs) &&
+        verifiedMs > newestExistingForSingleMs
       ) {
-        newestExistingForSingleMs = updatedMs;
+        newestExistingForSingleMs = verifiedMs;
       }
-
-      existingByCompositeKey.set(`${row.manga_slug}::${vol}::${row.store_name}`, {
-        current_price: Number(row.current_price),
-        previous_price:
-          row.previous_price !== null && row.previous_price !== undefined
-            ? Number(row.previous_price)
-            : null,
-        updated_at: updatedIso,
-      });
     }
   }
 
-  // En modo individual desde cliente no privilegiado, si hay datos < 24h evitamos llamadas externas innecesarias
   const forceRefresh = Boolean(isPrivilegedCaller && rawBody?.force === true);
   if (
     isIndividualMode &&
@@ -511,6 +691,8 @@ Deno.serve(async (req: Request) => {
       {
         ok: true,
         mode: 'individual',
+        provider: priceApiKey ? 'serpapi-google-shopping' : 'google-books-fallback',
+        hasPriceApiKey: Boolean(priceApiKey),
         skipped: true,
         reason: 'fresh_cache',
         processedMangas: 1,
@@ -521,20 +703,12 @@ Deno.serve(async (req: Request) => {
     );
   }
 
-  // Consultar API externa por lotes con pausas de 500ms entre lotes para no saturar la API
-  const dedupedPayloads = new Map<
-    string,
-    {
-      manga_slug: string;
-      volume_number: number;
-      store_name: string;
-      current_price: number;
-      previous_price: number | null;
-      currency: string;
-      buy_url: string;
-      updated_at: string;
-    }
-  >();
+  // Consultar proveedor externo por lotes para respetar límites de tasa
+  const dedupedPayloads = new Map<string, MangaPriceUpsertRow>();
+  const warnings: string[] = [];
+  let usedProvider: 'serpapi-google-shopping' | 'google-books-fallback' | 'none' = priceApiKey
+    ? 'serpapi-google-shopping'
+    : 'google-books-fallback';
 
   const nowIso = new Date().toISOString();
 
@@ -542,34 +716,36 @@ Deno.serve(async (req: Request) => {
     const batch = catalogToSync.slice(i, i + BATCH_SIZE);
     const batchResults = await Promise.all(
       batch.map(async (manga) => {
-        const quotes = await fetchStoreQuotesForManga(manga, priceApiKey, googleBooksKey);
-        return { manga, quotes };
+        const res = await fetchStoreQuotesForManga(manga, priceApiKey, googleBooksKey);
+        return { manga, ...res };
       })
     );
 
-    for (const { manga, quotes } of batchResults) {
-      for (const quote of quotes) {
-        const compositeKey = `${manga.manga_slug}::${manga.volume_number}::${quote.store_name}`;
-        const existing = existingByCompositeKey.get(compositeKey);
+    for (const { manga, quotes, provider, warning } of batchResults) {
+      if (warning && warnings.length < 5) {
+        warnings.push(`${manga.title}: ${warning}`);
+      }
+      if (provider === 'google-books-fallback' && !priceApiKey) {
+        usedProvider = 'google-books-fallback';
+      }
 
-        let nextPreviousPrice: number | null = null;
-        if (existing) {
-          const oldCents = Math.round(existing.current_price * 100);
-          const newCents = Math.round(quote.current_price * 100);
-          // Solo guardamos el precio anterior en `previous_price` si el nuevo precio es diferente al actual
-          nextPreviousPrice =
-            newCents !== oldCents ? existing.current_price : existing.previous_price;
-        }
+      for (const quote of quotes) {
+        const volKey = manga.volume === null ? 'null' : String(manga.volume);
+        const compositeKey = `${manga.series_id}::${volKey}::${quote.store_id}::${quote.medium}::${manga.region}`;
 
         dedupedPayloads.set(compositeKey, {
-          manga_slug: manga.manga_slug,
-          volume_number: manga.volume_number,
-          store_name: quote.store_name,
-          current_price: quote.current_price,
-          previous_price: nextPreviousPrice,
+          series_id: manga.series_id,
+          series_title: manga.title,
+          volume: manga.volume,
+          store_id: quote.store_id,
+          medium: quote.medium,
+          region: manga.region,
+          price: quote.price,
           currency: quote.currency,
-          buy_url: quote.buy_url,
-          updated_at: nowIso,
+          shipping_cost: quote.shipping_cost,
+          in_stock: quote.in_stock,
+          product_url: quote.product_url,
+          verified_at: nowIso,
         });
       }
     }
@@ -587,7 +763,7 @@ Deno.serve(async (req: Request) => {
       const { error: upsertError } = await supabase
         .from('manga_prices')
         .upsert(chunk, {
-          onConflict: 'manga_slug,volume_number,store_name',
+          onConflict: 'series_id,volume,store_id,medium,region',
         });
 
       if (upsertError) {
@@ -606,9 +782,12 @@ Deno.serve(async (req: Request) => {
     {
       ok: true,
       mode: isIndividualMode ? 'individual' : 'batch_all',
-      provider: priceApiKey ? 'serpapi-google-shopping' : 'google-books-fallback',
+      provider: usedProvider,
+      hasPriceApiKey: Boolean(priceApiKey),
+      skipped: false,
       processedMangas: catalogToSync.length,
       upsertedOffers: upsertPayloads.length,
+      warnings,
       timestamp: nowIso,
     },
     { status: 200, headers: CORS_HEADERS }

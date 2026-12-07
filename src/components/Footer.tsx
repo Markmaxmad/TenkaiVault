@@ -94,26 +94,26 @@ export function Footer({
       <div className="relative z-10 mx-auto max-w-7xl px-4 py-12 sm:px-6 sm:py-16 lg:px-8">
         {/* Tarjeta de invitación a iniciar sesión estilo panel limpio */}
         {!user && (
-          <div className="mb-10 rounded-2xl border border-white/12 bg-white/[0.03] p-6 text-center backdrop-blur-md sm:p-7">
+          <div className="mb-10 rounded-2xl border border-white/12 bg-white/[0.03] p-4 text-center backdrop-blur-md sm:p-7">
             <h3 className="font-display text-xl font-extrabold uppercase tracking-tight text-white sm:text-2xl">
               Guarda tu colección en Mi Vault
             </h3>
             <p className="mx-auto mt-1.5 max-w-md text-xs text-[#9CA3AF] sm:text-sm">
               Sincroniza tus mangas favoritos y alertas de stock en la nube.
             </p>
-            <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+            <div className="mx-auto mt-5 grid max-w-md grid-cols-2 gap-2 sm:inline-flex sm:max-w-none sm:items-center sm:justify-center sm:gap-3">
               <button
                 type="button"
                 onClick={() => onOpenAuth('login')}
-                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-xs font-semibold text-[#0B0B14] transition-colors hover:bg-gray-200 whitespace-nowrap"
+                className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl bg-white px-2.5 py-2.5 text-[11px] font-semibold text-[#0B0B14] transition-colors hover:bg-gray-200 whitespace-nowrap min-[375px]:gap-2 min-[375px]:px-3.5 min-[375px]:text-xs sm:w-auto sm:px-5"
               >
-                <LogIn className="h-4 w-4" aria-hidden="true" />
+                <LogIn className="h-3.5 w-3.5 shrink-0 sm:h-4 sm:w-4" aria-hidden="true" />
                 <span>Iniciar sesión</span>
               </button>
               <button
                 type="button"
                 onClick={() => void handleGoogleConnect()}
-                className="inline-flex min-h-[42px] items-center gap-2 rounded-xl border border-white/20 bg-[#121220] px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:border-white/40 hover:bg-white/10 whitespace-nowrap"
+                className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-xl border border-white/20 bg-[#121220] px-2.5 py-2.5 text-[11px] font-semibold text-white transition-colors hover:border-white/40 hover:bg-white/10 whitespace-nowrap min-[375px]:gap-2 min-[375px]:px-3.5 min-[375px]:text-xs sm:w-auto sm:px-5"
               >
                 <GoogleIcon />
                 <span>Iniciar con Google</span>

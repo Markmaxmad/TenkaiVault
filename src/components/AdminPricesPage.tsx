@@ -16,6 +16,7 @@ import {
   Search,
   Trash2,
   Upload,
+  Zap,
 } from 'lucide-react';
 import { STORES_REGISTRY, findStoreDefinition } from '../data/stores';
 import { SeriesGroup } from '../lib/mangaSearch';
@@ -41,6 +42,7 @@ import {
   PriceMedium,
   PriceRegion,
   sanitizeHttpUrl,
+  triggerAdminSerpApiPriceSync,
   upsertAdminMangaPrices,
 } from '../services/priceService';
 import { UserProfile } from '../types/manga';
@@ -266,6 +268,10 @@ export function AdminPricesPage({
   });
   const [sheetSyncing, setSheetSyncing] = useState(false);
   const [showSheetGuide, setShowSheetGuide] = useState(false);
+
+  const [serpApiRegion, setSerpApiRegion] = useState<PriceRegion>('ES');
+  const [serpApiSyncing, setSerpApiSyncing] = useState(false);
+  const [showSerpApiGuide, setShowSerpApiGuide] = useState(false);
 
   const seriesById = useMemo(() => {
     const map = new Map<string, SeriesGroup>();
@@ -835,6 +841,62 @@ export function AdminPricesPage({
     }
   };
 
+  const handleSyncSerpApiCurrent = async () => {
+    if (!selectedSeries) return;
+    setCsvErrors([]);
+    setGlobalBanner(null);
+    setSerpApiSyncing(true);
+
+    try {
+      const result = await triggerAdminSerpApiPriceSync({
+        seriesId: selectedSeries.seriesId,
+        seriesTitle: selectedSeries.seriesTitle,
+        volume: selectedVolume,
+        region: serpApiRegion,
+        force: true,
+      });
+
+      await loadSeriesOffers(selectedSeries.seriesId);
+
+      const targetLabel =
+        selectedVolume === null ? 'Serie / Pack' : `Tomo #${selectedVolume}`;
+
+      if (!result.hasPriceApiKey) {
+        setGlobalBanner({
+          type: result.upsertedOffers > 0 ? 'success' : 'error',
+          text:
+            result.upsertedOffers > 0
+              ? `Falta configurar PRICE_API_KEY en Supabase Secrets (se guardaron ${result.upsertedOffers} ofertas digitales de respaldo para ${selectedSeries.seriesTitle} · ${targetLabel}).`
+              : 'Falta añadir el secret PRICE_API_KEY (SerpApi) en Supabase → Edge Functions → Secrets.',
+        });
+        return;
+      }
+
+      if (result.upsertedOffers > 0) {
+        setGlobalBanner({
+          type: 'success',
+          text: `SerpApi actualizado (${serpApiRegion}): se guardaron ${result.upsertedOffers} ofertas reales para ${selectedSeries.seriesTitle} · ${targetLabel}.`,
+        });
+      } else {
+        const extra = result.warnings[0] ? ` (${result.warnings[0]})` : '';
+        setGlobalBanner({
+          type: 'error',
+          text: `SerpApi no encontró ofertas con precio válido para ${selectedSeries.seriesTitle} · ${targetLabel} en ${serpApiRegion}.${extra}`,
+        });
+      }
+    } catch (err) {
+      setGlobalBanner({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo consultar SerpApi desde Supabase Edge Function.',
+      });
+    } finally {
+      setSerpApiSyncing(false);
+    }
+  };
+
   // 1. Esperando inicialización de sesión o verificación de rol
   if (!authReady || checkingAdmin) {
     return (
@@ -1251,6 +1313,97 @@ export function AdminPricesPage({
                     {STORES_REGISTRY.map((s) => s.id).join(', ')}
                   </code>
                 </p>
+              </div>
+            )}
+          </div>
+
+          {/* Búsqueda automática con SerpApi (Edge Function de Supabase) */}
+          <div className="rounded-xl border border-violet-400/25 bg-[#0B0B14]/85 p-3.5 sm:p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Zap className="h-4 w-4 text-violet-400" aria-hidden="true" />
+                <h2 className="text-xs font-bold uppercase tracking-wider text-violet-200">
+                  Buscar precios automáticos (SerpApi)
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSerpApiGuide((v) => !v)}
+                className="inline-flex items-center gap-1 rounded-lg border border-white/15 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-violet-200 transition-colors hover:border-violet-400/50 hover:text-white"
+              >
+                <HelpCircle className="h-3 w-3" aria-hidden="true" />
+                <span>{showSerpApiGuide ? 'Ocultar configuración' : 'Configurar automático'}</span>
+              </button>
+            </div>
+
+            <div className="mt-2.5 flex flex-col gap-2 sm:flex-row sm:items-center">
+              <p className="flex-1 text-xs text-gray-300">
+                Consulta Google Shopping para{' '}
+                <strong className="text-white">{selectedSeries?.seriesTitle}</strong> ·{' '}
+                <span className="text-violet-300">
+                  {selectedVolume === null ? 'Serie / Pack' : `Tomo #${selectedVolume}`}
+                </span>
+              </p>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Región para búsqueda con SerpApi"
+                  value={serpApiRegion}
+                  onChange={(e) => setSerpApiRegion(e.target.value as PriceRegion)}
+                  className="min-h-[40px] rounded-xl border border-white/15 bg-[#111120] px-3 text-xs font-semibold text-white focus:border-[#7C3AED] focus:outline-none"
+                >
+                  <option value="ES" className="bg-[#111120] text-white">
+                    España (ES)
+                  </option>
+                  <option value="MX" className="bg-[#111120] text-white">
+                    México (MX)
+                  </option>
+                  <option value="LATAM" className="bg-[#111120] text-white">
+                    LATAM / Global
+                  </option>
+                </select>
+
+                <button
+                  type="button"
+                  disabled={!selectedSeries || serpApiSyncing}
+                  onClick={() => void handleSyncSerpApiCurrent()}
+                  className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl bg-[#7C3AED] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#6D28D9] disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  <RefreshCw
+                    className={`h-3.5 w-3.5 ${serpApiSyncing ? 'animate-spin' : ''}`}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {serpApiSyncing ? 'Buscando en SerpApi...' : 'Buscar con SerpApi'}
+                  </span>
+                </button>
+              </div>
+            </div>
+
+            {showSerpApiGuide && (
+              <div className="mt-3 space-y-2 rounded-lg border border-white/10 bg-[#111120] p-3 text-[11px] leading-relaxed text-gray-300">
+                <p className="font-semibold text-white">
+                  Activar SerpApi + actualización automática en Supabase:
+                </p>
+                <ol className="list-decimal space-y-1 pl-4">
+                  <li>
+                    En <strong>Supabase → Edge Functions → Secrets</strong> añade{' '}
+                    <code className="text-violet-200">PRICE_API_KEY</code> con tu clave gratuita de{' '}
+                    <strong>serpapi.com</strong> (y opcionalmente{' '}
+                    <code className="text-violet-200">CRON_SECRET</code>).
+                  </li>
+                  <li>
+                    Despliega la función{' '}
+                    <code className="text-violet-200">update-manga-prices</code> (carpeta{' '}
+                    <code className="text-violet-200">supabase/functions/update-manga-prices</code>).
+                  </li>
+                  <li>
+                    Para que corra solo: en <strong>Supabase → Integrations → Cron</strong> programa
+                    una llamada <code className="text-emerald-200">POST</code> a{' '}
+                    <code className="text-emerald-200">/functions/v1/update-manga-prices</code> con{' '}
+                    <code className="text-emerald-200">{'{"mode":"batch_all","limit":20}'}</code>.
+                  </li>
+                </ol>
               </div>
             )}
           </div>

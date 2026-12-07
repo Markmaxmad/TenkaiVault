@@ -1,29 +1,34 @@
 @import "tailwindcss";
 
 @layer base {
-  :root {
-    --font-display: 'Barlow Condensed', system-ui, sans-serif;
-    --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
-    --font-mono: 'JetBrains Mono', monospace;
+  html {
+    scroll-behavior: smooth;
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
   }
 
   body {
-    font-family: var(--font-sans);
     background-color: #0B0B14;
     color: #FFFFFF;
-    overflow-x: hidden;
+    margin: 0;
+  }
+
+  button,
+  a,
+  select {
+    font-family: inherit;
   }
 }
 
 .font-display {
-  font-family: var(--font-display);
+  font-family: 'Barlow Condensed', 'Plus Jakarta Sans', system-ui, sans-serif;
 }
 
 .font-mono-nums {
-  font-family: var(--font-mono);
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   font-variant-numeric: tabular-nums;
 }
 
+/* Animaciones GPU fluidas de marquesina diagonal en Hero (45°) */
 @keyframes marquee-left {
   0% {
     transform: translate3d(0, 0, 0);
@@ -45,53 +50,55 @@
 .animate-marquee-left {
   display: flex;
   width: max-content;
+  animation: marquee-left 48s linear infinite;
   will-change: transform;
-  animation: marquee-left 42s linear infinite;
 }
 
 .animate-marquee-right {
   display: flex;
   width: max-content;
+  animation: marquee-right 56s linear infinite;
   will-change: transform;
-  animation: marquee-right 48s linear infinite;
 }
 
-.marquee-row:hover .animate-marquee-left,
-.marquee-row:hover .animate-marquee-right,
-.marquee-row:focus-within .animate-marquee-left,
-.marquee-row:focus-within .animate-marquee-right {
-  animation-play-state: paused;
-}
-
-@keyframes tenkai-shimmer {
-  0% {
-    background-position: 200% 0;
+@media (hover: hover) {
+  .marquee-row:hover .animate-marquee-left,
+  .marquee-row:hover .animate-marquee-right,
+  .marquee-track:hover .animate-marquee-left,
+  .marquee-track:hover .animate-marquee-right {
+    animation-play-state: paused;
   }
-  100% {
-    background-position: -200% 0;
-  }
-}
-
-.animate-tenkai-shimmer {
-  background-image: linear-gradient(
-    110deg,
-    rgba(255, 255, 255, 0.03) 25%,
-    rgba(167, 139, 250, 0.14) 50%,
-    rgba(255, 255, 255, 0.03) 75%
-  );
-  background-size: 200% 100%;
-  animation: tenkai-shimmer 1.8s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .animate-marquee-left,
-  .animate-marquee-right,
-  .animate-tenkai-shimmer {
+  .animate-marquee-right {
     animation: none;
   }
 }
 
-/* Custom scrollbar for dark otaku aesthetic */
+/* Shimmer suave para esqueletos de carga */
+@keyframes tenkai-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.animate-tenkai-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0.04) 25%,
+    rgba(124, 58, 237, 0.14) 50%,
+    rgba(255, 255, 255, 0.04) 75%
+  );
+  background-size: 200% 100%;
+  animation: tenkai-shimmer 1.6s ease-in-out infinite;
+}
+
+/* Barra de desplazamiento oscura sutil */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
@@ -102,10 +109,10 @@
 }
 
 ::-webkit-scrollbar-thumb {
-  background: rgba(124, 58, 237, 0.35);
+  background: rgba(124, 58, 237, 0.45);
   border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(124, 58, 237, 0.65);
+  background: rgba(124, 58, 237, 0.75);
 }

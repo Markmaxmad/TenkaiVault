@@ -6,7 +6,9 @@ import {
 import { fetchAniListGraphQL, isBackendCoverApiAvailable } from './coverService';
 import {
   buildVolumePurchaseLinks,
+  fetchGroundedMangaPrices,
   fetchLiveMangaPrices,
+  GroundedPriceSource,
   LivePricesResult,
 } from './priceService';
 import { RegionCode } from '../types/manga';
@@ -640,7 +642,7 @@ export async function fetchLiveSeriesVolumes(
 }
 
 /**
- * Obtiene precios en vivo (Supabase + Google Books) y genera enlaces directos de compra
+ * Obtiene precios en vivo (Supabase + Google Search Grounding) y genera enlaces directos de compra
  * en librerías regionales para un tomo específico de cualquier serie.
  */
 export async function fetchSpecificVolumePurchaseOptions(options: {
@@ -653,6 +655,8 @@ export async function fetchSpecificVolumePurchaseOptions(options: {
 }): Promise<{
   livePrices: LivePricesResult;
   storeLinks: ReturnType<typeof buildVolumePurchaseLinks>;
+  sources: GroundedPriceSource[];
+  groundedError?: string;
 }> {
   const {
     seriesTitle,
@@ -673,7 +677,7 @@ export async function fetchSpecificVolumePurchaseOptions(options: {
     ].filter(Boolean))
   );
 
-  const [livePrices, storeLinks] = await Promise.all([
+  const [dbPrices, storeLinks] = await Promise.all([
     fetchLiveMangaPrices({
       keys,
       seriesId: slug,
@@ -685,5 +689,34 @@ export async function fetchSpecificVolumePurchaseOptions(options: {
     Promise.resolve(buildVolumePurchaseLinks(cleanTitle, volumeNumber, region)),
   ]);
 
-  return { livePrices, storeLinks };
+  if (dbPrices.prices.some((p) => p.region === region && p.price > 0)) {
+    return { livePrices: dbPrices, storeLinks, sources: [] };
+  }
+
+  const grounded = await fetchGroundedMangaPrices({
+    seriesId: slug,
+    seriesTitle: cleanTitle,
+    volume: volumeNumber,
+    isbn,
+    region,
+    signal,
+  });
+
+  if (grounded.ok && grounded.prices.length > 0) {
+    return {
+      livePrices: {
+        prices: grounded.prices,
+        source: 'google-search',
+      },
+      storeLinks,
+      sources: grounded.sources,
+    };
+  }
+
+  return {
+    livePrices: dbPrices,
+    storeLinks,
+    sources: grounded.sources,
+    groundedError: grounded.error,
+  };
 }

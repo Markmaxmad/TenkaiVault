@@ -265,46 +265,24 @@ Criterios estrictos:
     }, marca matchesRequestedVolume=false y verdict="series_cover" (si sigue siendo portada genuina de la misma serie).
 4. Si pertenece claramente a la serie y coincide con el tomo solicitado (o no contradice el tomo pedido en ediciones sin número frontal), marca verdict="exact_volume".`;
 
-    let response;
-    try {
-      response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                mimeType: imageResult.mimeType,
-                data: imageResult.data,
-              },
+    const response = await ai.models.generateContent({
+      model: 'gemini-4-hydrogen',
+      contents: {
+        parts: [
+          {
+            inlineData: {
+              mimeType: imageResult.mimeType,
+              data: imageResult.data,
             },
-            { text: promptText },
-          ],
-        },
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: VERIFICATION_SCHEMA,
-        },
-      });
-    } catch {
-      response = await ai.models.generateContent({
-        model: 'gemini-2.5-flash',
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                mimeType: imageResult.mimeType,
-                data: imageResult.data,
-              },
-            },
-            { text: promptText },
-          ],
-        },
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: VERIFICATION_SCHEMA,
-        },
-      });
-    }
+          },
+          { text: promptText },
+        ],
+      },
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: VERIFICATION_SCHEMA,
+      },
+    });
 
     const rawText = (response.text || '').trim();
     const parsed = JSON.parse(rawText) as {

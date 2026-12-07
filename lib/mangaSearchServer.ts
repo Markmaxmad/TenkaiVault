@@ -1003,26 +1003,15 @@ Busca en Google precios vigentes hoy, editorial en español y disponibilidad.`;
         },
       });
     } catch {
-      // Respaldo compatible con Google Search sin responseSchema o con gemini-2.5-flash
-      try {
-        response = await ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents: `${prompt}\n\nDevuelve ÚNICAMENTE un objeto JSON válido con las claves: summary, results (seriesTitle, volumeNumber, volumeLabel, author, genre, editorialEs, totalVolumes, editionType, synopsis, updatedPriceSummary, bestPriceText, stores[{store, priceText, priceVerified, shipping, inStock}]), relatedQueries.`,
-          config: {
-            systemInstruction,
-            tools: [{ googleSearch: {} }],
-          },
-        });
-      } catch {
-        response = await ai.models.generateContent({
-          model: 'gemini-2.5-flash',
-          contents: `${prompt}\n\nDevuelve ÚNICAMENTE un objeto JSON válido con las claves: summary, results (seriesTitle, volumeNumber, volumeLabel, author, genre, editorialEs, totalVolumes, editionType, synopsis, updatedPriceSummary, bestPriceText, stores[{store, priceText, priceVerified, shipping, inStock}]), relatedQueries.`,
-          config: {
-            systemInstruction,
-            tools: [{ googleSearch: {} }],
-          },
-        });
-      }
+      // Respaldo compatible con Google Search sin responseSchema
+      response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents: `${prompt}\n\nDevuelve ÚNICAMENTE un objeto JSON válido con las claves: summary, results (seriesTitle, volumeNumber, volumeLabel, author, genre, editorialEs, totalVolumes, editionType, synopsis, updatedPriceSummary, bestPriceText, stores[{store, priceText, priceVerified, shipping, inStock}]), relatedQueries.`,
+        config: {
+          systemInstruction,
+          tools: [{ googleSearch: {} }],
+        },
+      });
     }
 
     const groundingMetadata = response.candidates?.[0]?.groundingMetadata;

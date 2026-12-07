@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url';
 import type { Request, Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
 import { executeMangaSearch } from './lib/mangaSearchServer';
+import { lookupGroundedMangaPrices } from './lib/mangaPricesServer';
 import { verifyMangaCoverWithAi } from './lib/coverVerificationServer';
 import {
   getCatalogCoversPayload,
@@ -30,6 +31,20 @@ async function createServer() {
     res.status(result.status).json(result.body);
   });
 
+  app.post('/api/manga-prices', async (req: Request, res: Response) => {
+    const result = await lookupGroundedMangaPrices({
+      seriesId: req.body?.seriesId,
+      seriesTitle: req.body?.seriesTitle,
+      volume: req.body?.volume,
+      editionName: req.body?.editionName,
+      editorial: req.body?.editorial,
+      isbn: req.body?.isbn,
+      region: req.body?.region,
+      forceRefresh: req.body?.forceRefresh,
+    });
+    res.status(result.status).json(result.body);
+  });
+
   app.post('/api/translate-es', async (req: Request, res: Response) => {
     const rawText = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
     if (!rawText || rawText.length < 3 || rawText.length > 2500) {
@@ -40,7 +55,14 @@ async function createServer() {
     const apiKey = process.env.GEMINI_API_KEY?.trim();
     if (apiKey && apiKey !== 'MY_GEMINI_API_KEY') {
       try {
-        const ai = new GoogleGenAI({ apiKey });
+        const ai = new GoogleGenAI({
+          apiKey,
+          httpOptions: {
+            headers: {
+              'User-Agent': 'aistudio-build',
+            },
+          },
+        });
         const response = await ai.models.generateContent({
           model: 'gemini-4-hydrogen',
           contents: `Traduce la siguiente sinopsis de manga al español natural y fluido. Devuelve ÚNICAMENTE el texto traducido sin comillas, encabezados ni explicaciones:\n\n${rawText}`,

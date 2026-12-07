@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import { motion } from 'motion/react';
-import { Search } from 'lucide-react';
 import { CatalogMangaItem, MANGA_CATALOG } from '../data/mangaCatalog';
 import {
   fetchCatalogBookCover,
@@ -20,15 +19,6 @@ interface HeroSectionProps {
   onQuickSearch: (queryText: string) => void;
   onFocusSearch?: () => void;
 }
-
-const SAMPLE_PROMPTS = [
-  'Hunter x Hunter',
-  'Kaguya-sama: Love is War',
-  'Horimiya',
-  'Naruto',
-  'Haikyu!!',
-  'Berserk',
-];
 
 const MARQUEE_HISTORY_KEY = 'tenkai_last_marquee_keys';
 
@@ -379,7 +369,6 @@ export function HeroSection({
   onSelectManga,
   onSelectCatalogItem,
   onQuickSearch,
-  onFocusSearch,
 }: HeroSectionProps) {
   const [{ rowOne, rowTwo }] = useState(() => buildRandomizedMarqueeRows(mangas));
 
@@ -412,7 +401,7 @@ export function HeroSection({
 
         <div className="marquee-container space-y-1 py-1 sm:space-y-1.5 sm:py-1.5">
           <div className="marquee-row group/row overflow-x-clip overflow-y-visible pt-2 pb-1.5 hover:z-20 sm:pt-2.5 sm:pb-2">
-            <div className="animate-marquee-left items-start gap-3.5 sm:gap-4">
+            <div className="flex w-max animate-marquee-left items-start gap-3.5 pr-3.5 sm:gap-4 sm:pr-4">
               {[...rowOne, ...rowOne].map((entry, idx) => (
                 <HeroMarqueeCard
                   key={`r1-${entry.key}-${idx}`}
@@ -429,7 +418,7 @@ export function HeroSection({
           </div>
 
           <div className="marquee-row group/row relative overflow-x-clip overflow-y-visible pt-1.5 pb-2.5 hover:z-20 sm:pt-2 sm:pb-3">
-            <div className="animate-marquee-right items-start gap-3.5 sm:gap-4">
+            <div className="flex w-max animate-marquee-right items-start gap-3.5 pr-3.5 sm:gap-4 sm:pr-4">
               {[...rowTwo, ...rowTwo].map((entry, idx) => (
                 <HeroMarqueeCard
                   key={`r2-${entry.key}-${idx}`}
@@ -481,36 +470,6 @@ export function HeroSection({
         >
           Sinopsis, ediciones oficiales y precios comparados al instante.
         </motion.p>
-
-        {/* Botón morado "Buscar un manga" que abre el buscador + búsquedas populares */}
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.55, delay: 0.44, ease: [0.16, 1, 0.3, 1] }}
-          className="mt-5 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 text-xs"
-        >
-          {onFocusSearch && (
-            <button
-              type="button"
-              onClick={onFocusSearch}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-lg bg-[#7C3AED] px-5 py-2 text-xs font-semibold text-white shadow-[0_0_20px_rgba(124,58,237,0.45)] transition-all hover:bg-[#6D28D9] hover:shadow-[0_0_24px_rgba(124,58,237,0.65)] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:min-h-[44px] sm:text-sm"
-            >
-              <Search className="h-4 w-4" aria-hidden="true" />
-              <span>Buscar un manga</span>
-            </button>
-          )}
-          <span className="text-[#9CA3AF]">Populares:</span>
-          {SAMPLE_PROMPTS.map((sample) => (
-            <button
-              key={sample}
-              type="button"
-              onClick={() => onQuickSearch(sample)}
-              className="font-medium text-violet-300 underline-offset-4 transition-colors hover:text-white hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] rounded whitespace-nowrap shrink-0"
-            >
-              {sample}
-            </button>
-          ))}
-        </motion.div>
       </div>
     </section>
   );

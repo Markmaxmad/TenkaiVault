@@ -220,7 +220,7 @@ export function StoreOfferRow({
         <a
           href={row.url}
           target="_blank"
-          rel="noopener noreferrer sponsored"
+          rel="nofollow sponsored noopener noreferrer"
           aria-label={`Ir a la tienda ${row.store.name} para ${itemLabel}`}
           onClick={() => onTrackOfferClick?.(itemLabel, row.store.name)}
           className={`inline-flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap sm:w-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#0B0B14] ${
@@ -755,12 +755,13 @@ export function StoreOfferList({
         </div>
       )}
 
-      {/* Transparencia de afiliados (solo visible si al menos un enlace lleva parámetro de afiliado) */}
-      {hasAffiliateLinks && (
-        <p className="text-[11px] text-[#9CA3AF]">
-          Enlaces de afiliado sin coste adicional para ti.
-        </p>
-      )}
+      {/* Aviso discreto de referencia y transparencia de afiliados */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#9CA3AF]">
+        <span>Precios de referencia actualizados</span>
+        {hasAffiliateLinks && (
+          <span>Enlaces de afiliado sin coste adicional para ti.</span>
+        )}
+      </div>
     </div>
   );
 }

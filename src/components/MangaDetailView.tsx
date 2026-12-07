@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { motion } from 'motion/react';
+import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import {
   ArrowLeft,
   ArrowUpRight,
@@ -10,8 +10,10 @@ import {
   ChevronUp,
   Clock,
   Compass,
+  Globe,
   Mail,
   Package,
+  RefreshCw,
   ShoppingBag,
   Sparkles,
   Star,
@@ -25,6 +27,10 @@ import {
   SERIES_METADATA,
 } from '../data/mangas.js';
 import { getExtendedCatalogSynopsis } from '../data/mangaCatalog';
+import {
+  buildSpecialFixedPriceRecords,
+  findSpecialCatalogEntry,
+} from '../data/specialCatalog';
 import {
   getStockAlertForItem,
   removeStockAlert,
@@ -53,10 +59,12 @@ import {
 import {
   buildVolumePurchaseLinks,
   calculatePriceDrop,
+  fetchGroundedMangaPrices,
   fetchMangaPricesBySeriesIds,
   formatCurrencyPrice,
   formatRelativeHours,
   getSeriesTitleSlug,
+  GroundedPriceSource,
   MangaPriceRecord,
   resolveVolumePricesFromSeriesRows,
 } from '../services/priceService';
@@ -236,6 +244,26 @@ export function MangaDetailView({
   const [liveVolumesInfo, setLiveVolumesInfo] = useState<LiveSeriesVolumesInfo | null>(null);
   const [liveVolumesLoading, setLiveVolumesLoading] = useState(false);
   const [refreshVolumesNonce, setRefreshVolumesNonce] = useState(0);
+  const [detailFadeTimeoutPassed, setDetailFadeTimeoutPassed] = useState(false);
+  const shouldReduceMotion = useReducedMotion();
+
+  const [groundedPrices, setGroundedPrices] = useState<MangaPriceRecord[]>([]);
+  const [groundedSources, setGroundedSources] = useState<GroundedPriceSource[]>([]);
+  const [groundedSummary, setGroundedSummary] = useState<string | null>(null);
+  const [groundedLoading, setGroundedLoading] = useState(false);
+  const [groundedError, setGroundedError] = useState<string | null>(null);
+  const [groundedRefreshNonce, setGroundedRefreshNonce] = useState(0);
+  const [groundedByVolCache, setGroundedByVolCache] = useState<
+    Record<string, MangaPriceRecord[]>
+  >({});
+
+  useEffect(() => {
+    setDetailFadeTimeoutPassed(false);
+    const timer = window.setTimeout(() => {
+      setDetailFadeTimeoutPassed(true);
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [series.seriesId, routeSyncId]);
 
   useEffect(() => {
     setSelectedEditionName(() => {
@@ -619,12 +647,161 @@ export function MangaDetailView({
 
   const regionCfg = REGION_MAP[region];
   const isPackActive = isPackEditionName(activeEdition.editionName, activeEdition.format);
-  const livePricesLoading = seriesBatchDoneKey !== series.seriesId;
-  const livePrices = resolveVolumePricesFromSeriesRows(
+  const isMainContentReady =
+    Boolean(shouldReduceMotion) ||
+    detailFadeTimeoutPassed ||
+    (seriesBatchDoneKey === series.seriesId && !liveVolumesLoading);
+  const supabaseVolumePrices = resolveVolumePricesFromSeriesRows(
     seriesSupabasePrices,
     [],
     isPackActive ? null : effectiveVolumeNumber
   );
+
+  const specialFixedEntry = useMemo(
+    () =>
+      isPackActive
+        ? null
+        : findSpecialCatalogEntry({
+            seriesId: series.seriesId,
+            title: series.seriesTitle,
+            volumeNumber: effectiveVolumeNumber,
+          }),
+    [isPackActive, series.seriesId, series.seriesTitle, effectiveVolumeNumber]
+  );
+
+  const hasBaselineRegionalPrices = useMemo(() => {
+    const dbHasRegion = supabaseVolumePrices.some(
+      (r) => r.region === region && r.medium === 'physical' && r.price > 0
+    );
+    return dbHasRegion || Boolean(specialFixedEntry);
+  }, [supabaseVolumePrices, specialFixedEntry, region]);
+
+  useEffect(() => {
+    if (seriesBatchDoneKey !== series.seriesId) return;
+
+    if (hasBaselineRegionalPrices && groundedRefreshNonce === 0) {
+      setGroundedPrices([]);
+      setGroundedSources([]);
+      setGroundedSummary(null);
+      setGroundedError(null);
+      setGroundedLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    const targetVolume = isPackActive ? null : effectiveVolumeNumber;
+    const forceRefresh = groundedRefreshNonce > 0;
+
+    setGroundedLoading(true);
+    setGroundedError(null);
+    if (forceRefresh) {
+      setGroundedPrices([]);
+    }
+
+    fetchGroundedMangaPrices({
+      seriesId: series.seriesId,
+      seriesTitle: series.seriesTitle,
+      volume: targetVolume,
+      editionName: isPackActive ? activeEdition.editionName : null,
+      editorial: activeEdition.editorial,
+      isbn: volumeCoverResult?.isbn || null,
+      region,
+      forceRefresh,
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        if (!res.ok) {
+          setGroundedPrices([]);
+          setGroundedSources(res.sources);
+          setGroundedSummary(null);
+          setGroundedError(res.error || 'No se pudieron consultar precios en Google Search.');
+          return;
+        }
+        setGroundedPrices(res.prices);
+        setGroundedSources(res.sources);
+        setGroundedSummary(res.summary);
+        setGroundedError(null);
+        if (targetVolume !== null && res.prices.length > 0) {
+          setGroundedByVolCache((prev) => ({
+            ...prev,
+            [`${series.seriesId}::${targetVolume}::${region}`]: res.prices,
+          }));
+        }
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (!controller.signal.aborted) {
+          setGroundedError('No se pudo conectar con Google Search para consultar precios.');
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setGroundedLoading(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    series.seriesId,
+    series.seriesTitle,
+    seriesBatchDoneKey,
+    hasBaselineRegionalPrices,
+    isPackActive,
+    effectiveVolumeNumber,
+    activeEdition.editionName,
+    activeEdition.editorial,
+    region,
+    groundedRefreshNonce,
+  ]);
+
+  useEffect(() => {
+    setGroundedRefreshNonce(0);
+    setGroundedPrices([]);
+    setGroundedSources([]);
+    setGroundedSummary(null);
+    setGroundedError(null);
+  }, [series.seriesId, effectiveVolumeNumber, activeEdition.editionName, region]);
+
+  const livePricesLoading = seriesBatchDoneKey !== series.seriesId || groundedLoading;
+
+  const livePrices = useMemo(() => {
+    const merged: MangaPriceRecord[] = [...supabaseVolumePrices];
+    const seenStoreKeys = new Set(
+      supabaseVolumePrices.map(
+        (r) => `${r.store_id.toLowerCase()}::${r.medium}::${r.region}`
+      )
+    );
+
+    if (specialFixedEntry) {
+      const fixedRows = buildSpecialFixedPriceRecords(
+        specialFixedEntry,
+        series.seriesId,
+        region
+      );
+      for (const fixedRow of fixedRows) {
+        const key = `${fixedRow.store_id.toLowerCase()}::${fixedRow.medium}::${fixedRow.region}`;
+        if (!seenStoreKeys.has(key)) {
+          seenStoreKeys.add(key);
+          merged.push(fixedRow);
+        }
+      }
+    }
+
+    for (const gRow of groundedPrices) {
+      const key = `${gRow.store_id.toLowerCase()}::${gRow.medium}::${gRow.region}`;
+      if (!seenStoreKeys.has(key)) {
+        seenStoreKeys.add(key);
+        merged.push(gRow);
+      }
+    }
+
+    return merged;
+  }, [specialFixedEntry, supabaseVolumePrices, groundedPrices, series.seriesId, region]);
+
   const regionLivePrices = livePrices.filter((row) => row.region === region && row.price > 0);
   const preferredRegionCurrency =
     regionLivePrices.find((r) => r.currency === regionCfg.currency)?.currency ||
@@ -724,9 +901,12 @@ export function MangaDetailView({
   };
 
   const getVolumePriceLabel = (volNum: number): string | null => {
-    const volRows = resolveVolumePricesFromSeriesRows(seriesSupabasePrices, [], volNum).filter(
+    const dbRows = resolveVolumePricesFromSeriesRows(seriesSupabasePrices, [], volNum).filter(
       (r) => r.region === region && r.price > 0
     );
+    const cachedGrounded =
+      groundedByVolCache[`${series.seriesId}::${volNum}::${region}`] || [];
+    const volRows = dbRows.length > 0 ? dbRows : cachedGrounded;
     if (volRows.length === 0) return null;
     const preferredCurr =
       volRows.find((r) => r.currency === regionCfg.currency)?.currency || volRows[0].currency;
@@ -789,9 +969,10 @@ export function MangaDetailView({
 
   return (
     <motion.section
-      initial={{ opacity: 0, y: 12 }}
+      key={`detail-section-${series.seriesId}-${routeSyncId}`}
+      initial={shouldReduceMotion ? false : { opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3, ease: [0.16, 1, 0.3, 1] }}
+      transition={{ duration: shouldReduceMotion ? 0 : 0.36, ease: [0.16, 1, 0.3, 1] }}
       aria-labelledby="manga-detail-title"
       className="relative mx-auto max-w-6xl px-4 pb-24 pt-6 sm:px-6 sm:pb-10 sm:pt-8 lg:px-8"
     >
@@ -843,7 +1024,53 @@ export function MangaDetailView({
       </div>
 
       {/* Contenedor principal de la Ficha Dedicada del Manga */}
-      <div className="space-y-8 rounded-2xl border border-white/12 bg-[#111120] p-5 shadow-[0_24px_60px_rgba(0,0,0,0.65)] sm:p-7">
+      <AnimatePresence mode="wait">
+        {!isMainContentReady ? (
+          <motion.div
+            key={`manga-detail-skeleton-${series.seriesId}-${routeSyncId}`}
+            initial={{ opacity: 0.7 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.14, ease: 'easeOut' }}
+            aria-busy="true"
+            aria-label="Cargando ficha del manga"
+            className="space-y-8 rounded-2xl border border-white/12 bg-[#111120] p-5 shadow-[0_24px_60px_rgba(0,0,0,0.65)] sm:p-7"
+          >
+            <div className="grid grid-cols-1 gap-5 border-b border-white/10 pb-6 sm:gap-6 sm:pb-7 md:grid-cols-[255px_1fr]">
+              <div className="mx-auto flex w-full max-w-[300px] flex-col items-center md:mx-0 md:max-w-none md:items-stretch">
+                <div className="aspect-[2/3] w-44 animate-pulse rounded-xl border border-white/10 bg-white/[0.06] sm:w-48 md:w-full" />
+                <div className="mt-3.5 h-11 w-full animate-pulse rounded-xl bg-white/[0.06]" />
+                <div className="mt-2.5 h-11 w-full animate-pulse rounded-xl bg-[#7C3AED]/15" />
+              </div>
+              <div className="space-y-4">
+                <div className="h-5 w-44 animate-pulse rounded-md bg-white/[0.06]" />
+                <div className="h-10 w-3/4 animate-pulse rounded-lg bg-white/[0.08]" />
+                <div className="h-4 w-1/2 animate-pulse rounded-md bg-white/[0.05]" />
+                <div className="grid grid-cols-2 gap-3 pt-2 sm:grid-cols-3">
+                  <div className="h-20 animate-pulse rounded-xl bg-white/[0.05]" />
+                  <div className="h-20 animate-pulse rounded-xl bg-white/[0.05]" />
+                  <div className="hidden h-20 animate-pulse rounded-xl bg-white/[0.05] sm:block" />
+                </div>
+                <div className="h-28 w-full animate-pulse rounded-xl bg-white/[0.04]" />
+              </div>
+            </div>
+            <div className="space-y-3">
+              <div className="h-6 w-56 animate-pulse rounded-md bg-white/[0.07]" />
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="h-28 animate-pulse rounded-xl bg-white/[0.05]" />
+                <div className="h-28 animate-pulse rounded-xl bg-white/[0.05]" />
+                <div className="h-28 animate-pulse rounded-xl bg-white/[0.05]" />
+              </div>
+            </div>
+          </motion.div>
+        ) : (
+          <motion.div
+            key={`manga-detail-main-${series.seriesId}-${routeSyncId}`}
+            initial={shouldReduceMotion ? false : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: shouldReduceMotion ? 0 : 0.42, ease: [0.16, 1, 0.3, 1] }}
+            className="space-y-8 rounded-2xl border border-white/12 bg-[#111120] p-5 shadow-[0_24px_60px_rgba(0,0,0,0.65)] sm:p-7"
+          >
 
         {/* 1. CABECERA (HERO DEL MANGA) */}
         <div className="grid grid-cols-1 gap-5 border-b border-white/10 pb-6 sm:gap-6 sm:pb-7 md:grid-cols-[255px_1fr]">
@@ -1277,34 +1504,81 @@ export function MangaDetailView({
                   {isPackActive ? activeEdition.editionName : effectiveVolumeLabel}
                 </span>
               </h2>
-              <p className="mt-0.5 flex items-center gap-1.5 text-xs text-[#9CA3AF]">
-                <Clock className="h-3.5 w-3.5 text-violet-400" aria-hidden="true" />
-                <span>
-                  {regionCfg.flag} {regionCfg.label} ·{' '}
-                  {latestVerifiedDateLabel ? (
-                    <>
-                      Verificado el <strong className="text-gray-200">{latestVerifiedDateLabel}</strong>
-                    </>
-                  ) : (
-                    'Sin precios guardados aún'
-                  )}
+              <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#9CA3AF]">
+                <span className="inline-flex items-center gap-1.5">
+                  <Clock className="h-3.5 w-3.5 text-violet-400" aria-hidden="true" />
+                  <span>
+                    {regionCfg.flag} {regionCfg.label} ·{' '}
+                    {groundedLoading && regionLivePrices.length === 0 ? (
+                      'Buscando precios actualizados en Google Search...'
+                    ) : latestVerifiedDateLabel ? (
+                      <>
+                        Verificado el <strong className="text-gray-200">{latestVerifiedDateLabel}</strong>
+                      </>
+                    ) : (
+                      'Consultar disponibilidad en tienda'
+                    )}
+                  </span>
                 </span>
+                {groundedPrices.length > 0 && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-violet-400/35 bg-[#7C3AED]/15 px-2 py-0.5 text-[11px] font-semibold text-violet-200">
+                    <Globe className="h-3 w-3" aria-hidden="true" />
+                    <span>Google Search</span>
+                  </span>
+                )}
               </p>
             </div>
 
-            {!hasAnyStock && !alertFormOpen && (
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={handleOpenStockAlertForm}
-                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#7C3AED] px-4 py-2 text-xs font-semibold text-white shadow-[0_0_18px_rgba(124,58,237,0.45)] transition-colors hover:bg-[#6D28D9] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                onClick={() => setGroundedRefreshNonce((n) => n + 1)}
+                disabled={groundedLoading}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3 py-2 text-xs font-semibold text-gray-200 transition-colors hover:border-violet-400/50 hover:bg-[#7C3AED]/20 hover:text-white disabled:opacity-60 whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
               >
-                <Bell className="h-4 w-4" aria-hidden="true" />
-                <span>
-                  {activeAlert ? 'Gestionar alerta' : 'Alerta de stock'}
-                </span>
+                <RefreshCw
+                  className={`h-3.5 w-3.5 text-violet-300 ${groundedLoading ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>{groundedLoading ? 'Buscando precios...' : 'Actualizar precios'}</span>
               </button>
-            )}
+
+              {!hasAnyStock && !alertFormOpen && (
+                <button
+                  type="button"
+                  onClick={handleOpenStockAlertForm}
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#7C3AED] px-4 py-2 text-xs font-semibold text-white shadow-[0_0_18px_rgba(124,58,237,0.45)] transition-colors hover:bg-[#6D28D9] whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white"
+                >
+                  <Bell className="h-4 w-4" aria-hidden="true" />
+                  <span>
+                    {activeAlert ? 'Gestionar alerta' : 'Alerta de stock'}
+                  </span>
+                </button>
+              )}
+            </div>
           </div>
+
+          {groundedError && regionLivePrices.length === 0 && !groundedLoading && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-100"
+            >
+              <span>{groundedError}</span>
+              <button
+                type="button"
+                onClick={() => setGroundedRefreshNonce((n) => n + 1)}
+                className="rounded-lg border border-amber-300/40 px-2.5 py-1 font-semibold text-white transition-colors hover:bg-amber-500/20"
+              >
+                Reintentar
+              </button>
+            </div>
+          )}
+
+          {groundedSummary && groundedPrices.length > 0 && (
+            <p className="rounded-xl border border-violet-400/25 bg-[#7C3AED]/10 px-3.5 py-2 text-xs leading-relaxed text-violet-100">
+              {groundedSummary}
+            </p>
+          )}
 
           {/* Aviso destacado cuando ninguna tienda registrada tiene stock */}
           {!hasAnyStock && (
@@ -1460,8 +1734,34 @@ export function MangaDetailView({
             liveLoading={livePricesLoading}
             onTrackOfferClick={onTrackOfferClick}
           />
+
+          {groundedSources.length > 0 && (
+            <div className="rounded-xl border border-white/10 bg-[#0B0B14]/70 px-4 py-3">
+              <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-violet-300">
+                <Globe className="h-3 w-3" aria-hidden="true" />
+                <span>Fuentes consultadas con Google Search</span>
+              </p>
+              <ul className="mt-2 flex flex-wrap gap-2">
+                {groundedSources.map((src) => (
+                  <li key={src.url}>
+                    <a
+                      href={src.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-white/[0.04] px-2.5 py-1 text-[11px] font-medium text-gray-200 transition-colors hover:border-violet-400/50 hover:text-white"
+                    >
+                      <span className="max-w-[210px] truncate">{src.title}</span>
+                      <ArrowUpRight className="h-3 w-3 shrink-0 text-violet-300" aria-hidden="true" />
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
-      </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* 5. APARTADO DE "MANGAS RELACIONADOS" */}
       {relatedRecommendations.length > 0 && (
