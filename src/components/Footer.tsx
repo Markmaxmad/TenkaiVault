@@ -137,7 +137,7 @@ export function Footer({
             </div>
 
             <p className="mt-3 text-xs leading-relaxed text-[#9CA3AF] sm:text-sm">
-              Comparador de manga físico y digital para España, México y Latinoamérica.
+              La guía definitiva para comprar manga físico y digital en español. Compara tiendas, caza ofertas y completa tu estantería.
             </p>
           </div>
 
@@ -215,7 +215,7 @@ export function Footer({
 
         <div className="mt-10 flex flex-col items-center justify-between gap-3 border-t border-white/10 pt-6 text-xs text-gray-500 sm:flex-row">
           <p>© {new Date().getFullYear()} Tenkai Vault.</p>
-          <p>ES · MX · LATAM</p>
+          <p>ES · LATAM</p>
         </div>
       </div>
     </footer>

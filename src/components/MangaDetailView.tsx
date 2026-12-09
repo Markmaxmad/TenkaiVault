@@ -59,6 +59,7 @@ import {
 import {
   buildVolumePurchaseLinks,
   calculatePriceDrop,
+  fetchEcommerceIsbnPrices,
   fetchGroundedMangaPrices,
   fetchMangaPricesBySeriesIds,
   formatCurrencyPrice,
@@ -252,7 +253,13 @@ export function MangaDetailView({
   const [groundedSummary, setGroundedSummary] = useState<string | null>(null);
   const [groundedLoading, setGroundedLoading] = useState(false);
   const [groundedError, setGroundedError] = useState<string | null>(null);
+  const [groundedWarning, setGroundedWarning] = useState<string | null>(null);
   const [groundedRefreshNonce, setGroundedRefreshNonce] = useState(0);
+  const [ecommercePrices, setEcommercePrices] = useState<MangaPriceRecord[]>([]);
+  const [ecommerceLoading, setEcommerceLoading] = useState(false);
+  const [ecommerceDoneKey, setEcommerceDoneKey] = useState<string | null>(null);
+  const [resolvedIsbn13, setResolvedIsbn13] = useState<string | null>(null);
+  const [esUnavailableNotice, setEsUnavailableNotice] = useState(false);
   const [groundedByVolCache, setGroundedByVolCache] = useState<
     Record<string, MangaPriceRecord[]>
   >({});
@@ -669,15 +676,82 @@ export function MangaDetailView({
     [isPackActive, series.seriesId, series.seriesTitle, effectiveVolumeNumber]
   );
 
+  const ecommerceLookupKey = `${series.seriesId}::${
+    isPackActive ? 'pack' : effectiveVolumeNumber
+  }::${region}`;
+
+  useEffect(() => {
+    if (isPackActive) {
+      setEcommercePrices([]);
+      setResolvedIsbn13(null);
+      setEcommerceLoading(false);
+      setEcommerceDoneKey(ecommerceLookupKey);
+      return;
+    }
+
+    const controller = new AbortController();
+    const forceRefresh = groundedRefreshNonce > 0;
+    setEcommerceLoading(true);
+
+    fetchEcommerceIsbnPrices({
+      isbn: volumeCoverResult?.isbn || activeItem?.isbn13 || null,
+      seriesId: series.seriesId,
+      seriesTitle: series.seriesTitle,
+      volume: effectiveVolumeNumber,
+      editorial: activeEdition.editorial,
+      region,
+      forceRefresh,
+      signal: controller.signal,
+    })
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setEcommercePrices(res.prices);
+        setResolvedIsbn13(res.isbn13);
+        setEcommerceDoneKey(ecommerceLookupKey);
+      })
+      .catch((err) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        if (!controller.signal.aborted) {
+          setEcommercePrices([]);
+          setEcommerceDoneKey(ecommerceLookupKey);
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setEcommerceLoading(false);
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    ecommerceLookupKey,
+    series.seriesId,
+    series.seriesTitle,
+    isPackActive,
+    effectiveVolumeNumber,
+    activeEdition.editorial,
+    activeItem?.isbn13,
+    volumeCoverResult?.isbn,
+    region,
+    groundedRefreshNonce,
+  ]);
+
   const hasBaselineRegionalPrices = useMemo(() => {
     const dbHasRegion = supabaseVolumePrices.some(
       (r) => r.region === region && r.medium === 'physical' && r.price > 0
     );
-    return dbHasRegion || Boolean(specialFixedEntry);
-  }, [supabaseVolumePrices, specialFixedEntry, region]);
+    const ecommerceHasRegion = ecommercePrices.some(
+      (r) => r.region === region && r.medium === 'physical' && r.price > 0
+    );
+    return dbHasRegion || ecommerceHasRegion || Boolean(specialFixedEntry);
+  }, [supabaseVolumePrices, ecommercePrices, specialFixedEntry, region]);
 
   useEffect(() => {
     if (seriesBatchDoneKey !== series.seriesId) return;
+    if (ecommerceDoneKey !== ecommerceLookupKey) return;
 
     if (hasBaselineRegionalPrices && groundedRefreshNonce === 0) {
       setGroundedPrices([]);
@@ -694,9 +768,7 @@ export function MangaDetailView({
 
     setGroundedLoading(true);
     setGroundedError(null);
-    if (forceRefresh) {
-      setGroundedPrices([]);
-    }
+    setGroundedWarning(null);
 
     fetchGroundedMangaPrices({
       seriesId: series.seriesId,
@@ -704,7 +776,7 @@ export function MangaDetailView({
       volume: targetVolume,
       editionName: isPackActive ? activeEdition.editionName : null,
       editorial: activeEdition.editorial,
-      isbn: volumeCoverResult?.isbn || null,
+      isbn: volumeCoverResult?.isbn || activeItem?.isbn13 || resolvedIsbn13 || null,
       region,
       forceRefresh,
       signal: controller.signal,
@@ -715,12 +787,14 @@ export function MangaDetailView({
           setGroundedPrices([]);
           setGroundedSources(res.sources);
           setGroundedSummary(null);
+          setGroundedWarning(null);
           setGroundedError(res.error || 'No se pudieron consultar precios en Google Search.');
           return;
         }
         setGroundedPrices(res.prices);
         setGroundedSources(res.sources);
         setGroundedSummary(res.summary);
+        setGroundedWarning(res.warning || null);
         setGroundedError(null);
         if (targetVolume !== null && res.prices.length > 0) {
           setGroundedByVolCache((prev) => ({
@@ -749,6 +823,8 @@ export function MangaDetailView({
     series.seriesId,
     series.seriesTitle,
     seriesBatchDoneKey,
+    ecommerceDoneKey,
+    ecommerceLookupKey,
     hasBaselineRegionalPrices,
     isPackActive,
     effectiveVolumeNumber,
@@ -763,10 +839,15 @@ export function MangaDetailView({
     setGroundedPrices([]);
     setGroundedSources([]);
     setGroundedSummary(null);
+    setGroundedWarning(null);
     setGroundedError(null);
+    setEcommercePrices([]);
+    setResolvedIsbn13(null);
+    setEcommerceDoneKey(null);
   }, [series.seriesId, effectiveVolumeNumber, activeEdition.editionName, region]);
 
-  const livePricesLoading = seriesBatchDoneKey !== series.seriesId || groundedLoading;
+  const livePricesLoading =
+    seriesBatchDoneKey !== series.seriesId || ecommerceLoading || groundedLoading;
 
   const livePrices = useMemo(() => {
     const merged: MangaPriceRecord[] = [...supabaseVolumePrices];
@@ -791,6 +872,14 @@ export function MangaDetailView({
       }
     }
 
+    for (const eRow of ecommercePrices) {
+      const key = `${eRow.store_id.toLowerCase()}::${eRow.medium}::${eRow.region}`;
+      if (!seenStoreKeys.has(key)) {
+        seenStoreKeys.add(key);
+        merged.push(eRow);
+      }
+    }
+
     for (const gRow of groundedPrices) {
       const key = `${gRow.store_id.toLowerCase()}::${gRow.medium}::${gRow.region}`;
       if (!seenStoreKeys.has(key)) {
@@ -800,7 +889,14 @@ export function MangaDetailView({
     }
 
     return merged;
-  }, [specialFixedEntry, supabaseVolumePrices, groundedPrices, series.seriesId, region]);
+  }, [
+    specialFixedEntry,
+    supabaseVolumePrices,
+    ecommercePrices,
+    groundedPrices,
+    series.seriesId,
+    region,
+  ]);
 
   const regionLivePrices = livePrices.filter((row) => row.region === region && row.price > 0);
   const preferredRegionCurrency =
@@ -1001,25 +1097,58 @@ export function MangaDetailView({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1 rounded-xl border border-white/10 bg-[#121222] p-1 sm:gap-1.5">
-          {(['ES', 'MX', 'LATAM'] as RegionCode[]).map((code) => {
-            const r = REGION_MAP[code];
-            const active = code === region;
-            return (
+        <div className="relative flex flex-col items-end gap-1.5 shrink-0">
+          <div className="flex shrink-0 items-center gap-1 rounded-xl border border-white/10 bg-[#121222] p-1 sm:gap-1.5">
+            {(['ES', 'LATAM'] as RegionCode[]).map((code) => {
+              const r = REGION_MAP[code];
+              const isEsDisabled = code === 'ES';
+              const active = code === region && !isEsDisabled;
+              return (
+                <button
+                  key={code}
+                  type="button"
+                  aria-disabled={isEsDisabled}
+                  title={isEsDisabled ? 'España (ES) no está disponible por el momento' : 'Precios y enlaces en USD'}
+                  onClick={() => {
+                    if (isEsDisabled) {
+                      setEsUnavailableNotice(true);
+                      return;
+                    }
+                    setEsUnavailableNotice(false);
+                    onRegionChange(code);
+                  }}
+                  className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 sm:px-2.5 sm:text-xs ${
+                    isEsDisabled
+                      ? 'cursor-not-allowed text-gray-500 opacity-65 hover:bg-white/[0.04]'
+                      : active
+                      ? 'bg-[#7C3AED] text-white'
+                      : 'text-[#9CA3AF] hover:bg-white/5 hover:text-white'
+                  }`}
+                >
+                  {r.flag} {code === 'LATAM' ? 'USD' : code}
+                </button>
+              );
+            })}
+          </div>
+
+          {esUnavailableNotice && (
+            <div
+              role="status"
+              className="flex max-w-[290px] items-start gap-2 rounded-xl border border-amber-400/25 bg-[#161326]/95 px-3 py-2 text-right text-[11px] leading-snug text-amber-200 shadow-lg sm:max-w-xs"
+            >
+              <span className="text-left">
+                España (ES) no está disponible por el momento. Por ahora los precios y enlaces están enfocados en USD.
+              </span>
               <button
-                key={code}
                 type="button"
-                onClick={() => onRegionChange(code)}
-                className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 sm:px-2.5 sm:text-xs ${
-                  active
-                    ? 'bg-[#7C3AED] text-white'
-                    : 'text-[#9CA3AF] hover:bg-white/5 hover:text-white'
-                }`}
+                onClick={() => setEsUnavailableNotice(false)}
+                aria-label="Cerrar aviso"
+                className="shrink-0 rounded p-0.5 text-amber-200/70 transition-colors hover:bg-white/10 hover:text-white"
               >
-                {r.flag} {code === 'LATAM' ? 'USD' : code}
+                ×
               </button>
-            );
-          })}
+            </div>
+          )}
         </div>
       </div>
 
@@ -1520,7 +1649,7 @@ export function MangaDetailView({
                     )}
                   </span>
                 </span>
-                {groundedPrices.length > 0 && (
+                {groundedPrices.some((p) => p.is_google_fallback) && (
                   <span className="inline-flex items-center gap-1 rounded-md border border-violet-400/35 bg-[#7C3AED]/15 px-2 py-0.5 text-[11px] font-semibold text-violet-200">
                     <Globe className="h-3 w-3" aria-hidden="true" />
                     <span>Google Search</span>
@@ -1572,6 +1701,15 @@ export function MangaDetailView({
                 Reintentar
               </button>
             </div>
+          )}
+
+          {groundedWarning && regionLivePrices.length > 0 && !groundedLoading && (
+            <p
+              role="status"
+              className="rounded-xl border border-amber-400/25 bg-amber-500/10 px-3.5 py-2 text-xs leading-relaxed text-amber-100"
+            >
+              {groundedWarning}
+            </p>
           )}
 
           {groundedSummary && groundedPrices.length > 0 && (
@@ -1727,7 +1865,11 @@ export function MangaDetailView({
                 : series.seriesTitle
             }
             volumeNumber={isPackActive ? null : effectiveVolumeNumber}
-            isbn={isPackActive ? null : volumeCoverResult?.isbn || null}
+            isbn={
+              isPackActive
+                ? null
+                : volumeCoverResult?.isbn || activeItem?.isbn13 || resolvedIsbn13 || null
+            }
             region={region}
             curatedOffers={[]}
             livePrices={livePrices}

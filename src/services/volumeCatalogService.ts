@@ -6,10 +6,12 @@ import {
 import { fetchAniListGraphQL, isBackendCoverApiAvailable } from './coverService';
 import {
   buildVolumePurchaseLinks,
+  fetchEcommerceIsbnPrices,
   fetchGroundedMangaPrices,
   fetchLiveMangaPrices,
   GroundedPriceSource,
   LivePricesResult,
+  MangaPriceRecord,
 } from './priceService';
 import { RegionCode } from '../types/manga';
 
@@ -677,7 +679,7 @@ export async function fetchSpecificVolumePurchaseOptions(options: {
     ].filter(Boolean))
   );
 
-  const [dbPrices, storeLinks] = await Promise.all([
+  const [dbPrices, ecommerceRes] = await Promise.all([
     fetchLiveMangaPrices({
       keys,
       seriesId: slug,
@@ -686,18 +688,52 @@ export async function fetchSpecificVolumePurchaseOptions(options: {
       fallbackQuery: `${cleanTitle} Vol. ${volumeNumber} manga`,
       signal,
     }),
-    Promise.resolve(buildVolumePurchaseLinks(cleanTitle, volumeNumber, region)),
+    fetchEcommerceIsbnPrices({
+      isbn,
+      seriesId: slug,
+      seriesTitle: cleanTitle,
+      volume: volumeNumber,
+      region,
+      signal,
+    }),
   ]);
 
-  if (dbPrices.prices.some((p) => p.region === region && p.price > 0)) {
-    return { livePrices: dbPrices, storeLinks, sources: [] };
+  const effectiveIsbn = ecommerceRes.isbn13 || isbn;
+  const storeLinks = buildVolumePurchaseLinks(
+    cleanTitle,
+    volumeNumber,
+    region,
+    effectiveIsbn
+  );
+
+  const mergedDirect: MangaPriceRecord[] = [...dbPrices.prices];
+  const seenKeys = new Set(
+    dbPrices.prices.map((p) => `${p.store_id.toLowerCase()}::${p.medium}::${p.region}`)
+  );
+  for (const eRow of ecommerceRes.prices) {
+    const k = `${eRow.store_id.toLowerCase()}::${eRow.medium}::${eRow.region}`;
+    if (!seenKeys.has(k)) {
+      seenKeys.add(k);
+      mergedDirect.push(eRow);
+    }
+  }
+
+  if (mergedDirect.some((p) => p.region === region && p.price > 0)) {
+    return {
+      livePrices: {
+        prices: mergedDirect,
+        source: dbPrices.prices.length > 0 ? 'supabase' : 'ecommerce-isbn',
+      },
+      storeLinks,
+      sources: [],
+    };
   }
 
   const grounded = await fetchGroundedMangaPrices({
     seriesId: slug,
     seriesTitle: cleanTitle,
     volume: volumeNumber,
-    isbn,
+    isbn: effectiveIsbn,
     region,
     signal,
   });

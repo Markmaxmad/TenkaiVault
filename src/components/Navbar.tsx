@@ -92,6 +92,7 @@ export function Navbar({
   forceOpenNonce = 0,
 }: NavbarProps) {
   const [regionOpen, setRegionOpen] = useState(false);
+  const [esUnavailableNotice, setEsUnavailableNotice] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -104,6 +105,7 @@ export function Navbar({
   const [mobileHeaderHidden, setMobileHeaderHidden] = useState(false);
 
   const regionDropdownRef = useRef<HTMLDivElement>(null);
+  const mobileRegionDropdownRef = useRef<HTMLDivElement>(null);
   const mobileMenuRef = useRef<HTMLDivElement>(null);
   const desktopMenuRef = useRef<HTMLDivElement>(null);
   const searchContainerRef = useRef<HTMLDivElement>(null);
@@ -304,8 +306,11 @@ export function Navbar({
   useEffect(() => {
     function handleOutsideClick(e: MouseEvent) {
       const target = e.target as Node;
-      if (regionDropdownRef.current && !regionDropdownRef.current.contains(target)) {
+      const insideDesktopRegion = regionDropdownRef.current?.contains(target) ?? false;
+      const insideMobileRegion = mobileRegionDropdownRef.current?.contains(target) ?? false;
+      if (!insideDesktopRegion && !insideMobileRegion) {
         setRegionOpen(false);
+        setEsUnavailableNotice(false);
       }
       const insideMobileMenu = mobileMenuRef.current?.contains(target) ?? false;
       const insideDesktopMenu = desktopMenuRef.current?.contains(target) ?? false;
@@ -325,6 +330,7 @@ export function Navbar({
       if (e.key === 'Escape') {
         setMenuOpen(false);
         setRegionOpen(false);
+        setEsUnavailableNotice(false);
         setDropdownOpen(false);
         if (!isDesktop) {
           setMobileSearchOpen(false);
@@ -816,7 +822,7 @@ export function Navbar({
             </span>
           </button>
 
-          {/* Controles compactos en móvil (< lg): tres rayas junto a Mi Vault y ventana abriendo a la derecha */}
+          {/* Controles compactos en móvil (< lg): menú, Mi Vault, acceso, buscador y región a la derecha */}
           <div className="relative flex items-center gap-1 shrink-0 min-[375px]:gap-1.5 lg:hidden">
             <div className="shrink-0" ref={mobileMenuRef}>
               {renderHamburgerMenu('mobile')}
@@ -837,20 +843,6 @@ export function Navbar({
               />
               <span className="hidden sm:inline">Mi Vault</span>
               {user && <span className="font-mono-nums text-[11px] text-violet-300">{savedCount}</span>}
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                const order: RegionCode[] = ['ES', 'MX', 'LATAM'];
-                const next = order[(order.indexOf(region) + 1) % order.length];
-                onRegionChange(next);
-              }}
-              aria-label="Cambiar país o moneda"
-              className="flex h-8 items-center gap-1 rounded-lg border border-white/10 bg-white/[0.05] px-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-white/10 whitespace-nowrap shrink-0 min-[375px]:px-2 sm:h-9 sm:px-2.5 sm:text-xs"
-            >
-              <span>{currentRegion.flag}</span>
-              <span>{currentRegion.code === 'LATAM' ? 'USD' : currentRegion.code}</span>
             </button>
 
             {!user && (
@@ -887,6 +879,89 @@ export function Navbar({
                 />
               )}
             </button>
+
+            <div className="relative shrink-0" ref={mobileRegionDropdownRef}>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setDropdownOpen(false);
+                  setMobileSearchOpen(false);
+                  setRegionOpen((prev) => {
+                    const next = !prev;
+                    if (!next) setEsUnavailableNotice(false);
+                    return next;
+                  });
+                }}
+                aria-expanded={regionOpen}
+                aria-haspopup="listbox"
+                aria-label="Cambiar país o moneda"
+                className="flex h-8 items-center gap-1 rounded-lg border border-white/10 bg-white/[0.05] px-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-white/10 whitespace-nowrap shrink-0 min-[375px]:px-2 sm:h-9 sm:px-2.5 sm:text-xs"
+              >
+                <span>{currentRegion.flag}</span>
+                <span>{currentRegion.code === 'LATAM' ? 'USD' : currentRegion.code}</span>
+              </button>
+
+              {regionOpen && !isDesktop && (
+                <div
+                  role="listbox"
+                  aria-label="Seleccionar país o moneda"
+                  className="absolute right-0 top-full mt-2 w-64 origin-top-right rounded-xl border border-white/10 bg-[#121222]/98 p-1.5 shadow-2xl backdrop-blur-xl z-50"
+                >
+                  {(['ES', 'LATAM'] as RegionCode[]).map((code) => {
+                    const item = REGIONS[code];
+                    const isEsDisabled = code === 'ES';
+                    const selected = code === region && !isEsDisabled;
+                    return (
+                      <button
+                        key={code}
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        aria-disabled={isEsDisabled}
+                        onClick={() => {
+                          if (isEsDisabled) {
+                            setEsUnavailableNotice(true);
+                            return;
+                          }
+                          setEsUnavailableNotice(false);
+                          onRegionChange(code);
+                          setRegionOpen(false);
+                        }}
+                        className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-xs transition-colors ${
+                          isEsDisabled
+                            ? 'cursor-not-allowed text-gray-500 opacity-75 hover:bg-white/[0.03]'
+                            : selected
+                            ? 'bg-[#7C3AED]/25 text-white font-semibold'
+                            : 'text-gray-300 hover:bg-white/[0.06] hover:text-white'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 whitespace-nowrap">
+                          <span aria-hidden="true">{item.flag}</span>
+                          <span>{isEsDisabled ? 'España (ES)' : 'USD'}</span>
+                        </span>
+                        <span
+                          className={`font-mono-nums text-[11px] ${
+                            isEsDisabled ? 'text-amber-300/80' : 'text-violet-300'
+                          }`}
+                        >
+                          {isEsDisabled ? 'No disponible' : item.currency}
+                        </span>
+                      </button>
+                    );
+                  })}
+
+                  {esUnavailableNotice && (
+                    <p
+                      role="status"
+                      className="mt-1.5 rounded-lg border border-amber-400/25 bg-amber-500/10 px-2.5 py-2 text-[11px] leading-snug text-amber-200"
+                    >
+                      España (ES) no está disponible por el momento. Por ahora nos enfocamos en precios y enlaces en USD.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
           </div>
         </div>
 
@@ -971,7 +1046,13 @@ export function Navbar({
           <div className="relative shrink-0" ref={regionDropdownRef}>
             <button
               type="button"
-              onClick={() => setRegionOpen((prev) => !prev)}
+              onClick={() => {
+                setRegionOpen((prev) => {
+                  const next = !prev;
+                  if (!next) setEsUnavailableNotice(false);
+                  return next;
+                });
+              }}
               aria-expanded={regionOpen}
               aria-haspopup="listbox"
               aria-label={`Región actual: ${currentRegion.label}`}
@@ -987,41 +1068,63 @@ export function Navbar({
               />
             </button>
 
-            {regionOpen && (
+            {regionOpen && isDesktop && (
               <div
                 role="listbox"
                 aria-label="Seleccionar país o moneda"
-                className="absolute right-0 mt-2 w-60 rounded-xl border border-white/10 bg-[#121222]/98 p-1.5 shadow-2xl backdrop-blur-xl z-50"
+                className="absolute right-0 mt-2 w-64 rounded-xl border border-white/10 bg-[#121222]/98 p-1.5 shadow-2xl backdrop-blur-xl z-50"
               >
-                {(['ES', 'MX', 'LATAM'] as RegionCode[]).map((code) => {
+                {(['ES', 'LATAM'] as RegionCode[]).map((code) => {
                   const item = REGIONS[code];
-                  const selected = code === region;
+                  const isEsDisabled = code === 'ES';
+                  const selected = code === region && !isEsDisabled;
                   return (
                     <button
                       key={code}
                       type="button"
                       role="option"
                       aria-selected={selected}
+                      aria-disabled={isEsDisabled}
                       onClick={() => {
+                        if (isEsDisabled) {
+                          setEsUnavailableNotice(true);
+                          return;
+                        }
+                        setEsUnavailableNotice(false);
                         onRegionChange(code);
                         setRegionOpen(false);
                       }}
                       className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-xs transition-colors ${
-                        selected
+                        isEsDisabled
+                          ? 'cursor-not-allowed text-gray-500 opacity-75 hover:bg-white/[0.03]'
+                          : selected
                           ? 'bg-[#7C3AED]/25 text-white font-semibold'
                           : 'text-gray-300 hover:bg-white/[0.06] hover:text-white'
                       }`}
                     >
                       <span className="flex items-center gap-2 whitespace-nowrap">
                         <span aria-hidden="true">{item.flag}</span>
-                        <span>{item.label}</span>
+                        <span>{isEsDisabled ? 'España (ES)' : item.label}</span>
                       </span>
-                      <span className="font-mono-nums text-[11px] text-violet-300">
-                        {item.currency}
+                      <span
+                        className={`font-mono-nums text-[11px] ${
+                          isEsDisabled ? 'text-amber-300/80' : 'text-violet-300'
+                        }`}
+                      >
+                        {isEsDisabled ? 'No disponible' : item.currency}
                       </span>
                     </button>
                   );
                 })}
+
+                {esUnavailableNotice && (
+                  <p
+                    role="status"
+                    className="mt-1.5 rounded-lg border border-amber-400/25 bg-amber-500/10 px-2.5 py-2 text-[11px] leading-snug text-amber-200"
+                  >
+                    España (ES) no está disponible por el momento. Por ahora nos enfocamos en precios y enlaces en USD.
+                  </p>
+                )}
               </div>
             )}
           </div>

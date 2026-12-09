@@ -7,7 +7,7 @@ const STEPS = [
     icon: Globe2,
     title: 'Precios en tu moneda',
     description:
-      'Elige España (€), México (MXN) o Latam (USD) para ver tiendas oficiales con envío claro.',
+      'Elige entre USD ($) o España (ES) para ver tiendas oficiales con envío claro.',
   },
   {
     number: '02',

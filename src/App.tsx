@@ -65,13 +65,16 @@ const REGION_STORAGE_KEY = 'tenkai_region_v1';
 function readInitialRegion(): RegionCode {
   try {
     const raw = localStorage.getItem(REGION_STORAGE_KEY);
-    if (raw === 'ES' || raw === 'MX' || raw === 'LATAM') {
-      return raw;
+    if (raw === 'LATAM') {
+      return 'LATAM';
+    }
+    if (raw === 'ES' || raw === 'MX') {
+      localStorage.setItem(REGION_STORAGE_KEY, 'LATAM');
     }
   } catch {
     // Ignorar errores de acceso a almacenamiento
   }
-  return 'ES';
+  return 'LATAM';
 }
 
 interface ActiveSeriesDetailState {
@@ -209,11 +212,14 @@ export function App() {
     };
   }, []);
 
-  // Guardar región seleccionada
+  // Guardar región seleccionada (por ahora enfocado en USD / LATAM; España desactivada)
   const handleRegionChange = useCallback((nextRegion: RegionCode) => {
-    setRegion(nextRegion);
+    if (nextRegion !== 'LATAM') {
+      return;
+    }
+    setRegion('LATAM');
     try {
-      localStorage.setItem(REGION_STORAGE_KEY, nextRegion);
+      localStorage.setItem(REGION_STORAGE_KEY, 'LATAM');
     } catch {
       // Ignorar errores de almacenamiento
     }

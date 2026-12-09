@@ -466,7 +466,7 @@ export function HeroSection({
           initial={{ opacity: 0, y: 12 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.55, delay: 0.36, ease: [0.16, 1, 0.3, 1] }}
-          className="mx-auto mt-3.5 max-w-[38ch] text-center text-[13.5px] leading-relaxed text-[#B4B9C7] [text-wrap:pretty] sm:mt-4 sm:max-w-xl sm:text-base lg:text-lg"
+          className="mx-auto mt-2.5 max-w-full whitespace-nowrap text-center text-[clamp(0.58rem,2.72vw,0.95rem)] font-normal leading-normal tracking-[-0.015em] text-[#A1A7B8] sm:mt-4 sm:text-base sm:tracking-normal lg:text-lg"
         >
           Sinopsis, ediciones oficiales y precios comparados al instante.
         </motion.p>

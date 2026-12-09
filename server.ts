@@ -6,6 +6,7 @@ import type { Request, Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
 import { executeMangaSearch } from './lib/mangaSearchServer';
 import { lookupGroundedMangaPrices } from './lib/mangaPricesServer';
+import { lookupEcommercePricesByIsbn } from './lib/ecommercePricesServer';
 import { verifyMangaCoverWithAi } from './lib/coverVerificationServer';
 import {
   getCatalogCoversPayload,
@@ -41,6 +42,33 @@ async function createServer() {
       isbn: req.body?.isbn,
       region: req.body?.region,
       forceRefresh: req.body?.forceRefresh,
+    });
+    res.status(result.status).json(result.body);
+  });
+
+  app.post('/api/ecommerce-prices', async (req: Request, res: Response) => {
+    const result = await lookupEcommercePricesByIsbn({
+      isbn: req.body?.isbn,
+      seriesId: req.body?.seriesId,
+      seriesTitle: req.body?.seriesTitle,
+      volume: req.body?.volume,
+      editorial: req.body?.editorial,
+      region: req.body?.region,
+      forceRefresh: req.body?.forceRefresh,
+    });
+    res.status(result.status).json(result.body);
+  });
+
+  app.get('/api/isbn-prices', async (req: Request, res: Response) => {
+    const rawVol = typeof req.query?.volume === 'string' ? Number(req.query.volume) : NaN;
+    const result = await lookupEcommercePricesByIsbn({
+      isbn: typeof req.query?.isbn === 'string' ? req.query.isbn : undefined,
+      seriesId: typeof req.query?.seriesId === 'string' ? req.query.seriesId : undefined,
+      seriesTitle: typeof req.query?.seriesTitle === 'string' ? req.query.seriesTitle : '',
+      volume: Number.isFinite(rawVol) && rawVol >= 0 ? Math.floor(rawVol) : null,
+      editorial: typeof req.query?.editorial === 'string' ? req.query.editorial : undefined,
+      region: typeof req.query?.region === 'string' ? req.query.region : 'MX',
+      forceRefresh: req.query?.refresh === '1' || req.query?.refresh === 'true',
     });
     res.status(result.status).json(result.body);
   });

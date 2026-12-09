@@ -1,3 +1,6 @@
+import fs from 'fs';
+import fsPromises from 'fs/promises';
+import path from 'path';
 import { GoogleGenAI } from '@google/genai';
 
 export type PriceServerRegionCode = 'ES' | 'MX' | 'LATAM';
@@ -20,7 +23,7 @@ export interface GroundedServerPriceRecord {
   verified_at: string;
   updated_by: string;
   previous_price: null;
-  is_google_fallback: true;
+  is_google_fallback: boolean;
 }
 
 export interface GroundedPriceSource {
@@ -39,6 +42,8 @@ export interface GroundedMangaPricesResponse {
   summary: string | null;
   checkedAt: string;
   cached: boolean;
+  staleFallback?: boolean;
+  warning?: string;
   model: string;
   error?: string;
 }
@@ -100,26 +105,358 @@ const REGION_SPECS: Record<
 };
 
 const ALLOWED_CURRENCIES = new Set(['EUR', 'MXN', 'USD', 'ARS', 'COP', 'CLP', 'PEN']);
-const PRICE_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
-const MAX_CACHE_ENTRIES = 400;
+const PRICE_CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 días en disco y base de datos
+const MAX_CACHE_ENTRIES = 1500;
+const DISK_CACHE_DIR = path.resolve(process.cwd(), 'data');
+const DISK_CACHE_FILE = path.join(DISK_CACHE_DIR, 'grounded-prices-cache.json');
 
 interface CachedPriceBucket {
   payload: GroundedMangaPricesResponse;
   expiresAt: number;
+  savedAt: number;
 }
 
 const PRICE_CACHE = new Map<string, CachedPriceBucket>();
 const IN_FLIGHT_LOOKUPS = new Map<string, Promise<{ status: number; body: GroundedMangaPricesResponse }>>();
 
-function writeCache(key: string, payload: GroundedMangaPricesResponse): void {
-  if (PRICE_CACHE.size >= MAX_CACHE_ENTRIES) {
-    const oldestKey = PRICE_CACHE.keys().next().value;
-    if (oldestKey) PRICE_CACHE.delete(oldestKey);
+let diskHydrated = false;
+let flushTimer: ReturnType<typeof setTimeout> | null = null;
+let flushInFlight: Promise<void> = Promise.resolve();
+
+function normalizeCacheSlug(raw: string): string {
+  return (raw || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\([^)]*\)/g, '')
+    .replace(/×/g, 'x')
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+function buildLookupKeys(
+  seriesId: string,
+  seriesTitle: string,
+  volume: number | null,
+  editionName: string,
+  region: PriceServerRegionCode
+): { primaryKey: string; aliasKeys: string[] } {
+  const scope = volume !== null ? `vol-${volume}` : normalizeCacheSlug(editionName) || 'serie';
+  const cleanId = seriesId.trim().toLowerCase();
+  const titleSlug = normalizeCacheSlug(seriesTitle);
+  const primaryKey = `${cleanId}::${scope}::${region}`;
+  const aliasKeys = [primaryKey];
+  if (titleSlug && titleSlug !== cleanId) {
+    aliasKeys.push(`title:${titleSlug}::${scope}::${region}`);
   }
-  PRICE_CACHE.set(key, {
+  return { primaryKey, aliasKeys };
+}
+
+function hydrateDiskCacheOnce(): void {
+  if (diskHydrated) return;
+  diskHydrated = true;
+  try {
+    if (!fs.existsSync(DISK_CACHE_FILE)) return;
+    const raw = fs.readFileSync(DISK_CACHE_FILE, 'utf8');
+    if (!raw.trim()) return;
+    const parsed = JSON.parse(raw) as {
+      version?: number;
+      entries?: Record<string, CachedPriceBucket>;
+    };
+    const entries = parsed?.entries;
+    if (!entries || typeof entries !== 'object') return;
+    for (const [key, bucket] of Object.entries(entries)) {
+      if (
+        bucket &&
+        bucket.payload &&
+        Array.isArray(bucket.payload.prices) &&
+        bucket.payload.prices.length > 0 &&
+        typeof bucket.expiresAt === 'number'
+      ) {
+        PRICE_CACHE.set(key, bucket);
+      }
+    }
+  } catch {
+    // Si el archivo aún no existe o está dañado, continuar con caché limpia
+  }
+}
+
+async function flushDiskCacheNow(): Promise<void> {
+  try {
+    await fsPromises.mkdir(DISK_CACHE_DIR, { recursive: true });
+    const entries: Record<string, CachedPriceBucket> = {};
+    for (const [key, bucket] of PRICE_CACHE.entries()) {
+      entries[key] = bucket;
+    }
+    const serialized = JSON.stringify({ version: 1, entries });
+    const tempFile = `${DISK_CACHE_FILE}.tmp`;
+    await fsPromises.writeFile(tempFile, serialized, 'utf8');
+    await fsPromises.rename(tempFile, DISK_CACHE_FILE);
+  } catch {
+    // Evitar que fallos de escritura en disco interrumpan la respuesta HTTP
+  }
+}
+
+function scheduleDiskFlush(): void {
+  if (flushTimer) return;
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    flushInFlight = flushInFlight.then(() => flushDiskCacheNow());
+  }, 150);
+}
+
+function writeCache(keys: string[], payload: GroundedMangaPricesResponse): void {
+  hydrateDiskCacheOnce();
+  const now = Date.now();
+  const bucket: CachedPriceBucket = {
     payload,
-    expiresAt: Date.now() + PRICE_CACHE_TTL_MS,
-  });
+    expiresAt: now + PRICE_CACHE_TTL_MS,
+    savedAt: now,
+  };
+
+  for (const key of keys) {
+    if (PRICE_CACHE.has(key)) {
+      PRICE_CACHE.delete(key);
+    } else if (PRICE_CACHE.size >= MAX_CACHE_ENTRIES) {
+      const oldestKey = PRICE_CACHE.keys().next().value;
+      if (oldestKey) PRICE_CACHE.delete(oldestKey);
+    }
+    PRICE_CACHE.set(key, bucket);
+  }
+
+  scheduleDiskFlush();
+}
+
+function readCacheCandidates(keys: string[]): {
+  fresh: CachedPriceBucket | null;
+  stale: CachedPriceBucket | null;
+} {
+  hydrateDiskCacheOnce();
+  const now = Date.now();
+  let bestFresh: CachedPriceBucket | null = null;
+  let bestStale: CachedPriceBucket | null = null;
+
+  for (const key of keys) {
+    const bucket = PRICE_CACHE.get(key);
+    if (!bucket || !Array.isArray(bucket.payload?.prices) || bucket.payload.prices.length === 0) {
+      continue;
+    }
+    if (bucket.expiresAt > now) {
+      if (!bestFresh || bucket.savedAt > bestFresh.savedAt) {
+        bestFresh = bucket;
+      }
+    } else if (!bestStale || bucket.savedAt > bestStale.savedAt) {
+      bestStale = bucket;
+    }
+  }
+
+  return { fresh: bestFresh, stale: bestStale };
+}
+
+function sanitizeEnvSecret(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const cleaned = raw.trim().replace(/^['"]+|['"]+$/g, '').trim();
+  if (!cleaned) return '';
+  const lower = cleaned.toLowerCase();
+  if (
+    lower === 'undefined' ||
+    lower === 'null' ||
+    lower.startsWith('your_') ||
+    lower.startsWith('my_') ||
+    lower.includes('tu_proyecto') ||
+    lower.includes('placeholder')
+  ) {
+    return '';
+  }
+  return cleaned;
+}
+
+function getSupabaseServerConfig(): {
+  url: string;
+  readKey: string;
+  serviceRoleKey: string;
+} | null {
+  const rawUrl = sanitizeEnvSecret(process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL);
+  const anonKey = sanitizeEnvSecret(
+    process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_ANON_KEY
+  );
+  const serviceRoleKey = sanitizeEnvSecret(process.env.SUPABASE_SERVICE_ROLE_KEY);
+  const readKey = serviceRoleKey || anonKey;
+  if (!rawUrl || !readKey) return null;
+
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return null;
+    return {
+      url: parsed.origin,
+      readKey,
+      serviceRoleKey,
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function readPricesFromSupabaseDb(input: {
+  seriesIds: string[];
+  seriesTitle: string;
+  volume: number | null;
+  region: PriceServerRegionCode;
+}): Promise<{ payload: GroundedMangaPricesResponse; isFresh: boolean } | null> {
+  const cfg = getSupabaseServerConfig();
+  if (!cfg || input.seriesIds.length === 0) return null;
+
+  try {
+    const inList = input.seriesIds
+      .map((s) => `"${s.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`)
+      .join(',');
+    const params = new URLSearchParams({
+      select: '*',
+      series_id: `in.(${inList})`,
+      region: `eq.${input.region}`,
+      order: 'price.asc',
+    });
+    if (input.volume === null) {
+      params.set('volume', 'is.null');
+    } else {
+      params.set('volume', `eq.${input.volume}`);
+    }
+
+    const res = await fetch(`${cfg.url}/rest/v1/manga_prices?${params.toString()}`, {
+      method: 'GET',
+      headers: {
+        apikey: cfg.readKey,
+        Authorization: `Bearer ${cfg.readKey}`,
+        Accept: 'application/json',
+      },
+    });
+    if (!res.ok) return null;
+
+    const rows = (await res.json().catch(() => null)) as Array<Record<string, unknown>> | null;
+    if (!Array.isArray(rows) || rows.length === 0) return null;
+
+    const mapped: GroundedServerPriceRecord[] = [];
+    let newestTs = 0;
+
+    for (const row of rows) {
+      const priceNum = Number(row.price ?? row.current_price);
+      if (!Number.isFinite(priceNum) || priceNum <= 0) continue;
+
+      const storeSpec = matchRegionStore(row.store_id, row.store_name, row.medium, input.region);
+      const storeId =
+        typeof row.store_id === 'string' && row.store_id.trim()
+          ? row.store_id.trim()
+          : storeSpec?.id || 'amazon-es';
+      const storeName =
+        storeSpec?.name ||
+        (typeof row.store_name === 'string' && row.store_name.trim()
+          ? row.store_name.trim()
+          : storeId);
+      const medium: PriceServerMedium =
+        row.medium === 'digital' || row.medium === 'physical'
+          ? row.medium
+          : storeSpec?.medium || 'physical';
+
+      const verifiedAt = String(row.verified_at || row.updated_at || new Date().toISOString());
+      const ts = Date.parse(verifiedAt);
+      if (Number.isFinite(ts) && ts > newestTs) newestTs = ts;
+
+      const safeUrl = sanitizePublicHttpUrl(row.product_url ?? row.buy_url) || undefined;
+      const shippingRaw =
+        row.shipping_cost !== null && row.shipping_cost !== undefined && row.shipping_cost !== ''
+          ? Number(row.shipping_cost)
+          : null;
+
+      mapped.push({
+        id: String(row.id || `db-${input.seriesIds[0]}-${input.volume ?? 'serie'}-${storeId}-${medium}-${input.region}`),
+        series_id: String(row.series_id || input.seriesIds[0]),
+        series_title: typeof row.series_title === 'string' ? row.series_title : input.seriesTitle,
+        volume: input.volume,
+        store_id: storeId,
+        store_name: storeName,
+        medium,
+        region: input.region,
+        price: Number(priceNum.toFixed(2)),
+        currency: String(row.currency || REGION_SPECS[input.region].currency).toUpperCase(),
+        shipping_cost:
+          shippingRaw !== null && Number.isFinite(shippingRaw) && shippingRaw >= 0
+            ? Number(shippingRaw.toFixed(2))
+            : null,
+        in_stock: typeof row.in_stock === 'boolean' ? row.in_stock : true,
+        ...(safeUrl ? { product_url: safeUrl } : {}),
+        verified_at: verifiedAt,
+        updated_by: typeof row.updated_by === 'string' ? row.updated_by : 'supabase-manga-prices',
+        previous_price: null,
+        is_google_fallback:
+          typeof row.updated_by === 'string' && row.updated_by.includes('google-search'),
+      });
+    }
+
+    if (mapped.length === 0) return null;
+
+    const checkedAt = newestTs > 0 ? new Date(newestTs).toISOString() : new Date().toISOString();
+    const isFresh = newestTs > 0 && Date.now() - newestTs < PRICE_CACHE_TTL_MS;
+
+    return {
+      isFresh,
+      payload: {
+        ok: true,
+        seriesId: input.seriesIds[0],
+        seriesTitle: input.seriesTitle,
+        volume: input.volume,
+        region: input.region,
+        prices: mapped,
+        sources: [],
+        summary: 'Precios recuperados desde la base de datos guardada.',
+        checkedAt,
+        cached: true,
+        model: 'supabase-db',
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function persistPricesToSupabaseDb(records: GroundedServerPriceRecord[]): Promise<void> {
+  const cfg = getSupabaseServerConfig();
+  if (!cfg || !cfg.serviceRoleKey || records.length === 0) return;
+
+  try {
+    const rows = records.map((r) => ({
+      series_id: r.series_id,
+      series_title: r.series_title,
+      volume: r.volume,
+      store_id: r.store_id,
+      medium: r.medium,
+      region: r.region,
+      price: Number(r.price.toFixed(2)),
+      currency: r.currency,
+      shipping_cost:
+        r.shipping_cost !== null && Number.isFinite(r.shipping_cost)
+          ? Number(r.shipping_cost.toFixed(2))
+          : null,
+      in_stock: typeof r.in_stock === 'boolean' ? r.in_stock : true,
+      product_url: r.product_url || null,
+      verified_at: r.verified_at,
+    }));
+
+    await fetch(
+      `${cfg.url}/rest/v1/manga_prices?on_conflict=series_id,volume,store_id,medium,region`,
+      {
+        method: 'POST',
+        headers: {
+          apikey: cfg.serviceRoleKey,
+          Authorization: `Bearer ${cfg.serviceRoleKey}`,
+          'Content-Type': 'application/json',
+          Prefer: 'resolution=merge-duplicates,return=minimal',
+        },
+        body: JSON.stringify(rows),
+      }
+    );
+  } catch {
+    // Nunca fallar la respuesta si el guardado opcional en Supabase tiene un error transitorio
+  }
 }
 
 function isPrivateOrLocalHostname(hostname: string): boolean {
@@ -356,19 +693,57 @@ export async function lookupGroundedMangaPrices(input: {
     };
   }
 
-  const cacheKey = `${seriesId}::${volume ?? editionName ?? 'serie'}::${region}`;
+  const { primaryKey: cacheKey, aliasKeys } = buildLookupKeys(
+    seriesId,
+    seriesTitle,
+    volume,
+    editionName,
+    region
+  );
+
+  const { fresh: cachedFresh, stale: cachedStale } = readCacheCandidates(aliasKeys);
+  if (!forceRefresh && cachedFresh) {
+    return {
+      status: 200,
+      body: {
+        ...cachedFresh.payload,
+        seriesId,
+        seriesTitle,
+        cached: true,
+      },
+    };
+  }
+
+  const candidateSeriesIds = Array.from(
+    new Set([seriesId, normalizeCacheSlug(seriesTitle)].filter(Boolean))
+  );
+
+  let dbFallbackPayload: GroundedMangaPricesResponse | null = null;
   if (!forceRefresh) {
-    const cached = PRICE_CACHE.get(cacheKey);
-    if (cached && cached.expiresAt > Date.now()) {
-      return {
-        status: 200,
-        body: {
-          ...cached.payload,
-          cached: true,
-        },
-      };
+    const dbMatch = await readPricesFromSupabaseDb({
+      seriesIds: candidateSeriesIds,
+      seriesTitle,
+      volume,
+      region,
+    });
+    if (dbMatch) {
+      if (dbMatch.isFresh) {
+        writeCache(aliasKeys, dbMatch.payload);
+        return {
+          status: 200,
+          body: {
+            ...dbMatch.payload,
+            seriesId,
+            seriesTitle,
+            cached: true,
+          },
+        };
+      }
+      dbFallbackPayload = dbMatch.payload;
     }
   }
+
+  const staleFallbackPayload = cachedStale?.payload || cachedFresh?.payload || dbFallbackPayload;
 
   const existingInFlight = !forceRefresh ? IN_FLIGHT_LOOKUPS.get(cacheKey) : undefined;
   if (existingInFlight) {
@@ -377,6 +752,18 @@ export async function lookupGroundedMangaPrices(input: {
 
   const apiKey = process.env.GEMINI_API_KEY?.trim();
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
+    if (staleFallbackPayload && staleFallbackPayload.prices.length > 0) {
+      return {
+        status: 200,
+        body: {
+          ...staleFallbackPayload,
+          seriesId,
+          seriesTitle,
+          cached: true,
+          staleFallback: true,
+        },
+      };
+    }
     return {
       status: 503,
       body: {
@@ -577,16 +964,35 @@ Prioriza las tiendas físicas (${spec.stores
       };
 
       if (prices.length > 0) {
-        writeCache(cacheKey, payload);
+        writeCache(aliasKeys, payload);
+        await persistPricesToSupabaseDb(prices);
       }
 
       return { status: 200, body: payload };
     } catch (err) {
       const msg = err instanceof Error ? err.message : '';
+      const isRateLimit = msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED');
+      const isTransientOutage = msg.includes('503') || msg.includes('UNAVAILABLE');
+
+      if ((isRateLimit || isTransientOutage) && staleFallbackPayload && staleFallbackPayload.prices.length > 0) {
+        return {
+          status: 200,
+          body: {
+            ...staleFallbackPayload,
+            seriesId,
+            seriesTitle,
+            cached: true,
+            staleFallback: true,
+            warning:
+              'Mostrando precios guardados anteriormente porque se alcanzó temporalmente el límite de consultas de Google Search.',
+          },
+        };
+      }
+
       let status = 502;
       let friendlyError =
         'No se pudieron obtener los precios de Google Search en este momento.';
-      if (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')) {
+      if (isRateLimit) {
         status = 429;
         friendlyError =
           'Límite de consultas a Google Search alcanzado temporalmente. Intenta de nuevo en unos segundos.';

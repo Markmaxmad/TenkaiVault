@@ -105,9 +105,9 @@ export function StatsBar() {
         />
         <StatCard
           icon={<Globe2 className="h-5 w-5" />}
-          target={3}
-          label="Regiones activas"
-          detail="ES (€) · MX (MXN) · Latam (USD)"
+          target={2}
+          label="Regiones y monedas"
+          detail="ES (€) · USD ($)"
           delay={0.08}
           inView={inView}
         />

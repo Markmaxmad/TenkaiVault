@@ -59,6 +59,7 @@ export interface MangaItem {
   popularity: number;
   verifiedAt: string;
   synopsis: string;
+  isbn13?: string;
   offers: Record<RegionCode, StoreOffer[]>;
 }
 

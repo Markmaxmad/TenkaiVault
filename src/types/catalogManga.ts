@@ -11,6 +11,7 @@ export interface CatalogMangaEntry {
   tomo: number | string;
   editorial: string;
   portada: string;
+  isbn13?: string;
   tiendas: {
     buscalibre: StoreFixedOffer;
     amazon: StoreFixedOffer;
