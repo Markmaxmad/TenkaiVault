@@ -251,7 +251,10 @@ export function hasPersistedSessionHint() {
  * Carga e inicializa bajo demanda el cliente de Supabase.
  */
 export async function getSupabaseClient() {
-  if (!isSupabaseConfigured) return null;
+  if (!isSupabaseConfigured) {
+    console.warn('[Tenkai Vault][Supabase] Variables VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY no configuradas; usando modo local.');
+    return null;
+  }
   if (resolvedSupabaseClient) return resolvedSupabaseClient;
 
   if (!supabaseClientPromise) {
@@ -265,6 +268,10 @@ export async function getSupabaseClient() {
           },
         });
         resolvedSupabaseClient = client;
+        console.debug('[Tenkai Vault][Supabase] Cliente inicializado:', {
+          url: supabaseUrl,
+          hasGoogleClientId: Boolean(googleClientId),
+        });
         try {
           localStorage.removeItem(DEMO_USER_KEY);
         } catch {
@@ -272,7 +279,8 @@ export async function getSupabaseClient() {
         }
         return client;
       })
-      .catch(() => {
+      .catch((err) => {
+        console.error('[Tenkai Vault][Supabase] Error al importar @supabase/supabase-js:', err);
         supabaseClientPromise = null;
         return null;
       });
@@ -712,12 +720,27 @@ function writeUserVaultBackup(userId, items) {
   }
 }
 
+function formatRawSupabaseError(err) {
+  if (!err || typeof err !== 'object') {
+    return { message: String(err || ''), raw: err };
+  }
+  return {
+    name: err.name || undefined,
+    code: err.code || undefined,
+    status: err.status ?? err.statusCode ?? undefined,
+    message: err.message || String(err),
+    details: err.details || undefined,
+    hint: err.hint || undefined,
+  };
+}
+
 function classifyVaultSupabaseError(err, tableName = 'saved_mangas') {
   const codeRaw = String(err?.code || '').toUpperCase();
   const statusRaw = Number(err?.status || err?.statusCode || 0);
   const messageRaw = err instanceof Error ? err.message : String(err?.message || err || '');
   const lower = messageRaw.toLowerCase();
 
+  let classified;
   if (
     codeRaw === '42P01' ||
     codeRaw === 'PGRST205' ||
@@ -730,42 +753,36 @@ function classifyVaultSupabaseError(err, tableName = 'saved_mangas') {
     lower.includes('could not find the table') ||
     lower.includes(`relation "public.${tableName}" does not exist`)
   ) {
-    return {
+    classified = {
       code: 'table_missing',
       tableName,
       message: `Falta crear la tabla ${tableName} en tu Supabase.`,
       rawMessage: messageRaw,
     };
-  }
-
-  if (
+  } else if (
     codeRaw === '42703' ||
     codeRaw === 'PGRST204' ||
     (lower.includes('column') && (lower.includes('does not exist') || lower.includes('schema cache')))
   ) {
-    return {
+    classified = {
       code: 'schema_mismatch',
       tableName,
       message: `La estructura de ${tableName} en Supabase está desactualizada. Ejecuta el SQL actualizado.`,
       rawMessage: messageRaw,
     };
-  }
-
-  if (
+  } else if (
     codeRaw === '42501' ||
     lower.includes('row-level security') ||
     lower.includes('permission denied') ||
     lower.includes('insufficient_privilege')
   ) {
-    return {
+    classified = {
       code: 'rls_denied',
       tableName,
       message: `Permiso denegado en Supabase (revisa las políticas RLS de ${tableName}).`,
       rawMessage: messageRaw,
     };
-  }
-
-  if (
+  } else if (
     codeRaw === 'PGRST301' ||
     codeRaw === '23503' ||
     statusRaw === 401 ||
@@ -775,42 +792,69 @@ function classifyVaultSupabaseError(err, tableName = 'saved_mangas') {
     lower.includes('invalid claim') ||
     lower.includes('unauthorized')
   ) {
-    return {
+    classified = {
       code: 'session_expired',
       tableName,
       message: 'Tu sesión expiró o no es válida. Vuelve a iniciar sesión para guardar en la nube.',
       rawMessage: messageRaw,
     };
-  }
-
-  if (
+  } else if (
     lower.includes('failed to fetch') ||
     lower.includes('networkerror') ||
     lower.includes('load failed') ||
     lower.includes('network request failed')
   ) {
-    return {
+    classified = {
       code: 'network_error',
       tableName,
       message: 'No se pudo contactar con Supabase por red. Se guardó una copia local temporal.',
       rawMessage: messageRaw,
     };
+  } else {
+    classified = {
+      code: 'cloud_error',
+      tableName,
+      message: messageRaw || `No se pudo sincronizar ${tableName} con Supabase.`,
+      rawMessage: messageRaw,
+    };
   }
 
-  return {
-    code: 'cloud_error',
-    tableName,
-    message: messageRaw || `No se pudo sincronizar ${tableName} con Supabase.`,
-    rawMessage: messageRaw,
-  };
+  console.error(`[Tenkai Vault][Supabase:${tableName}] Error clasificado:`, {
+    classifiedCode: classified.code,
+    classifiedMessage: classified.message,
+    supabaseError: formatRawSupabaseError(err),
+  });
+
+  return classified;
 }
 
-async function ensureActiveSupabaseSession(supabase) {
-  const { data: sessionData } = await supabase.auth.getSession();
+async function ensureActiveSupabaseSession(supabase, context = 'vault') {
+  const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+  if (sessionError) {
+    console.warn(`[Tenkai Vault][Auth:${context}] getSession() devolvió error:`, formatRawSupabaseError(sessionError));
+  }
   if (sessionData?.session?.user?.id) {
+    console.debug(`[Tenkai Vault][Auth:${context}] Sesión activa verificada:`, {
+      userId: sessionData.session.user.id,
+      provider: sessionData.session.user.app_metadata?.provider || 'unknown',
+      expiresAt: sessionData.session.expires_at
+        ? new Date(sessionData.session.expires_at * 1000).toISOString()
+        : null,
+    });
     return sessionData.session;
   }
-  const { data: refreshed } = await supabase.auth.refreshSession();
+
+  console.warn(`[Tenkai Vault][Auth:${context}] No hay sesión en memoria/storage; intentando refreshSession()...`);
+  const { data: refreshed, error: refreshError } = await supabase.auth.refreshSession();
+  if (refreshError) {
+    console.error(`[Tenkai Vault][Auth:${context}] refreshSession() falló:`, formatRawSupabaseError(refreshError));
+  } else if (refreshed?.session?.user?.id) {
+    console.info(`[Tenkai Vault][Auth:${context}] Sesión recuperada tras refreshSession():`, {
+      userId: refreshed.session.user.id,
+    });
+  } else {
+    console.warn(`[Tenkai Vault][Auth:${context}] refreshSession() no devolvió ninguna sesión.`);
+  }
   return refreshed?.session || null;
 }
 
@@ -818,12 +862,18 @@ async function ensureActiveSupabaseSession(supabase) {
  * Carga los mangas guardados en Supabase y sincroniza pendientes locales si la tabla está lista.
  */
 export async function fetchSavedMangasWithStatus(userId) {
-  if (!userId) return { records: [], syncIssue: null };
+  if (!userId) {
+    console.debug('[Tenkai Vault][Mi Vault] fetchSavedMangasWithStatus omitido: userId vacío.');
+    return { records: [], syncIssue: null };
+  }
 
   const supabase = await getSupabaseClient();
   if (supabase) {
-    const session = await ensureActiveSupabaseSession(supabase);
+    const session = await ensureActiveSupabaseSession(supabase, 'fetchSavedMangas');
     if (!session?.user?.id) {
+      console.warn('[Tenkai Vault][Mi Vault] Sin sesión activa en Supabase al cargar saved_mangas. Usando respaldo local.', {
+        requestedUserId: userId,
+      });
       return {
         records: readUserVaultBackup(userId),
         syncIssue: {
@@ -834,6 +884,10 @@ export async function fetchSavedMangasWithStatus(userId) {
     }
 
     const activeUserId = session.user.id;
+    console.debug('[Tenkai Vault][Mi Vault] Consultando saved_mangas en Supabase...', {
+      activeUserId,
+      requestedUserId: userId,
+    });
     const { data, error } = await supabase
       .from('saved_mangas')
       .select('id, user_id, manga_id, manga_title, cover_url, region, created_at')
@@ -841,6 +895,7 @@ export async function fetchSavedMangasWithStatus(userId) {
       .order('created_at', { ascending: false });
 
     if (error) {
+      console.error('[Tenkai Vault][Mi Vault] Error en SELECT saved_mangas:', formatRawSupabaseError(error));
       const syncIssue = classifyVaultSupabaseError(error);
       const localItems = readUserVaultBackup(activeUserId);
       const fallbackUserItems =
@@ -851,6 +906,10 @@ export async function fetchSavedMangasWithStatus(userId) {
           mergedLocal.push(item);
         }
       }
+      console.warn('[Tenkai Vault][Mi Vault] Devolviendo respaldo local tras error en Supabase:', {
+        localCount: mergedLocal.length,
+        syncIssue,
+      });
       return { records: mergedLocal, syncIssue };
     }
 
@@ -860,12 +919,21 @@ export async function fetchSavedMangasWithStatus(userId) {
       ...(activeUserId !== userId ? readUserVaultBackup(userId) : []),
     ];
 
+    console.debug('[Tenkai Vault][Mi Vault] SELECT saved_mangas OK:', {
+      cloudCount: cloudRecords.length,
+      pendingLocalCount: pendingBackup.length,
+    });
+
     if (pendingBackup.length > 0) {
       const remaining = [];
       for (const item of pendingBackup) {
         if (cloudRecords.some((c) => c.manga_id === item.manga_id)) {
           continue;
         }
+        console.debug('[Tenkai Vault][Mi Vault] Migrando respaldo local pendiente a Supabase:', {
+          mangaId: item.manga_id,
+          mangaTitle: item.manga_title,
+        });
         const { data: inserted, error: syncErr } = await supabase
           .from('saved_mangas')
           .insert({
@@ -881,6 +949,10 @@ export async function fetchSavedMangasWithStatus(userId) {
         if (!syncErr && inserted) {
           cloudRecords.unshift(inserted);
         } else {
+          console.warn('[Tenkai Vault][Mi Vault] Falló migración de respaldo local:', {
+            mangaId: item.manga_id,
+            error: formatRawSupabaseError(syncErr),
+          });
           remaining.push(item);
         }
       }
@@ -895,8 +967,11 @@ export async function fetchSavedMangasWithStatus(userId) {
 
   try {
     const raw = localStorage.getItem(DEMO_SAVED_KEY);
-    return { records: raw ? JSON.parse(raw) : [], syncIssue: null };
-  } catch {
+    const localRecords = raw ? JSON.parse(raw) : [];
+    console.debug('[Tenkai Vault][Mi Vault] Modo local/demo: cargados', localRecords.length, 'registros.');
+    return { records: localRecords, syncIssue: null };
+  } catch (err) {
+    console.error('[Tenkai Vault][Mi Vault] Error leyendo respaldo demo en localStorage:', err);
     return { records: [], syncIssue: null };
   }
 }
@@ -919,150 +994,216 @@ export async function saveMangaToVault({ userId, mangaId, mangaTitle, coverUrl, 
       : '';
   const safeRegion = region || 'LATAM';
 
-  const supabase = await getSupabaseClient();
-  if (supabase) {
-    const session = await ensureActiveSupabaseSession(supabase);
-    if (!session?.user?.id) {
-      const err = new Error('Tu sesión expiró. Vuelve a iniciar sesión para guardar en Mi Vault.');
-      err.code = 'session_expired';
-      throw err;
+  console.groupCollapsed(`[Tenkai Vault][Mi Vault] Intentando guardar "${mangaTitle}" (${mangaId})`);
+  console.debug('Parámetros recibidos:', {
+    userId,
+    mangaId,
+    mangaTitle,
+    region: safeRegion,
+    hasCoverUrl: Boolean(safeCoverUrl),
+    coverUrlLength: safeCoverUrl.length,
+    isSupabaseConfigured,
+  });
+
+  try {
+    const supabase = await getSupabaseClient();
+    if (supabase) {
+      const session = await ensureActiveSupabaseSession(supabase, 'saveMangaToVault');
+      if (!session?.user?.id) {
+        console.error('[Tenkai Vault][Mi Vault] Abortado: no hay sesión válida en Supabase (session_expired).');
+        const err = new Error('Tu sesión expiró. Vuelve a iniciar sesión para guardar en Mi Vault.');
+        err.code = 'session_expired';
+        throw err;
+      }
+
+      const activeUserId = session.user.id;
+      if (userId && userId !== activeUserId) {
+        console.warn('[Tenkai Vault][Mi Vault] userId pasado no coincide con session.user.id; usando session.user.id.', {
+          passedUserId: userId,
+          activeUserId,
+        });
+      }
+
+      const payload = {
+        user_id: activeUserId,
+        manga_id: mangaId,
+        manga_title: mangaTitle,
+        cover_url: safeCoverUrl,
+        region: safeRegion,
+      };
+
+      console.debug('[Tenkai Vault][Mi Vault] Ejecutando INSERT en public.saved_mangas:', payload);
+      const { data, error } = await supabase
+        .from('saved_mangas')
+        .insert(payload)
+        .select('id, user_id, manga_id, manga_title, cover_url, region, created_at')
+        .maybeSingle();
+
+      if (!error && data) {
+        console.info('[Tenkai Vault][Mi Vault] Guardado confirmado en Supabase:', {
+          rowId: data.id,
+          mangaId: data.manga_id,
+          userId: data.user_id,
+        });
+        return data;
+      }
+
+      const isDuplicate =
+        error?.code === '23505' ||
+        /duplicate key|unique constraint|already exists/i.test(error?.message || '');
+
+      if (isDuplicate) {
+        console.warn('[Tenkai Vault][Mi Vault] Registro duplicado (23505); consultando fila existente...', {
+          mangaId,
+          activeUserId,
+          rawError: formatRawSupabaseError(error),
+        });
+        const { data: existing, error: fetchError } = await supabase
+          .from('saved_mangas')
+          .select('id, user_id, manga_id, manga_title, cover_url, region, created_at')
+          .eq('user_id', activeUserId)
+          .eq('manga_id', mangaId)
+          .maybeSingle();
+
+        if (!fetchError && existing) {
+          console.info('[Tenkai Vault][Mi Vault] Registro existente recuperado:', { rowId: existing.id });
+          return existing;
+        }
+        console.error('[Tenkai Vault][Mi Vault] Error al recuperar fila duplicada:', formatRawSupabaseError(fetchError));
+      }
+
+      if (error) {
+        console.error('[Tenkai Vault][Mi Vault] Error en INSERT public.saved_mangas:', {
+          rawError: formatRawSupabaseError(error),
+          payload,
+        });
+        const syncIssue = classifyVaultSupabaseError(error);
+        if (syncIssue.code === 'session_expired') {
+          const authErr = new Error(syncIssue.message);
+          authErr.code = 'session_expired';
+          throw authErr;
+        }
+
+        const localEntry = {
+          id: `local-sync-${Date.now()}`,
+          ...payload,
+          created_at: new Date().toISOString(),
+          _localFallback: true,
+          _syncIssue: syncIssue,
+        };
+        const existingLocal = readUserVaultBackup(activeUserId);
+        const deduped = [
+          localEntry,
+          ...existingLocal.filter((item) => item.manga_id !== mangaId),
+        ];
+        writeUserVaultBackup(activeUserId, deduped);
+        console.warn('[Tenkai Vault][Mi Vault] Activado respaldo local por fallo en Supabase:', {
+          syncIssue,
+          backupKey: `${USER_VAULT_BACKUP_PREFIX}${activeUserId}`,
+          backupCount: deduped.length,
+        });
+        return localEntry;
+      }
+
+      console.warn(
+        '[Tenkai Vault][Mi Vault] INSERT sin error pero .select().maybeSingle() devolvió null. Revisa la política SELECT RLS de saved_mangas.',
+        payload
+      );
+      return {
+        id: `saved-${mangaId}`,
+        ...payload,
+        created_at: new Date().toISOString(),
+      };
     }
 
-    const activeUserId = session.user.id;
-    const payload = {
-      user_id: activeUserId,
+    const current = await fetchSavedMangas(userId);
+    const exists = current.find((item) => item.manga_id === mangaId);
+    if (exists) {
+      console.debug('[Tenkai Vault][Mi Vault] Modo demo: el manga ya estaba guardado localmente.');
+      return exists;
+    }
+
+    const entry = {
+      id: `local-${Date.now()}`,
+      user_id: userId,
       manga_id: mangaId,
       manga_title: mangaTitle,
       cover_url: safeCoverUrl,
       region: safeRegion,
-    };
-
-    const { data, error } = await supabase
-      .from('saved_mangas')
-      .insert(payload)
-      .select('id, user_id, manga_id, manga_title, cover_url, region, created_at')
-      .maybeSingle();
-
-    if (!error && data) {
-      return data;
-    }
-
-    const isDuplicate =
-      error?.code === '23505' ||
-      /duplicate key|unique constraint|already exists/i.test(error?.message || '');
-
-    if (isDuplicate) {
-      const { data: existing, error: fetchError } = await supabase
-        .from('saved_mangas')
-        .select('id, user_id, manga_id, manga_title, cover_url, region, created_at')
-        .eq('user_id', activeUserId)
-        .eq('manga_id', mangaId)
-        .maybeSingle();
-
-      if (!fetchError && existing) {
-        return existing;
-      }
-    }
-
-    if (error) {
-      const syncIssue = classifyVaultSupabaseError(error);
-      if (syncIssue.code === 'session_expired') {
-        const authErr = new Error(syncIssue.message);
-        authErr.code = 'session_expired';
-        throw authErr;
-      }
-
-      const localEntry = {
-        id: `local-sync-${Date.now()}`,
-        ...payload,
-        created_at: new Date().toISOString(),
-        _localFallback: true,
-        _syncIssue: syncIssue,
-      };
-      const existingLocal = readUserVaultBackup(activeUserId);
-      const deduped = [
-        localEntry,
-        ...existingLocal.filter((item) => item.manga_id !== mangaId),
-      ];
-      writeUserVaultBackup(activeUserId, deduped);
-      return localEntry;
-    }
-
-    return {
-      id: `saved-${mangaId}`,
-      ...payload,
       created_at: new Date().toISOString(),
     };
+    const updated = [entry, ...current];
+    try {
+      localStorage.setItem(DEMO_SAVED_KEY, JSON.stringify(updated));
+      console.info('[Tenkai Vault][Mi Vault] Modo demo: guardado en localStorage.', { total: updated.length });
+    } catch (storageErr) {
+      console.error('[Tenkai Vault][Mi Vault] Error escribiendo DEMO_SAVED_KEY en localStorage:', storageErr);
+    }
+    return entry;
+  } finally {
+    console.groupEnd();
   }
-
-  const current = await fetchSavedMangas(userId);
-  const exists = current.find((item) => item.manga_id === mangaId);
-  if (exists) return exists;
-
-  const entry = {
-    id: `local-${Date.now()}`,
-    user_id: userId,
-    manga_id: mangaId,
-    manga_title: mangaTitle,
-    cover_url: safeCoverUrl,
-    region: safeRegion,
-    created_at: new Date().toISOString(),
-  };
-  const updated = [entry, ...current];
-  try {
-    localStorage.setItem(DEMO_SAVED_KEY, JSON.stringify(updated));
-  } catch {
-    // Ignore
-  }
-  return entry;
 }
 
 /**
  * Elimina un manga de `saved_mangas` y del respaldo local si existiera.
  */
 export async function removeMangaFromVault({ userId, mangaId }) {
-  const supabase = await getSupabaseClient();
-  if (supabase) {
-    const session = await ensureActiveSupabaseSession(supabase);
-    const activeUserId = session?.user?.id || userId;
-
-    const currentLocal = readUserVaultBackup(activeUserId).filter(
-      (item) => item.manga_id !== mangaId
-    );
-    writeUserVaultBackup(activeUserId, currentLocal);
-    if (userId && userId !== activeUserId) {
-      const legacyLocal = readUserVaultBackup(userId).filter((item) => item.manga_id !== mangaId);
-      writeUserVaultBackup(userId, legacyLocal);
-    }
-
-    if (!session?.user?.id) {
-      const err = new Error('Tu sesión expiró. Vuelve a iniciar sesión para modificar Mi Vault.');
-      err.code = 'session_expired';
-      throw err;
-    }
-
-    const { error } = await supabase
-      .from('saved_mangas')
-      .delete()
-      .eq('user_id', activeUserId)
-      .eq('manga_id', mangaId);
-
-    if (error) {
-      const syncIssue = classifyVaultSupabaseError(error);
-      if (syncIssue.code === 'table_missing' || syncIssue.code === 'rls_denied') {
-        return;
-      }
-      throw new Error(syncIssue.message);
-    }
-    return;
-  }
-
-  const current = await fetchSavedMangas(userId);
-  const updated = current.filter((item) => item.manga_id !== mangaId);
+  console.groupCollapsed(`[Tenkai Vault][Mi Vault] Intentando eliminar (${mangaId})`);
   try {
-    localStorage.setItem(DEMO_SAVED_KEY, JSON.stringify(updated));
-  } catch {
-    // Ignore
+    const supabase = await getSupabaseClient();
+    if (supabase) {
+      const session = await ensureActiveSupabaseSession(supabase, 'removeMangaFromVault');
+      const activeUserId = session?.user?.id || userId;
+
+      const currentLocal = readUserVaultBackup(activeUserId).filter(
+        (item) => item.manga_id !== mangaId
+      );
+      writeUserVaultBackup(activeUserId, currentLocal);
+      if (userId && userId !== activeUserId) {
+        const legacyLocal = readUserVaultBackup(userId).filter((item) => item.manga_id !== mangaId);
+        writeUserVaultBackup(userId, legacyLocal);
+      }
+
+      if (!session?.user?.id) {
+        console.error('[Tenkai Vault][Mi Vault] Abortado DELETE: sesión expirada.');
+        const err = new Error('Tu sesión expiró. Vuelve a iniciar sesión para modificar Mi Vault.');
+        err.code = 'session_expired';
+        throw err;
+      }
+
+      const { error } = await supabase
+        .from('saved_mangas')
+        .delete()
+        .eq('user_id', activeUserId)
+        .eq('manga_id', mangaId);
+
+      if (error) {
+        console.error('[Tenkai Vault][Mi Vault] Error en DELETE public.saved_mangas:', formatRawSupabaseError(error));
+        const syncIssue = classifyVaultSupabaseError(error);
+        if (syncIssue.code === 'table_missing' || syncIssue.code === 'rls_denied') {
+          console.warn('[Tenkai Vault][Mi Vault] DELETE omitido en nube por tabla/RLS; copia local eliminada.');
+          return;
+        }
+        throw new Error(syncIssue.message);
+      }
+      console.info('[Tenkai Vault][Mi Vault] Eliminado correctamente de Supabase:', {
+        mangaId,
+        activeUserId,
+      });
+      return;
+    }
+
+    const current = await fetchSavedMangas(userId);
+    const updated = current.filter((item) => item.manga_id !== mangaId);
+    try {
+      localStorage.setItem(DEMO_SAVED_KEY, JSON.stringify(updated));
+      console.info('[Tenkai Vault][Mi Vault] Modo demo: eliminado de localStorage.', { remaining: updated.length });
+    } catch (storageErr) {
+      console.error('[Tenkai Vault][Mi Vault] Error actualizando DEMO_SAVED_KEY en localStorage:', storageErr);
+    }
+  } finally {
+    console.groupEnd();
   }
 }
 
@@ -1110,8 +1251,9 @@ export async function fetchStockAlertsWithStatus(userId) {
     return { alerts: localAlerts, syncIssue: null };
   }
 
-  const session = await ensureActiveSupabaseSession(supabase);
+  const session = await ensureActiveSupabaseSession(supabase, 'fetchStockAlerts');
   if (!session?.user?.id) {
+    console.debug('[Tenkai Vault][Alertas] Sin sesión activa al cargar stock_alerts; usando alertas locales.');
     return {
       alerts: localAlerts,
       syncIssue: null,
@@ -1126,6 +1268,7 @@ export async function fetchStockAlertsWithStatus(userId) {
     .order('created_at', { ascending: false });
 
   if (error) {
+    console.error('[Tenkai Vault][Alertas] Error en SELECT stock_alerts:', formatRawSupabaseError(error));
     const syncIssue = classifyVaultSupabaseError(error, 'stock_alerts');
     return {
       alerts: localAlerts.map((item) => ({ ...item, _localFallback: true })),
@@ -1171,9 +1314,14 @@ export async function fetchStockAlertsWithStatus(userId) {
 
       if (!syncErr && syncedRow) {
         cloudAlerts.unshift({ ...syncedRow, _localFallback: false, _syncIssue: null });
+      } else if (syncErr) {
+        console.warn('[Tenkai Vault][Alertas] Falló sincronización de alerta pendiente:', {
+          mangaId: item.manga_id,
+          error: formatRawSupabaseError(syncErr),
+        });
       }
-    } catch {
-      // Mantener copia local si falla un registro puntual
+    } catch (syncEx) {
+      console.warn('[Tenkai Vault][Alertas] Excepción sincronizando alerta pendiente:', syncEx);
     }
   }
 
@@ -1220,7 +1368,7 @@ export async function saveStockAlert({
   const supabase = await getSupabaseClient();
   if (supabase) {
     try {
-      const session = await ensureActiveSupabaseSession(supabase);
+      const session = await ensureActiveSupabaseSession(supabase, 'saveStockAlert');
       const activeUserId = session?.user?.id || null;
 
       if (activeUserId) {
@@ -1245,6 +1393,7 @@ export async function saveStockAlert({
           if (data?.id) entry.id = data.id;
           if (data?.created_at) entry.created_at = data.created_at;
         } else {
+          console.error('[Tenkai Vault][Alertas] Error en UPSERT stock_alerts:', formatRawSupabaseError(error));
           entry._localFallback = true;
           entry._syncIssue = classifyVaultSupabaseError(error, 'stock_alerts');
         }
@@ -1262,11 +1411,13 @@ export async function saveStockAlert({
           error?.code === '23505' ||
           /duplicate key|unique constraint/i.test(error?.message || '');
         if (error && !isDuplicate) {
+          console.error('[Tenkai Vault][Alertas] Error en INSERT anónimo stock_alerts:', formatRawSupabaseError(error));
           entry._localFallback = true;
           entry._syncIssue = classifyVaultSupabaseError(error, 'stock_alerts');
         }
       }
     } catch (err) {
+      console.error('[Tenkai Vault][Alertas] Excepción inesperada en saveStockAlert:', err);
       entry._localFallback = true;
       entry._syncIssue = classifyVaultSupabaseError(err, 'stock_alerts');
     }

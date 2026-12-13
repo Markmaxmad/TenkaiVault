@@ -337,6 +337,10 @@ export function App() {
         return;
       }
       setVaultSyncing(true);
+      console.debug('[Tenkai Vault][UI] Sincronizando Mi Vault para usuario:', {
+        userId: u.id,
+        isDemo: Boolean(u.isDemo),
+      });
       try {
         const [vaultRes, alertsRes] = await Promise.all([
           fetchSavedMangasWithStatus(u.id),
@@ -347,8 +351,16 @@ export function App() {
         setStockAlerts(alertsRes.alerts as StockAlertRecord[]);
         setStockAlertSyncIssue((alertsRes.syncIssue as VaultSyncIssue | null) || null);
 
+        console.debug('[Tenkai Vault][UI] Sincronización de Mi Vault completada:', {
+          savedCount: vaultRes.records.length,
+          vaultSyncIssue: vaultRes.syncIssue || null,
+          alertsCount: alertsRes.alerts.length,
+          alertSyncIssue: alertsRes.syncIssue || null,
+        });
+
         const primaryIssue = vaultRes.syncIssue || alertsRes.syncIssue;
         if (primaryIssue && !u.isDemo) {
+          console.warn('[Tenkai Vault][UI] Se detectó incidencia de sincronización en Mi Vault:', primaryIssue);
           if (primaryIssue.code === 'table_missing' || primaryIssue.code === 'schema_mismatch') {
             showToast({
               message: primaryIssue.message,
@@ -366,6 +378,7 @@ export function App() {
           }
         }
       } catch (err) {
+        console.error('[Tenkai Vault][UI] Excepción inesperada en refreshVaultForUser:', err);
         const msg = err instanceof Error ? err.message : '';
         if (/saved_mangas|does not exist|schema cache/i.test(msg)) {
           setVaultSyncIssue({
@@ -760,6 +773,7 @@ export function App() {
       coverUrl: string;
     }) => {
       if (!user) {
+        console.info('[Tenkai Vault][UI] Guardado en Mi Vault bloqueado: usuario no autenticado.');
         openAuthView('login', 'Inicia sesión para guardar tomos en Mi Vault.');
         return;
       }
@@ -770,6 +784,16 @@ export function App() {
           ? savedRecords.find((r) => r.manga_id === payload.legacySeriesId)
           : undefined);
       const targetRemoveId = matchedExisting?.manga_id || null;
+
+      console.debug('[Tenkai Vault][UI] handleToggleSaveRecord:', {
+        action: targetRemoveId ? 'remove' : 'add',
+        mangaId: payload.mangaId,
+        targetRemoveId,
+        mangaTitle: payload.mangaTitle,
+        userId: user.id,
+        isDemo: Boolean(user.isDemo),
+        region,
+      });
 
       try {
         if (targetRemoveId) {
@@ -789,6 +813,10 @@ export function App() {
             ...prev.filter((r) => r.manga_id !== payload.mangaId),
           ]);
           if (created._localFallback && created._syncIssue) {
+            console.warn('[Tenkai Vault][UI] Guardado en respaldo local tras fallo en nube:', {
+              mangaId: payload.mangaId,
+              syncIssue: created._syncIssue,
+            });
             setVaultSyncIssue(created._syncIssue);
             showToast({
               message: `"${payload.mangaTitle}" guardado en este navegador. ${created._syncIssue.message}`,
@@ -797,6 +825,10 @@ export function App() {
               onAction: () => setVaultOpen(true),
             });
           } else {
+            console.info('[Tenkai Vault][UI] Guardado completado en Mi Vault:', {
+              id: created.id,
+              mangaId: created.manga_id,
+            });
             setVaultSyncIssue(null);
             showToast({
               message: `"${payload.mangaTitle}" guardado en Mi Vault.`,
@@ -807,6 +839,12 @@ export function App() {
       } catch (err) {
         const errCode = (err as { code?: string })?.code;
         const msg = err instanceof Error ? err.message : '';
+        console.error('[Tenkai Vault][UI] Error al actualizar Mi Vault:', {
+          errCode,
+          message: msg,
+          payload,
+          error: err,
+        });
         if (errCode === 'session_expired') {
           setUser(null);
           setSavedRecords([]);
@@ -879,12 +917,14 @@ export function App() {
   const handleRemoveSaved = useCallback(
     async (mangaId: string) => {
       if (!user) return;
+      console.debug('[Tenkai Vault][UI] handleRemoveSaved:', { mangaId, userId: user.id });
       try {
         await removeMangaFromVault({ userId: user.id, mangaId });
         setSavedRecords((prev) => prev.filter((r) => r.manga_id !== mangaId));
         showToast('Manga eliminado de Mi Vault.');
       } catch (err) {
         const errCode = (err as { code?: string })?.code;
+        console.error('[Tenkai Vault][UI] Error en handleRemoveSaved:', { mangaId, errCode, error: err });
         if (errCode === 'session_expired') {
           setUser(null);
           setSavedRecords([]);
