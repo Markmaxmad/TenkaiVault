@@ -33,6 +33,14 @@ create policy "Usuarios guardan sus propios mangas"
   to authenticated
   with check (auth.uid() = user_id);
 
+drop policy if exists "Usuarios actualizan sus propios mangas" on public.saved_mangas;
+create policy "Usuarios actualizan sus propios mangas"
+  on public.saved_mangas
+  for update
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
 drop policy if exists "Usuarios eliminan sus propios mangas" on public.saved_mangas;
 create policy "Usuarios eliminan sus propios mangas"
   on public.saved_mangas

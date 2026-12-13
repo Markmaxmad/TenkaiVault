@@ -2,17 +2,102 @@ import { useState, useEffect, useRef } from 'react';
 import { motion } from 'motion/react';
 import { ArrowLeft, ExternalLink, Eye, EyeOff, Loader2, Sparkles } from 'lucide-react';
 import {
+  createGoogleOAuthNonce,
   getCurrentUser,
+  googleClientId,
   isSupabaseConfigured,
   resendConfirmationEmail,
   resetUserPassword,
   signInUser,
   signInWithGoogle,
+  signInWithGoogleIdToken,
   signUpUser,
   supabaseConfig,
   updateUserPassword,
 } from '../lib/supabase.js';
 import { UserProfile } from '../types/manga';
+
+interface GoogleCredentialResponse {
+  credential?: string;
+}
+
+interface GoogleAccountsIdApi {
+  initialize: (config: {
+    client_id: string;
+    nonce?: string;
+    callback: (response: GoogleCredentialResponse) => void;
+    auto_select?: boolean;
+    cancel_on_tap_outside?: boolean;
+    context?: 'signin' | 'signup' | 'use';
+    ux_mode?: 'popup' | 'redirect';
+    itp_support?: boolean;
+    use_fedcm_for_prompt?: boolean;
+  }) => void;
+  renderButton: (
+    parent: HTMLElement,
+    options: {
+      type?: 'standard' | 'icon';
+      theme?: 'outline' | 'filled_blue' | 'filled_black';
+      size?: 'large' | 'medium' | 'small';
+      text?: 'signin_with' | 'signup_with' | 'continue_with' | 'signin';
+      shape?: 'rectangular' | 'pill' | 'circle' | 'square';
+      logo_alignment?: 'left' | 'center';
+      width?: number;
+      locale?: string;
+    }
+  ) => void;
+  prompt: () => void;
+  cancel?: () => void;
+}
+
+function getGoogleAccountsId(): GoogleAccountsIdApi | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (window as unknown as { google?: { accounts?: { id?: GoogleAccountsIdApi } } }).google
+    ?.accounts?.id;
+}
+
+let googleGsiScriptPromise: Promise<void> | null = null;
+
+function loadGoogleIdentityScript(): Promise<void> {
+  if (typeof window === 'undefined') {
+    return Promise.reject(new Error('Window unavailable'));
+  }
+  if (getGoogleAccountsId()) {
+    return Promise.resolve();
+  }
+  if (googleGsiScriptPromise) {
+    return googleGsiScriptPromise;
+  }
+
+  googleGsiScriptPromise = new Promise((resolve, reject) => {
+    const existing = document.querySelector<HTMLScriptElement>('script[data-google-gsi="true"]');
+    if (existing) {
+      if (getGoogleAccountsId()) {
+        resolve();
+        return;
+      }
+      existing.addEventListener('load', () => resolve(), { once: true });
+      existing.addEventListener('error', () => reject(new Error('GSI script error')), {
+        once: true,
+      });
+      return;
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://accounts.google.com/gsi/client';
+    script.async = true;
+    script.defer = true;
+    script.dataset.googleGsi = 'true';
+    script.onload = () => resolve();
+    script.onerror = () => {
+      googleGsiScriptPromise = null;
+      reject(new Error('GSI script load failed'));
+    };
+    document.head.appendChild(script);
+  });
+
+  return googleGsiScriptPromise;
+}
 
 interface AuthPageProps {
   mode: 'login' | 'register' | 'recovery';
@@ -85,6 +170,10 @@ export function AuthPage({
   onAuthSuccess,
 }: AuthPageProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const googleButtonContainerRef = useRef<HTMLDivElement>(null);
+  const googleRawNonceRef = useRef<string>('');
+  const onAuthSuccessRef = useRef(onAuthSuccess);
+  onAuthSuccessRef.current = onAuthSuccess;
 
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -99,10 +188,15 @@ export function AuthPage({
   const [googleLoading, setGoogleLoading] = useState(false);
   const [googleExternalUrl, setGoogleExternalUrl] = useState<string | null>(null);
   const [googleDisabledGuide, setGoogleDisabledGuide] = useState(false);
+  const [gisReady, setGisReady] = useState(false);
+  const [gisFailed, setGisFailed] = useState(false);
   const [error, setError] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
 
   const isRecoveryMode = mode === 'recovery';
+  const useGoogleNativePopup = Boolean(
+    isSupabaseConfigured && googleClientId && !isRecoveryMode && !forgotMode && !gisFailed
+  );
 
   useEffect(() => {
     if (scrollContainerRef.current) {
@@ -118,6 +212,113 @@ export function AuthPage({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onBack]);
+
+  useEffect(() => {
+    if (!useGoogleNativePopup) {
+      setGisReady(false);
+      return;
+    }
+
+    let cancelled = false;
+
+    const setupGoogleAccountsPopup = async () => {
+      try {
+        await loadGoogleIdentityScript();
+        if (cancelled) return;
+        const googleId = getGoogleAccountsId();
+        const container = googleButtonContainerRef.current;
+        if (!googleId || !container) {
+          setGisFailed(true);
+          return;
+        }
+
+        const initWithFreshNonce = async () => {
+          const { rawNonce, hashedNonce } = await createGoogleOAuthNonce();
+          if (cancelled) return;
+          googleRawNonceRef.current = rawNonce;
+
+          googleId.initialize({
+            client_id: googleClientId,
+            nonce: hashedNonce,
+            auto_select: false,
+            cancel_on_tap_outside: true,
+            context: mode === 'register' ? 'signup' : 'signin',
+            ux_mode: 'popup',
+            itp_support: true,
+            use_fedcm_for_prompt: true,
+            callback: async (response) => {
+              if (cancelled || !response?.credential) return;
+              setError('');
+              setInfoMsg('');
+              setGoogleDisabledGuide(false);
+              setGoogleLoading(true);
+              try {
+                const { user } = await signInWithGoogleIdToken({
+                  token: response.credential,
+                  nonce: googleRawNonceRef.current,
+                });
+                if (!cancelled && user) {
+                  onAuthSuccessRef.current(user);
+                }
+              } catch (err) {
+                if (cancelled) return;
+                const code = (err as { code?: string })?.code;
+                if (code === 'provider_disabled') {
+                  setGoogleDisabledGuide(true);
+                }
+                setError(
+                  err instanceof Error ? err.message : 'No se pudo iniciar sesión con Google.'
+                );
+                await initWithFreshNonce();
+              } finally {
+                if (!cancelled) {
+                  setGoogleLoading(false);
+                }
+              }
+            },
+          });
+
+          const targetWidth = Math.min(380, Math.max(260, container.offsetWidth || 360));
+          container.innerHTML = '';
+          googleId.renderButton(container, {
+            type: 'standard',
+            theme: 'filled_black',
+            size: 'large',
+            shape: 'rectangular',
+            text: 'continue_with',
+            locale: 'es',
+            logo_alignment: 'left',
+            width: targetWidth,
+          });
+          setGisReady(true);
+
+          try {
+            googleId.prompt();
+          } catch {
+            // One Tap opcional; la ventana emergente también se abre al pulsar el botón oficial
+          }
+        };
+
+        await initWithFreshNonce();
+      } catch {
+        if (!cancelled) {
+          setGisFailed(true);
+          setGisReady(false);
+        }
+      }
+    };
+
+    void setupGoogleAccountsPopup();
+
+    return () => {
+      cancelled = true;
+      try {
+        getGoogleAccountsId()?.cancel?.();
+      } catch {
+        // Ignorar errores al desmontar prompt
+      }
+    };
+  }, [useGoogleNativePopup, mode]);
 
   const handleResendConfirmation = async () => {
     if (!email.trim() || !email.includes('@')) {
@@ -495,20 +696,48 @@ export function AuthPage({
                 <div className="h-px flex-1 bg-white/15" />
               </div>
 
-              {/* Botón de conexión rápida con Google */}
-              <button
-                type="button"
-                onClick={handleGoogleConnect}
-                disabled={googleLoading || submitting}
-                className="flex h-10 w-full items-center justify-center gap-2.5 rounded-[4px] border border-white/15 bg-[#10101C] text-sm font-medium text-white transition-colors hover:border-white/30 hover:bg-white/[0.08] disabled:opacity-70"
-              >
-                {googleLoading ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-violet-300" />
-                ) : (
-                  <GoogleIcon />
-                )}
-                <span>Conectar rápido con Google</span>
-              </button>
+              {/* Botón nativo de cuentas de Google (GIS) o respaldo OAuth */}
+              {useGoogleNativePopup ? (
+                <div className="relative">
+                  <div
+                    ref={googleButtonContainerRef}
+                    className={`flex min-h-[42px] w-full items-center justify-center overflow-hidden rounded-[4px] ${
+                      googleLoading ? 'pointer-events-none opacity-60' : ''
+                    } ${gisReady ? '' : 'hidden'}`}
+                  />
+                  {!gisReady && (
+                    <button
+                      type="button"
+                      onClick={handleGoogleConnect}
+                      disabled={googleLoading || submitting}
+                      className="flex h-10 w-full items-center justify-center gap-2.5 rounded-[4px] border border-white/15 bg-[#10101C] text-sm font-medium text-white transition-colors hover:border-white/30 hover:bg-white/[0.08] disabled:opacity-70"
+                    >
+                      <GoogleIcon />
+                      <span>Conectar rápido con Google</span>
+                    </button>
+                  )}
+                  {googleLoading && (
+                    <div className="mt-2 flex items-center justify-center gap-2 text-xs text-violet-200">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      <span>Iniciando sesión con tu cuenta de Google...</span>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleGoogleConnect}
+                  disabled={googleLoading || submitting}
+                  className="flex h-10 w-full items-center justify-center gap-2.5 rounded-[4px] border border-white/15 bg-[#10101C] text-sm font-medium text-white transition-colors hover:border-white/30 hover:bg-white/[0.08] disabled:opacity-70"
+                >
+                  {googleLoading ? (
+                    <Loader2 className="h-4 w-4 animate-spin text-violet-300" />
+                  ) : (
+                    <GoogleIcon />
+                  )}
+                  <span>Conectar rápido con Google</span>
+                </button>
+              )}
 
               {googleDisabledGuide && isSupabaseConfigured && (
                 <div className="mt-3 rounded-md border border-amber-400/25 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-100">
@@ -522,7 +751,8 @@ export function AuthPage({
                       de Google Cloud.
                     </li>
                     <li>
-                      En Google Cloud OAuth añade esta URL autorizada de retorno:{' '}
+                      En Google Cloud OAuth (tipo <strong>Aplicación web</strong>) añade esta URL de
+                      retorno:{' '}
                       <code className="break-all rounded bg-black/35 px-1 py-0.5 text-[10px] text-white">
                         {supabaseConfig.url}/auth/v1/callback
                       </code>
@@ -542,9 +772,11 @@ export function AuthPage({
               {googleExternalUrl && (
                 <div className="mt-3 rounded-md border border-violet-400/30 bg-[#7C3AED]/12 p-3 text-xs leading-relaxed text-violet-100">
                   <p>
-                    Google bloquea abrir su acceso dentro de la vista embebida. Ábrelo en una nueva
-                    pestaña; al iniciar sesión quedarás conectado allí (y puedes verificar aquí si
-                    tu navegador comparte sesión):
+                    Para abrir la ventana de cuentas de Google automáticamente aquí dentro añade{' '}
+                    <code className="rounded bg-black/35 px-1 py-0.5 text-[10px] text-white">
+                      VITE_GOOGLE_CLIENT_ID
+                    </code>{' '}
+                    en tus secretos, o continúa en una nueva pestaña:
                   </p>
                   <a
                     href={googleExternalUrl}
@@ -555,6 +787,15 @@ export function AuthPage({
                     <span>Continuar con Google en nueva pestaña</span>
                     <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                   </a>
+                  <p className="mt-2 text-[11px] leading-relaxed text-violet-200/85">
+                    Si Google muestra <em>&ldquo;Acceso bloqueado: La solicitud no es válida&rdquo;</em>,
+                    verifica en Google Cloud que tu cliente sea <strong>Aplicación web</strong>,
+                    tenga la URI{' '}
+                    <code className="break-all rounded bg-black/35 px-1 py-0.5 text-[10px] text-white">
+                      {supabaseConfig.url}/auth/v1/callback
+                    </code>{' '}
+                    y tu correo esté en <strong>Usuarios de prueba</strong> (o la app publicada).
+                  </p>
                   <button
                     type="button"
                     onClick={async () => {

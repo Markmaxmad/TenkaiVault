@@ -256,18 +256,24 @@ export function App() {
   }, [allMalIds]);
 
   // Autenticación y sincronización de Mi Vault
-  const refreshVaultForUser = useCallback(async (u: UserProfile | null) => {
-    if (!u) {
-      setSavedRecords([]);
-      return;
-    }
-    try {
-      const records = (await fetchSavedMangas(u.id)) as SavedMangaRecord[];
-      setSavedRecords(records);
-    } catch {
-      // Silencioso si no hay conexión o tabla vacía
-    }
-  }, []);
+  const refreshVaultForUser = useCallback(
+    async (u: UserProfile | null) => {
+      if (!u) {
+        setSavedRecords([]);
+        return;
+      }
+      try {
+        const records = (await fetchSavedMangas(u.id)) as SavedMangaRecord[];
+        setSavedRecords(records);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (/saved_mangas|does not exist|schema cache/i.test(msg)) {
+          showToast('Falta crear la tabla saved_mangas en tu Supabase (ver SUPABASE_SETUP.md).');
+        }
+      }
+    },
+    [showToast]
+  );
 
   useEffect(() => {
     let active = true;
@@ -632,17 +638,28 @@ export function App() {
   );
 
   const handleToggleSaveRecord = useCallback(
-    async (payload: { mangaId: string; mangaTitle: string; coverUrl: string }) => {
+    async (payload: {
+      mangaId: string;
+      legacySeriesId?: string;
+      mangaTitle: string;
+      coverUrl: string;
+    }) => {
       if (!user) {
         openAuthView('login', 'Inicia sesión para guardar tomos en Mi Vault.');
         return;
       }
 
-      const alreadySaved = savedRecords.some((r) => r.manga_id === payload.mangaId);
+      const matchedExisting =
+        savedRecords.find((r) => r.manga_id === payload.mangaId) ||
+        (payload.legacySeriesId
+          ? savedRecords.find((r) => r.manga_id === payload.legacySeriesId)
+          : undefined);
+      const targetRemoveId = matchedExisting?.manga_id || null;
+
       try {
-        if (alreadySaved) {
-          await removeMangaFromVault({ userId: user.id, mangaId: payload.mangaId });
-          setSavedRecords((prev) => prev.filter((r) => r.manga_id !== payload.mangaId));
+        if (targetRemoveId) {
+          await removeMangaFromVault({ userId: user.id, mangaId: targetRemoveId });
+          setSavedRecords((prev) => prev.filter((r) => r.manga_id !== targetRemoveId));
           showToast(`"${payload.mangaTitle}" eliminado de Mi Vault.`);
         } else {
           const created = (await saveMangaToVault({
@@ -658,8 +675,15 @@ export function App() {
           ]);
           showToast(`"${payload.mangaTitle}" guardado en Mi Vault.`);
         }
-      } catch {
-        showToast('No se pudo actualizar Mi Vault. Inténtalo nuevamente.');
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '';
+        if (/row-level security|permission denied/i.test(msg)) {
+          showToast('Permiso denegado en Supabase (revisa las políticas RLS de saved_mangas).');
+        } else if (/saved_mangas|does not exist|schema cache/i.test(msg)) {
+          showToast('Falta crear la tabla saved_mangas en tu Supabase.');
+        } else {
+          showToast('No se pudo actualizar Mi Vault. Inténtalo nuevamente.');
+        }
       }
     },
     [openAuthView, region, savedRecords, showToast, user]
@@ -680,6 +704,7 @@ export function App() {
     (manga: MangaItem) => {
       void handleToggleSaveRecord({
         mangaId: manga.id,
+        legacySeriesId: manga.volumeNumber === 1 ? manga.seriesId : undefined,
         mangaTitle: manga.title,
         coverUrl: manga.cover || liveCovers[manga.malId] || '',
       });
@@ -782,6 +807,7 @@ export function App() {
             return;
           }
           setVaultOpen(true);
+          void refreshVaultForUser(user);
         }}
         mangas={catalogMangas}
         liveCovers={liveCovers}

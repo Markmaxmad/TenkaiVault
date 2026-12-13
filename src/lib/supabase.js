@@ -53,6 +53,7 @@ function normalizeValidHttpUrl(raw) {
 
 const supabaseUrl = normalizeValidHttpUrl(import.meta.env.VITE_SUPABASE_URL);
 const supabaseAnonKey = sanitizeEnvValue(import.meta.env.VITE_SUPABASE_ANON_KEY);
+export const googleClientId = sanitizeEnvValue(import.meta.env.VITE_GOOGLE_CLIENT_ID);
 
 export const supabaseConfig = {
   url: supabaseUrl,
@@ -60,6 +61,7 @@ export const supabaseConfig = {
 };
 
 export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
+export const isGooglePopupConfigured = Boolean(isSupabaseConfigured && googleClientId);
 
 const DEMO_USER_KEY = 'tenkai_demo_user_v1';
 const DEMO_SAVED_KEY = 'tenkai_demo_saved_v1';
@@ -136,6 +138,16 @@ function mapSupabaseAuthError(err) {
   } else if (lower.includes('new password should be different')) {
     message = 'La nueva contraseña debe ser distinta a la anterior.';
     code = 'same_password';
+  } else if (
+    lower.includes('unacceptable audience') ||
+    lower.includes('audience in id_token')
+  ) {
+    message =
+      'El Client ID de Google (VITE_GOOGLE_CLIENT_ID) no coincide con el configurado en Supabase → Authentication → Providers → Google (Client IDs).';
+    code = 'google_audience_mismatch';
+  } else if (lower.includes('passed nonce') || lower.includes('nonce mismatch')) {
+    message = 'No se pudo validar el token de seguridad de Google. Intenta seleccionar tu cuenta otra vez.';
+    code = 'google_nonce_mismatch';
   }
 
   const mapped = new Error(message);
@@ -357,6 +369,58 @@ export async function isGoogleProviderEnabled() {
 }
 
 /**
+ * Genera un par `{ rawNonce, hashedNonce }` (SHA-256 hex) para validar Google Identity Services con Supabase.
+ */
+export async function createGoogleOAuthNonce() {
+  const rawNonce =
+    typeof window !== 'undefined' && typeof window.crypto?.randomUUID === 'function'
+      ? window.crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random()
+          .toString(36)
+          .slice(2)}`;
+
+  if (typeof window !== 'undefined' && window.crypto?.subtle && typeof TextEncoder !== 'undefined') {
+    const bytes = new TextEncoder().encode(rawNonce);
+    const hashBuffer = await window.crypto.subtle.digest('SHA-256', bytes);
+    const hashArray = Array.from(new Uint8Array(hashBuffer));
+    const hashedNonce = hashArray.map((b) => b.toString(16).padStart(2, '0')).join('');
+    return { rawNonce, hashedNonce };
+  }
+
+  return { rawNonce, hashedNonce: rawNonce };
+}
+
+/**
+ * Inicia sesión automáticamente en Supabase usando el ID Token emitido por la ventana de cuentas de Google.
+ */
+export async function signInWithGoogleIdToken({ token, nonce }) {
+  const supabase = await getSupabaseClient();
+  if (!supabase) {
+    throw new Error('Configura Supabase antes de usar el inicio rápido con Google.');
+  }
+  const googleEnabled = await isGoogleProviderEnabled();
+  if (googleEnabled === false) {
+    throw mapSupabaseAuthError(new Error('Unsupported provider: provider is not enabled'));
+  }
+
+  const { data, error } = await supabase.auth.signInWithIdToken({
+    provider: 'google',
+    token,
+    nonce,
+  });
+
+  if (error) {
+    throw mapSupabaseAuthError(error);
+  }
+
+  const user = mapSupabaseUser(data?.user || data?.session?.user || null);
+  if (!user) {
+    throw new Error('Google respondió correctamente, pero no se pudo crear la sesión en Supabase.');
+  }
+  return { user };
+}
+
+/**
  * Conexión rápida con Google mediante Supabase OAuth (o Modo Demo si no hay claves).
  */
 export async function signInWithGoogle() {
@@ -374,7 +438,6 @@ export async function signInWithGoogle() {
         redirectTo,
         skipBrowserRedirect: inIframe,
         queryParams: {
-          access_type: 'offline',
           prompt: 'select_account',
         },
       },
@@ -591,25 +654,57 @@ export async function fetchSavedMangas(userId) {
  * Guarda un manga en la tabla `saved_mangas`.
  */
 export async function saveMangaToVault({ userId, mangaId, mangaTitle, coverUrl, region }) {
+  const safeCoverUrl =
+    typeof coverUrl === 'string' && coverUrl.trim() && !coverUrl.trim().startsWith('data:')
+      ? coverUrl.trim()
+      : '';
+  const safeRegion = region || 'LATAM';
+
   const supabase = await getSupabaseClient();
   if (supabase) {
+    const payload = {
+      user_id: userId,
+      manga_id: mangaId,
+      manga_title: mangaTitle,
+      cover_url: safeCoverUrl,
+      region: safeRegion,
+    };
+
     const { data, error } = await supabase
       .from('saved_mangas')
-      .upsert(
-        {
-          user_id: userId,
-          manga_id: mangaId,
-          manga_title: mangaTitle,
-          cover_url: coverUrl,
-          region,
-        },
-        { onConflict: 'user_id,manga_id' }
-      )
-      .select()
-      .single();
+      .insert(payload)
+      .select('id, user_id, manga_id, manga_title, cover_url, region, created_at')
+      .maybeSingle();
 
-    if (error) throw new Error(error.message);
-    return data;
+    if (!error && data) {
+      return data;
+    }
+
+    const isDuplicate =
+      error?.code === '23505' ||
+      /duplicate key|unique constraint|already exists/i.test(error?.message || '');
+
+    if (isDuplicate) {
+      const { data: existing, error: fetchError } = await supabase
+        .from('saved_mangas')
+        .select('id, user_id, manga_id, manga_title, cover_url, region, created_at')
+        .eq('user_id', userId)
+        .eq('manga_id', mangaId)
+        .maybeSingle();
+
+      if (!fetchError && existing) {
+        return existing;
+      }
+    }
+
+    if (error) {
+      throw new Error(error.message);
+    }
+    return {
+      id: `saved-${mangaId}`,
+      ...payload,
+      created_at: new Date().toISOString(),
+    };
   }
 
   const current = await fetchSavedMangas(userId);
@@ -621,8 +716,8 @@ export async function saveMangaToVault({ userId, mangaId, mangaTitle, coverUrl, 
     user_id: userId,
     manga_id: mangaId,
     manga_title: mangaTitle,
-    cover_url: coverUrl,
-    region,
+    cover_url: safeCoverUrl,
+    region: safeRegion,
     created_at: new Date().toISOString(),
   };
   const updated = [entry, ...current];

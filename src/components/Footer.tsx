@@ -1,7 +1,7 @@
 import { NavSectionKey } from './Navbar';
 import { UserProfile } from '../types/manga';
 import { LogIn } from 'lucide-react';
-import { signInWithGoogle } from '../lib/supabase';
+import { isGooglePopupConfigured, signInWithGoogle } from '../lib/supabase.js';
 
 export type LegalTopic = 'aviso' | 'privacidad' | 'afiliados';
 
@@ -75,14 +75,22 @@ export function Footer({
   onNotifyToast,
 }: FooterProps) {
   const handleGoogleConnect = async () => {
+    if (isGooglePopupConfigured) {
+      onOpenAuth('login');
+      return;
+    }
     try {
       const res = await signInWithGoogle();
+      if (res.needsExternalTab) {
+        onOpenAuth('login');
+        return;
+      }
       if (!res.redirected && res.user) {
         onAuthSuccess(res.user);
         onNotifyToast?.(`¡Bienvenido a Tenkai Vault, ${res.user.name}!`);
       }
-    } catch {
-      onNotifyToast?.('No se pudo conectar con Google.');
+    } catch (err) {
+      onNotifyToast?.(err instanceof Error ? err.message : 'No se pudo conectar con Google.');
     }
   };
 

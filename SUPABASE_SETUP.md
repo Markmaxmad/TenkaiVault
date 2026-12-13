@@ -39,6 +39,13 @@ create policy "Usuarios guardan sus propios mangas"
   to authenticated
   with check (auth.uid() = user_id);
 
+create policy "Usuarios actualizan sus propios mangas"
+  on public.saved_mangas
+  for update
+  to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
 create policy "Usuarios eliminan sus propios mangas"
   on public.saved_mangas
   for delete
@@ -53,17 +60,22 @@ En tu archivo `.env` local (o en **Settings → Environment Variables** de Verce
 ```env
 VITE_SUPABASE_URL=https://tu-proyecto.supabase.co
 VITE_SUPABASE_ANON_KEY=tu_clave_anon_publica
+VITE_GOOGLE_CLIENT_ID=tu_client_id.apps.googleusercontent.com
 VITE_GOOGLE_BOOKS_API_KEY=tu_clave_opcional_google_books
 GEMINI_API_KEY=tu_clave_de_google_gemini
 ```
 
 > **Nota de Auth:** Si quieres que los usuarios entren inmediatamente al registrarse sin confirmar correo electrónico, desactiva **Confirm email** en **Authentication → Providers → Email** dentro de Supabase.
 
-## 3. Activar el botón rápido de Google (OAuth)
+## 3. Activar Google y la ventana nativa de selección de cuentas
 
-1. En Supabase ve a **Authentication → Providers → Google** y activa **Enable Sign in with Google**.
-2. Pega tu **Client ID** y **Client Secret** obtenidos en Google Cloud Console.
-3. En **Authentication → URL Configuration → Redirect URLs**, añade la URL de tu sitio (por ejemplo `https://tu-app.vercel.app` o `https://tu-usuario.github.io/tenkai-vault/`).
+1. En **Google Cloud Console → APIs y servicios → Credenciales**, crea o edita un ID de cliente OAuth 2.0 de tipo **Aplicación web**:
+   - **Orígenes de JavaScript autorizados**: agrega la URL exacta de tu app (por ejemplo `https://tu-app.run.app`). Esto permite que se abra la ventana nativa de cuentas de Google directamente dentro de Tenkai Vault sin redirecciones.
+   - **URIs de redireccionamiento autorizados**: agrega la URL exacta de callback de Supabase: `https://<TU-PROYECTO>.supabase.co/auth/v1/callback` (sin barra final).
+2. En **Google Cloud Console → Pantalla de consentimiento de OAuth**, agrega los correos de prueba en **Usuarios de prueba** (si el estado es *En pruebas*) o pulsa **Publicar aplicación**.
+3. En **Supabase → Authentication → Providers → Google**, activa **Enable Sign in with Google** y pega el **Client ID** y **Client Secret**.
+4. En **Supabase → Authentication → URL Configuration → Redirect URLs**, añade la URL de tu sitio.
+5. Añade `VITE_GOOGLE_CLIENT_ID` con tu **Client ID** en tus secretos/variables de entorno para habilitar la ventana emergente de cuentas de Google con inicio automático.
 
 ## 4. (Opcional) Tabla `stock_alerts` para alertas de reposición por email
 
