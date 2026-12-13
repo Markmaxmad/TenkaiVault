@@ -2,12 +2,14 @@ import { useState, useEffect, useRef } from 'react';
 import { motion } from 'motion/react';
 import { ArrowLeft, ExternalLink, Eye, EyeOff, Loader2, Sparkles } from 'lucide-react';
 import {
+  getCurrentUser,
   isSupabaseConfigured,
   resendConfirmationEmail,
   resetUserPassword,
   signInUser,
   signInWithGoogle,
   signUpUser,
+  supabaseConfig,
   updateUserPassword,
 } from '../lib/supabase.js';
 import { UserProfile } from '../types/manga';
@@ -96,6 +98,7 @@ export function AuthPage({
   const [showResendConfirmation, setShowResendConfirmation] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
   const [googleExternalUrl, setGoogleExternalUrl] = useState<string | null>(null);
+  const [googleDisabledGuide, setGoogleDisabledGuide] = useState(false);
   const [error, setError] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
 
@@ -237,6 +240,7 @@ export function AuthPage({
     setError('');
     setInfoMsg('');
     setGoogleExternalUrl(null);
+    setGoogleDisabledGuide(false);
     setGoogleLoading(true);
     try {
       const result = await signInWithGoogle();
@@ -249,6 +253,10 @@ export function AuthPage({
         onAuthSuccess(result.user);
       }
     } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'provider_disabled') {
+        setGoogleDisabledGuide(true);
+      }
       setError(err instanceof Error ? err.message : 'No se pudo conectar con Google.');
       setGoogleLoading(false);
     }
@@ -502,11 +510,41 @@ export function AuthPage({
                 <span>Conectar rápido con Google</span>
               </button>
 
+              {googleDisabledGuide && isSupabaseConfigured && (
+                <div className="mt-3 rounded-md border border-amber-400/25 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-100">
+                  <p className="font-semibold text-amber-200">
+                    Cómo activar Google en tu Supabase:
+                  </p>
+                  <ol className="mt-1.5 list-decimal space-y-1 pl-4 text-[11px] text-amber-100/90">
+                    <li>
+                      En <strong>Supabase → Authentication → Providers → Google</strong>, activa{' '}
+                      <strong>Enable Sign in with Google</strong> y pega tu Client ID y Client Secret
+                      de Google Cloud.
+                    </li>
+                    <li>
+                      En Google Cloud OAuth añade esta URL autorizada de retorno:{' '}
+                      <code className="break-all rounded bg-black/35 px-1 py-0.5 text-[10px] text-white">
+                        {supabaseConfig.url}/auth/v1/callback
+                      </code>
+                    </li>
+                    <li>
+                      En <strong>Supabase → URL Configuration → Redirect URLs</strong> añade:{' '}
+                      <code className="break-all rounded bg-black/35 px-1 py-0.5 text-[10px] text-white">
+                        {typeof window !== 'undefined'
+                          ? `${window.location.origin}${window.location.pathname}`
+                          : ''}
+                      </code>
+                    </li>
+                  </ol>
+                </div>
+              )}
+
               {googleExternalUrl && (
                 <div className="mt-3 rounded-md border border-violet-400/30 bg-[#7C3AED]/12 p-3 text-xs leading-relaxed text-violet-100">
                   <p>
                     Google bloquea abrir su acceso dentro de la vista embebida. Ábrelo en una nueva
-                    pestaña y al volver tu sesión se sincronizará automáticamente:
+                    pestaña; al iniciar sesión quedarás conectado allí (y puedes verificar aquí si
+                    tu navegador comparte sesión):
                   </p>
                   <a
                     href={googleExternalUrl}
@@ -517,6 +555,24 @@ export function AuthPage({
                     <span>Continuar con Google en nueva pestaña</span>
                     <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
                   </a>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setError('');
+                      setInfoMsg('');
+                      const u = await getCurrentUser();
+                      if (u && !u.isDemo) {
+                        onAuthSuccess(u);
+                      } else {
+                        setInfoMsg(
+                          'Tu navegador aísla las cookies de la vista previa frente a la pestaña nueva; puedes continuar directamente en la pestaña que se abrió.'
+                        );
+                      }
+                    }}
+                    className="mt-2 inline-flex h-8 w-full items-center justify-center rounded-[4px] border border-white/15 bg-white/[0.04] px-3 text-[11px] font-medium text-gray-200 transition-colors hover:bg-white/[0.08]"
+                  >
+                    Ya inicié sesión, verificar aquí
+                  </button>
                 </div>
               )}
 
@@ -529,6 +585,7 @@ export function AuthPage({
                     setInfoMsg('');
                     setShowResendConfirmation(false);
                     setGoogleExternalUrl(null);
+                    setGoogleDisabledGuide(false);
                     onModeChange(mode === 'login' ? 'register' : 'login');
                   }}
                   className="font-medium text-violet-300 hover:text-white"

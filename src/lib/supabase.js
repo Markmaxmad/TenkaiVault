@@ -120,8 +120,12 @@ function mapSupabaseAuthError(err) {
   } else if (lower.includes('rate limit') || lower.includes('security purposes')) {
     message = 'Demasiados intentos seguidos. Espera unos segundos y vuelve a intentarlo.';
     code = 'rate_limited';
-  } else if (lower.includes('provider is not enabled')) {
-    message = 'El inicio con Google no está habilitado todavía en tu proyecto de Supabase.';
+  } else if (
+    lower.includes('provider is not enabled') ||
+    lower.includes('unsupported provider')
+  ) {
+    message =
+      'Google OAuth todavía no está activado en tu proyecto de Supabase. Actívalo en Authentication → Providers → Google o entra con tu correo y contraseña.';
     code = 'provider_disabled';
   } else if (lower.includes('signup is disabled') || lower.includes('signups not allowed')) {
     message = 'El registro con correo está desactivado en tu proyecto de Supabase.';
@@ -324,11 +328,44 @@ export async function getCurrentUser() {
 }
 
 /**
+ * Comprueba en Supabase `/auth/v1/settings` si el proveedor Google OAuth está habilitado.
+ * Devuelve `true`, `false`, o `null` si no se pudo consultar.
+ */
+export async function isGoogleProviderEnabled() {
+  if (!isSupabaseConfigured) return null;
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(), 3500);
+  try {
+    const res = await fetch(`${supabaseUrl}/auth/v1/settings`, {
+      method: 'GET',
+      headers: {
+        apikey: supabaseAnonKey,
+      },
+      signal: controller.signal,
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (typeof data?.external?.google === 'boolean') {
+      return data.external.google;
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+/**
  * Conexión rápida con Google mediante Supabase OAuth (o Modo Demo si no hay claves).
  */
 export async function signInWithGoogle() {
   const supabase = await getSupabaseClient();
   if (supabase) {
+    const googleEnabled = await isGoogleProviderEnabled();
+    if (googleEnabled === false) {
+      throw mapSupabaseAuthError(new Error('Unsupported provider: provider is not enabled'));
+    }
     const redirectTo = buildAppRedirectUrl();
     const inIframe = isRunningInsideIframe();
     const { data, error } = await supabase.auth.signInWithOAuth({
