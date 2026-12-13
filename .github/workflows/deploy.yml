@@ -26,11 +26,15 @@ jobs:
           node-version: '22'
       - name: Install dependencies
         run: npm install --legacy-peer-deps
+      - name: Typecheck
+        run: npm run lint
       - name: Build with Vite
         env:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID || secrets.VITE_GOOGLE_CLIENT_ID }}
           VITE_GOOGLE_BOOKS_API_KEY: ${{ vars.VITE_GOOGLE_BOOKS_API_KEY || secrets.VITE_GOOGLE_BOOKS_API_KEY }}
+          VITE_AMAZON_TAG: ${{ vars.VITE_AMAZON_TAG || secrets.VITE_AMAZON_TAG }}
         run: npm run build
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3

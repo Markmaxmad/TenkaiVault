@@ -223,7 +223,7 @@ export function Footer({
 
         <div className="mt-10 flex flex-col items-center justify-between gap-3 border-t border-white/10 pt-6 text-xs text-gray-500 sm:flex-row">
           <p>© {new Date().getFullYear()} Tenkai Vault.</p>
-          <p>ES · LATAM</p>
+          <p>USD · ES</p>
         </div>
       </div>
     </footer>
