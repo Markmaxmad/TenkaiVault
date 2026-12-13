@@ -36,7 +36,7 @@ import {
 import {
   clearAuthParamsFromUrl,
   extractAuthErrorFromUrl,
-  fetchSavedMangas,
+  fetchSavedMangasWithStatus,
   getCurrentUser,
   hasAuthCallbackInUrl,
   hasPersistedSessionHint,
@@ -177,6 +177,9 @@ export function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [savedRecords, setSavedRecords] = useState<SavedMangaRecord[]>([]);
+  const [vaultSyncIssue, setVaultSyncIssue] = useState<{ code: string; message: string } | null>(
+    null
+  );
   const [vaultOpen, setVaultOpen] = useState(false);
 
   const [detailState, setDetailState] = useState<ActiveSeriesDetailState | null>(null);
@@ -260,15 +263,24 @@ export function App() {
     async (u: UserProfile | null) => {
       if (!u) {
         setSavedRecords([]);
+        setVaultSyncIssue(null);
         return;
       }
       try {
-        const records = (await fetchSavedMangas(u.id)) as SavedMangaRecord[];
-        setSavedRecords(records);
+        const { records, syncIssue } = await fetchSavedMangasWithStatus(u.id);
+        setSavedRecords(records as SavedMangaRecord[]);
+        setVaultSyncIssue(syncIssue);
+        if (syncIssue?.code === 'table_missing') {
+          showToast('Falta crear la tabla saved_mangas en Supabase (puedes copiar el SQL desde Mi Vault).');
+        }
       } catch (err) {
         const msg = err instanceof Error ? err.message : '';
         if (/saved_mangas|does not exist|schema cache/i.test(msg)) {
-          showToast('Falta crear la tabla saved_mangas en tu Supabase (ver SUPABASE_SETUP.md).');
+          setVaultSyncIssue({
+            code: 'table_missing',
+            message: 'Falta crear la tabla saved_mangas en tu Supabase.',
+          });
+          showToast('Falta crear la tabla saved_mangas en tu Supabase (ver Mi Vault).');
         }
       }
     },
@@ -438,6 +450,7 @@ export function App() {
     await signOutUser();
     setUser(null);
     setSavedRecords([]);
+    setVaultSyncIssue(null);
     setVaultOpen(false);
     showToast('Sesión cerrada.');
   }, [showToast]);
@@ -668,21 +681,39 @@ export function App() {
             mangaTitle: payload.mangaTitle,
             coverUrl: payload.coverUrl,
             region,
-          })) as SavedMangaRecord;
+          })) as SavedMangaRecord & {
+            _localFallback?: boolean;
+            _syncIssue?: { code: string; message: string };
+          };
           setSavedRecords((prev) => [
             created,
             ...prev.filter((r) => r.manga_id !== payload.mangaId),
           ]);
-          showToast(`"${payload.mangaTitle}" guardado en Mi Vault.`);
+          if (created._localFallback && created._syncIssue) {
+            setVaultSyncIssue(created._syncIssue);
+            showToast(
+              `"${payload.mangaTitle}" guardado en este navegador (falta configurar saved_mangas en Supabase).`
+            );
+          } else {
+            setVaultSyncIssue(null);
+            showToast(`"${payload.mangaTitle}" guardado en Mi Vault.`);
+          }
         }
       } catch (err) {
+        const errCode = (err as { code?: string })?.code;
         const msg = err instanceof Error ? err.message : '';
+        if (errCode === 'session_expired') {
+          setUser(null);
+          setSavedRecords([]);
+          openAuthView('login', 'Tu sesión expiró. Inicia sesión otra vez para guardar en Mi Vault.');
+          return;
+        }
         if (/row-level security|permission denied/i.test(msg)) {
           showToast('Permiso denegado en Supabase (revisa las políticas RLS de saved_mangas).');
         } else if (/saved_mangas|does not exist|schema cache/i.test(msg)) {
           showToast('Falta crear la tabla saved_mangas en tu Supabase.');
         } else {
-          showToast('No se pudo actualizar Mi Vault. Inténtalo nuevamente.');
+          showToast(msg || 'No se pudo actualizar Mi Vault. Inténtalo nuevamente.');
         }
       }
     },
@@ -733,11 +764,22 @@ export function App() {
         await removeMangaFromVault({ userId: user.id, mangaId });
         setSavedRecords((prev) => prev.filter((r) => r.manga_id !== mangaId));
         showToast('Manga eliminado de Mi Vault.');
-      } catch {
-        showToast('No pudimos eliminar el manga de Mi Vault.');
+      } catch (err) {
+        const errCode = (err as { code?: string })?.code;
+        if (errCode === 'session_expired') {
+          setUser(null);
+          setSavedRecords([]);
+          openAuthView('login', 'Tu sesión expiró. Inicia sesión otra vez para modificar Mi Vault.');
+          return;
+        }
+        showToast(
+          err instanceof Error && err.message
+            ? err.message
+            : 'No pudimos eliminar el manga de Mi Vault.'
+        );
       }
     },
-    [showToast, user]
+    [openAuthView, showToast, user]
   );
 
   const handleTrackOfferClick = useCallback(
@@ -954,6 +996,8 @@ export function App() {
         user={user}
         onLogout={handleLogout}
         savedRecords={savedRecords}
+        syncIssue={vaultSyncIssue}
+        onRetrySync={() => refreshVaultForUser(user)}
         liveCovers={liveCovers}
         liveCatalogCovers={liveCatalogCovers}
         region={region}
@@ -1002,7 +1046,7 @@ export function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed bottom-5 left-1/2 z-50 -translate-x-1/2 rounded-xl border border-violet-400/45 bg-[#141328]/95 px-4 py-2.5 text-xs font-semibold text-white shadow-[0_14px_34px_rgba(0,0,0,0.65)] backdrop-blur-md"
+          className="fixed bottom-5 left-1/2 z-[70] max-w-[92vw] -translate-x-1/2 rounded-xl border border-violet-400/45 bg-[#141328]/95 px-4 py-2.5 text-center text-xs font-semibold text-white shadow-[0_14px_34px_rgba(0,0,0,0.65)] backdrop-blur-md"
         >
           {toastMessage}
         </div>

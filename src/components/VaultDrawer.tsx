@@ -1,19 +1,24 @@
 import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  AlertTriangle,
   Bookmark,
+  Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   ExternalLink,
   Folder,
   FolderOpen,
   LogOut,
+  RefreshCw,
   Trash2,
   User,
   X,
 } from 'lucide-react';
 import { MANGAS, REGIONS, formatPrice, getBestOffer } from '../data/mangas.js';
 import { CatalogMangaItem, MANGA_CATALOG } from '../data/mangaCatalog';
+import { VAULT_SETUP_SQL } from '../lib/supabase.js';
 import { getCachedCatalogBookCover } from '../services/coverService';
 import { MangaItem, RegionCode, SavedMangaRecord, UserProfile } from '../types/manga';
 import { useLockBodyScroll } from '../lib/useLockBodyScroll';
@@ -25,6 +30,8 @@ interface VaultDrawerProps {
   user: UserProfile | null;
   onLogout?: () => void;
   savedRecords: SavedMangaRecord[];
+  syncIssue?: { code: string; message: string } | null;
+  onRetrySync?: () => Promise<void> | void;
   liveCovers: Record<number, string>;
   liveCatalogCovers?: Record<number, string>;
   region: RegionCode;
@@ -68,6 +75,8 @@ export function VaultDrawer({
   user,
   onLogout,
   savedRecords,
+  syncIssue = null,
+  onRetrySync,
   liveCovers,
   liveCatalogCovers = {},
   region,
@@ -78,6 +87,28 @@ export function VaultDrawer({
 }: VaultDrawerProps) {
   useLockBodyScroll(open);
   const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({});
+  const [copiedSql, setCopiedSql] = useState(false);
+  const [retryingSync, setRetryingSync] = useState(false);
+
+  const handleCopySql = async () => {
+    try {
+      await navigator.clipboard.writeText(VAULT_SETUP_SQL);
+      setCopiedSql(true);
+      window.setTimeout(() => setCopiedSql(false), 2600);
+    } catch {
+      setCopiedSql(false);
+    }
+  };
+
+  const handleRetrySync = async () => {
+    if (!onRetrySync || retryingSync) return;
+    setRetryingSync(true);
+    try {
+      await onRetrySync();
+    } finally {
+      setRetryingSync(false);
+    }
+  };
 
   const seriesGroups = useMemo<SeriesVaultGroup[]>(() => {
     const groupsMap = new Map<string, SeriesVaultGroup>();
@@ -335,6 +366,57 @@ export function VaultDrawer({
 
             {/* Contenido */}
             <div className="flex-1 overflow-y-auto p-5">
+              {syncIssue && !user?.isDemo && (
+                <div className="mb-4 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3.5 text-xs leading-relaxed text-amber-100">
+                  <div className="flex items-start gap-2">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
+                    <div className="min-w-0 flex-1">
+                      <p className="font-semibold text-amber-200">
+                        Guardado local activo (pendiente en Supabase)
+                      </p>
+                      <p className="mt-0.5 text-[11px] text-amber-100/90">
+                        {syncIssue.message}
+                      </p>
+                      {(syncIssue.code === 'table_missing' || syncIssue.code === 'rls_denied') && (
+                        <div className="mt-2.5 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleCopySql()}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-amber-300/35 bg-black/35 px-2.5 text-[11px] font-semibold text-amber-100 transition-colors hover:bg-black/55"
+                          >
+                            {copiedSql ? (
+                              <>
+                                <Check className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+                                <span>¡SQL copiado!</span>
+                              </>
+                            ) : (
+                              <>
+                                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                                <span>Copiar SQL para Supabase</span>
+                              </>
+                            )}
+                          </button>
+                          {onRetrySync && (
+                            <button
+                              type="button"
+                              onClick={() => void handleRetrySync()}
+                              disabled={retryingSync}
+                              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-white/20 disabled:opacity-60"
+                            >
+                              <RefreshCw
+                                className={`h-3.5 w-3.5 ${retryingSync ? 'animate-spin' : ''}`}
+                                aria-hidden="true"
+                              />
+                              <span>Sincronizar</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {savedRecords.length === 0 ? (
                 <div className="flex h-full flex-col items-center justify-center rounded-2xl border border-white/10 bg-white/5 p-8 text-center">
                   <Bookmark className="mb-3 h-8 w-8 text-violet-400" />
@@ -438,7 +520,9 @@ export function VaultDrawer({
             <div className="border-t border-white/10 px-5 py-3.5 text-[11px] text-[#9CA3AF]">
               {user?.isDemo
                 ? 'Modo demostración local activo (guardado en este navegador).'
-                : 'Sincronizado en la nube con Supabase.'}
+                : syncIssue
+                  ? 'Respaldo local activo en este navegador (pendiente de sincronizar con Supabase).'
+                  : 'Sincronizado en la nube con Supabase.'}
             </div>
           </motion.aside>
         </div>

@@ -622,36 +622,228 @@ export async function signOutUser() {
   }
 }
 
-/**
- * Carga todos los mangas guardados en `saved_mangas` para el usuario actual.
- */
-export async function fetchSavedMangas(userId) {
+const USER_VAULT_BACKUP_PREFIX = 'tenkai_vault_backup_v1_';
+
+export const VAULT_SETUP_SQL = `create table if not exists public.saved_mangas (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users(id) on delete cascade,
+  manga_id text not null,
+  manga_title text not null,
+  cover_url text not null default '',
+  region text not null default 'LATAM',
+  created_at timestamptz not null default now(),
+  constraint saved_mangas_user_manga_unique unique (user_id, manga_id)
+);
+
+create index if not exists saved_mangas_user_id_idx
+  on public.saved_mangas (user_id, created_at desc);
+
+alter table public.saved_mangas enable row level security;
+
+drop policy if exists "Usuarios ven sus propios mangas guardados" on public.saved_mangas;
+create policy "Usuarios ven sus propios mangas guardados"
+  on public.saved_mangas for select to authenticated
+  using (auth.uid() = user_id);
+
+drop policy if exists "Usuarios guardan sus propios mangas" on public.saved_mangas;
+create policy "Usuarios guardan sus propios mangas"
+  on public.saved_mangas for insert to authenticated
+  with check (auth.uid() = user_id);
+
+drop policy if exists "Usuarios actualizan sus propios mangas" on public.saved_mangas;
+create policy "Usuarios actualizan sus propios mangas"
+  on public.saved_mangas for update to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);
+
+drop policy if exists "Usuarios eliminan sus propios mangas" on public.saved_mangas;
+create policy "Usuarios eliminan sus propios mangas"
+  on public.saved_mangas for delete to authenticated
+  using (auth.uid() = user_id);`;
+
+function readUserVaultBackup(userId) {
   if (!userId) return [];
-
-  const supabase = await getSupabaseClient();
-  if (supabase) {
-    const { data, error } = await supabase
-      .from('saved_mangas')
-      .select('id, user_id, manga_id, manga_title, cover_url, region, created_at')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false });
-
-    if (error) {
-      throw new Error(error.message);
-    }
-    return data || [];
-  }
-
   try {
-    const raw = localStorage.getItem(DEMO_SAVED_KEY);
+    const raw = localStorage.getItem(`${USER_VAULT_BACKUP_PREFIX}${userId}`);
     return raw ? JSON.parse(raw) : [];
   } catch {
     return [];
   }
 }
 
+function writeUserVaultBackup(userId, items) {
+  if (!userId) return;
+  try {
+    if (!items || items.length === 0) {
+      localStorage.removeItem(`${USER_VAULT_BACKUP_PREFIX}${userId}`);
+    } else {
+      localStorage.setItem(`${USER_VAULT_BACKUP_PREFIX}${userId}`, JSON.stringify(items));
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function classifyVaultSupabaseError(err) {
+  const codeRaw = String(err?.code || '').toUpperCase();
+  const messageRaw = err instanceof Error ? err.message : String(err?.message || err || '');
+  const lower = messageRaw.toLowerCase();
+
+  if (
+    codeRaw === '42P01' ||
+    codeRaw === 'PGRST205' ||
+    lower.includes('saved_mangas') && (lower.includes('does not exist') || lower.includes('schema cache') || lower.includes('not found')) ||
+    lower.includes('could not find the table') ||
+    lower.includes('relation "public.saved_mangas" does not exist')
+  ) {
+    return {
+      code: 'table_missing',
+      message: 'Falta crear la tabla saved_mangas en tu Supabase.',
+      rawMessage: messageRaw,
+    };
+  }
+
+  if (
+    codeRaw === '42501' ||
+    lower.includes('row-level security') ||
+    lower.includes('permission denied') ||
+    lower.includes('insufficient_privilege')
+  ) {
+    return {
+      code: 'rls_denied',
+      message: 'Permiso denegado en Supabase (revisa las políticas RLS de saved_mangas).',
+      rawMessage: messageRaw,
+    };
+  }
+
+  if (
+    codeRaw === 'PGRST301' ||
+    lower.includes('jwt') ||
+    lower.includes('expired') ||
+    lower.includes('not authenticated') ||
+    lower.includes('invalid claim') ||
+    lower.includes('unauthorized')
+  ) {
+    return {
+      code: 'session_expired',
+      message: 'Tu sesión expiró. Cierra sesión y vuelve a entrar para guardar en la nube.',
+      rawMessage: messageRaw,
+    };
+  }
+
+  return {
+    code: 'cloud_error',
+    message: messageRaw || 'No se pudo conectar con Supabase.',
+    rawMessage: messageRaw,
+  };
+}
+
+async function ensureActiveSupabaseSession(supabase) {
+  const { data: sessionData } = await supabase.auth.getSession();
+  if (sessionData?.session?.user?.id) {
+    return sessionData.session;
+  }
+  const { data: refreshed } = await supabase.auth.refreshSession();
+  return refreshed?.session || null;
+}
+
 /**
- * Guarda un manga en la tabla `saved_mangas`.
+ * Carga los mangas guardados en Supabase y sincroniza pendientes locales si la tabla está lista.
+ */
+export async function fetchSavedMangasWithStatus(userId) {
+  if (!userId) return { records: [], syncIssue: null };
+
+  const supabase = await getSupabaseClient();
+  if (supabase) {
+    const session = await ensureActiveSupabaseSession(supabase);
+    if (!session?.user?.id) {
+      return {
+        records: readUserVaultBackup(userId),
+        syncIssue: {
+          code: 'session_expired',
+          message: 'Tu sesión expiró. Vuelve a iniciar sesión para sincronizar Mi Vault.',
+        },
+      };
+    }
+
+    const activeUserId = session.user.id;
+    const { data, error } = await supabase
+      .from('saved_mangas')
+      .select('id, user_id, manga_id, manga_title, cover_url, region, created_at')
+      .eq('user_id', activeUserId)
+      .order('created_at', { ascending: false });
+
+    if (error) {
+      const syncIssue = classifyVaultSupabaseError(error);
+      const localItems = readUserVaultBackup(activeUserId);
+      const fallbackUserItems =
+        activeUserId !== userId ? readUserVaultBackup(userId) : [];
+      const mergedLocal = [...localItems];
+      for (const item of fallbackUserItems) {
+        if (!mergedLocal.some((m) => m.manga_id === item.manga_id)) {
+          mergedLocal.push(item);
+        }
+      }
+      return { records: mergedLocal, syncIssue };
+    }
+
+    const cloudRecords = data || [];
+    const pendingBackup = [
+      ...readUserVaultBackup(activeUserId),
+      ...(activeUserId !== userId ? readUserVaultBackup(userId) : []),
+    ];
+
+    if (pendingBackup.length > 0) {
+      const remaining = [];
+      for (const item of pendingBackup) {
+        if (cloudRecords.some((c) => c.manga_id === item.manga_id)) {
+          continue;
+        }
+        const { data: inserted, error: syncErr } = await supabase
+          .from('saved_mangas')
+          .insert({
+            user_id: activeUserId,
+            manga_id: item.manga_id,
+            manga_title: item.manga_title,
+            cover_url: item.cover_url || '',
+            region: item.region || 'LATAM',
+          })
+          .select('id, user_id, manga_id, manga_title, cover_url, region, created_at')
+          .maybeSingle();
+
+        if (!syncErr && inserted) {
+          cloudRecords.unshift(inserted);
+        } else {
+          remaining.push(item);
+        }
+      }
+      writeUserVaultBackup(activeUserId, remaining);
+      if (activeUserId !== userId) {
+        writeUserVaultBackup(userId, []);
+      }
+    }
+
+    return { records: cloudRecords, syncIssue: null };
+  }
+
+  try {
+    const raw = localStorage.getItem(DEMO_SAVED_KEY);
+    return { records: raw ? JSON.parse(raw) : [], syncIssue: null };
+  } catch {
+    return { records: [], syncIssue: null };
+  }
+}
+
+/**
+ * Carga todos los mangas guardados en `saved_mangas` para el usuario actual.
+ */
+export async function fetchSavedMangas(userId) {
+  const { records } = await fetchSavedMangasWithStatus(userId);
+  return records;
+}
+
+/**
+ * Guarda un manga en la tabla `saved_mangas` (con respaldo local seguro si la tabla/RLS aún no existe).
  */
 export async function saveMangaToVault({ userId, mangaId, mangaTitle, coverUrl, region }) {
   const safeCoverUrl =
@@ -662,8 +854,16 @@ export async function saveMangaToVault({ userId, mangaId, mangaTitle, coverUrl, 
 
   const supabase = await getSupabaseClient();
   if (supabase) {
+    const session = await ensureActiveSupabaseSession(supabase);
+    if (!session?.user?.id) {
+      const err = new Error('Tu sesión expiró. Vuelve a iniciar sesión para guardar en Mi Vault.');
+      err.code = 'session_expired';
+      throw err;
+    }
+
+    const activeUserId = session.user.id;
     const payload = {
-      user_id: userId,
+      user_id: activeUserId,
       manga_id: mangaId,
       manga_title: mangaTitle,
       cover_url: safeCoverUrl,
@@ -688,7 +888,7 @@ export async function saveMangaToVault({ userId, mangaId, mangaTitle, coverUrl, 
       const { data: existing, error: fetchError } = await supabase
         .from('saved_mangas')
         .select('id, user_id, manga_id, manga_title, cover_url, region, created_at')
-        .eq('user_id', userId)
+        .eq('user_id', activeUserId)
         .eq('manga_id', mangaId)
         .maybeSingle();
 
@@ -698,8 +898,29 @@ export async function saveMangaToVault({ userId, mangaId, mangaTitle, coverUrl, 
     }
 
     if (error) {
-      throw new Error(error.message);
+      const syncIssue = classifyVaultSupabaseError(error);
+      if (syncIssue.code === 'session_expired') {
+        const authErr = new Error(syncIssue.message);
+        authErr.code = 'session_expired';
+        throw authErr;
+      }
+
+      const localEntry = {
+        id: `local-sync-${Date.now()}`,
+        ...payload,
+        created_at: new Date().toISOString(),
+        _localFallback: true,
+        _syncIssue: syncIssue,
+      };
+      const existingLocal = readUserVaultBackup(activeUserId);
+      const deduped = [
+        localEntry,
+        ...existingLocal.filter((item) => item.manga_id !== mangaId),
+      ];
+      writeUserVaultBackup(activeUserId, deduped);
+      return localEntry;
     }
+
     return {
       id: `saved-${mangaId}`,
       ...payload,
@@ -730,18 +951,42 @@ export async function saveMangaToVault({ userId, mangaId, mangaTitle, coverUrl, 
 }
 
 /**
- * Elimina un manga de `saved_mangas`.
+ * Elimina un manga de `saved_mangas` y del respaldo local si existiera.
  */
 export async function removeMangaFromVault({ userId, mangaId }) {
   const supabase = await getSupabaseClient();
   if (supabase) {
+    const session = await ensureActiveSupabaseSession(supabase);
+    const activeUserId = session?.user?.id || userId;
+
+    const currentLocal = readUserVaultBackup(activeUserId).filter(
+      (item) => item.manga_id !== mangaId
+    );
+    writeUserVaultBackup(activeUserId, currentLocal);
+    if (userId && userId !== activeUserId) {
+      const legacyLocal = readUserVaultBackup(userId).filter((item) => item.manga_id !== mangaId);
+      writeUserVaultBackup(userId, legacyLocal);
+    }
+
+    if (!session?.user?.id) {
+      const err = new Error('Tu sesión expiró. Vuelve a iniciar sesión para modificar Mi Vault.');
+      err.code = 'session_expired';
+      throw err;
+    }
+
     const { error } = await supabase
       .from('saved_mangas')
       .delete()
-      .eq('user_id', userId)
+      .eq('user_id', activeUserId)
       .eq('manga_id', mangaId);
 
-    if (error) throw new Error(error.message);
+    if (error) {
+      const syncIssue = classifyVaultSupabaseError(error);
+      if (syncIssue.code === 'table_missing' || syncIssue.code === 'rls_denied') {
+        return;
+      }
+      throw new Error(syncIssue.message);
+    }
     return;
   }
 
