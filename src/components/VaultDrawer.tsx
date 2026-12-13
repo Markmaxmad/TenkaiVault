@@ -2,10 +2,13 @@ import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   AlertTriangle,
+  BellRing,
   Bookmark,
   Check,
   ChevronDown,
   ChevronRight,
+  Cloud,
+  CloudOff,
   Code2,
   Copy,
   ExternalLink,
@@ -19,12 +22,13 @@ import {
 } from 'lucide-react';
 import { MANGAS, REGIONS, formatPrice, getBestOffer } from '../data/mangas.js';
 import { CatalogMangaItem, MANGA_CATALOG } from '../data/mangaCatalog';
-import { VAULT_SETUP_SQL } from '../lib/supabase.js';
+import { VAULT_ALL_TABLES_SQL } from '../lib/supabase.js';
 import { getCachedCatalogBookCover } from '../services/coverService';
 import {
   MangaItem,
   RegionCode,
   SavedMangaRecord,
+  StockAlertRecord,
   UserProfile,
   VaultSyncIssue,
 } from '../types/manga';
@@ -37,7 +41,10 @@ interface VaultDrawerProps {
   user: UserProfile | null;
   onLogout?: () => void;
   savedRecords: SavedMangaRecord[];
+  stockAlerts?: StockAlertRecord[];
   syncIssue?: VaultSyncIssue | null;
+  stockAlertSyncIssue?: VaultSyncIssue | null;
+  isSyncing?: boolean;
   onRetrySync?: () => Promise<void> | void;
   liveCovers: Record<number, string>;
   liveCatalogCovers?: Record<number, string>;
@@ -46,6 +53,7 @@ interface VaultDrawerProps {
   onSelectCatalogManga?: (item: CatalogMangaItem, volumeNumber?: number) => void;
   onSearchSavedTitle: (title: string) => void;
   onRemoveSaved: (mangaId: string) => void;
+  onRemoveStockAlert?: (alert: StockAlertRecord) => Promise<void> | void;
 }
 
 interface NormalizedVaultEntry {
@@ -82,7 +90,10 @@ export function VaultDrawer({
   user,
   onLogout,
   savedRecords,
+  stockAlerts = [],
   syncIssue = null,
+  stockAlertSyncIssue = null,
+  isSyncing = false,
   onRetrySync,
   liveCovers,
   liveCatalogCovers = {},
@@ -91,6 +102,7 @@ export function VaultDrawer({
   onSelectCatalogManga,
   onSearchSavedTitle,
   onRemoveSaved,
+  onRemoveStockAlert,
 }: VaultDrawerProps) {
   useLockBodyScroll(open);
   const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({});
@@ -98,21 +110,24 @@ export function VaultDrawer({
   const [showSqlPreview, setShowSqlPreview] = useState(false);
   const [retryingSync, setRetryingSync] = useState(false);
 
+  const activeIssue = syncIssue || stockAlertSyncIssue;
+  const affectedTableLabel = activeIssue?.tableName || 'saved_mangas';
+
   const showSqlControls =
-    syncIssue?.code === 'table_missing' ||
-    syncIssue?.code === 'schema_mismatch' ||
-    syncIssue?.code === 'rls_denied';
+    activeIssue?.code === 'table_missing' ||
+    activeIssue?.code === 'schema_mismatch' ||
+    activeIssue?.code === 'rls_denied';
 
   const syncIssueTitle =
-    syncIssue?.code === 'table_missing'
-      ? 'Tabla saved_mangas pendiente en Supabase'
-      : syncIssue?.code === 'schema_mismatch'
-        ? 'Actualiza la estructura de saved_mangas'
-        : syncIssue?.code === 'rls_denied'
-          ? 'Permisos RLS pendientes en Supabase'
-          : syncIssue?.code === 'session_expired'
+    activeIssue?.code === 'table_missing'
+      ? `Tabla ${affectedTableLabel} pendiente en Supabase`
+      : activeIssue?.code === 'schema_mismatch'
+        ? `Actualiza la estructura de ${affectedTableLabel}`
+        : activeIssue?.code === 'rls_denied'
+          ? `Permisos RLS pendientes en ${affectedTableLabel}`
+          : activeIssue?.code === 'session_expired'
             ? 'Sesión expirada en la nube'
-            : syncIssue?.code === 'network_error'
+            : activeIssue?.code === 'network_error'
               ? 'Sin conexión con Supabase'
               : 'Sincronización con Supabase en pausa';
 
@@ -120,7 +135,7 @@ export function VaultDrawer({
     let copied = false;
     try {
       if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(VAULT_SETUP_SQL);
+        await navigator.clipboard.writeText(VAULT_ALL_TABLES_SQL);
         copied = true;
       }
     } catch {
@@ -130,7 +145,7 @@ export function VaultDrawer({
     if (!copied && typeof document !== 'undefined') {
       try {
         const ta = document.createElement('textarea');
-        ta.value = VAULT_SETUP_SQL;
+        ta.value = VAULT_ALL_TABLES_SQL;
         ta.setAttribute('readonly', '');
         ta.style.position = 'fixed';
         ta.style.opacity = '0';
@@ -320,9 +335,32 @@ export function VaultDrawer({
             >
               {subtitle}
             </p>
-            <span className="mt-1 inline-flex items-center gap-1 text-[11px] text-violet-300">
-              {actionLabel} <ExternalLink className="h-3 w-3" aria-hidden="true" />
-            </span>
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+              <span className="inline-flex items-center gap-1 text-violet-300">
+                {actionLabel} <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              </span>
+              {!user?.isDemo && (
+                <span
+                  className={`inline-flex items-center gap-1 text-[10px] font-medium ${
+                    entry.record._localFallback || syncIssue
+                      ? 'text-amber-300'
+                      : 'text-emerald-300/90'
+                  }`}
+                >
+                  {entry.record._localFallback || syncIssue ? (
+                    <>
+                      <CloudOff className="h-3 w-3" aria-hidden="true" />
+                      <span>Solo local</span>
+                    </>
+                  ) : (
+                    <>
+                      <Cloud className="h-3 w-3" aria-hidden="true" />
+                      <span>En la nube</span>
+                    </>
+                  )}
+                </span>
+              )}
+            </div>
           </div>
         </button>
 
@@ -371,9 +409,29 @@ export function VaultDrawer({
                   <h2 className="font-display text-xl font-extrabold uppercase tracking-wide text-white">
                     Mi Vault
                   </h2>
-                  <p className="text-[11px] text-[#9CA3AF]">
-                    Colección personal
-                  </p>
+                  <div className="mt-0.5 flex items-center gap-1.5 text-[11px]">
+                    {user?.isDemo ? (
+                      <span className="inline-flex items-center gap-1 text-[#9CA3AF]">
+                        <CloudOff className="h-3 w-3" aria-hidden="true" />
+                        <span>Modo demostración local</span>
+                      </span>
+                    ) : isSyncing || retryingSync ? (
+                      <span className="inline-flex items-center gap-1 text-violet-300">
+                        <RefreshCw className="h-3 w-3 animate-spin" aria-hidden="true" />
+                        <span>Sincronizando...</span>
+                      </span>
+                    ) : activeIssue ? (
+                      <span className="inline-flex items-center gap-1 text-amber-300">
+                        <CloudOff className="h-3 w-3" aria-hidden="true" />
+                        <span>Respaldo local · pendiente nube</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 text-emerald-300">
+                        <Cloud className="h-3 w-3" aria-hidden="true" />
+                        <span>Sincronizado en Supabase</span>
+                      </span>
+                    )}
+                  </div>
                 </div>
               </div>
 
@@ -417,7 +475,7 @@ export function VaultDrawer({
 
             {/* Contenido */}
             <div className="flex-1 overflow-y-auto p-5">
-              {syncIssue && !user?.isDemo && (
+              {activeIssue && !user?.isDemo && (
                 <div
                   role="alert"
                   className="mb-4 rounded-xl border border-amber-400/35 bg-amber-500/10 p-3.5 text-xs leading-relaxed text-amber-100"
@@ -427,7 +485,7 @@ export function VaultDrawer({
                     <div className="min-w-0 flex-1">
                       <p className="font-semibold text-amber-200">{syncIssueTitle}</p>
                       <p className="mt-0.5 text-[11px] text-amber-100/90">
-                        {syncIssue.message} Tus cambios siguen guardados en este navegador hasta
+                        {activeIssue.message} Tus cambios siguen guardados en este navegador hasta
                         completar la sincronización.
                       </p>
 
@@ -447,7 +505,7 @@ export function VaultDrawer({
                               ) : (
                                 <>
                                   <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                                  <span>Copiar SQL para Supabase</span>
+                                  <span>Copiar SQL (Vault + Alertas)</span>
                                 </>
                               )}
                             </button>
@@ -466,14 +524,18 @@ export function VaultDrawer({
                           <button
                             type="button"
                             onClick={() => void handleRetrySync()}
-                            disabled={retryingSync}
+                            disabled={retryingSync || isSyncing}
                             className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-white/20 disabled:opacity-60"
                           >
                             <RefreshCw
-                              className={`h-3.5 w-3.5 ${retryingSync ? 'animate-spin' : ''}`}
+                              className={`h-3.5 w-3.5 ${
+                                retryingSync || isSyncing ? 'animate-spin' : ''
+                              }`}
                               aria-hidden="true"
                             />
-                            <span>{retryingSync ? 'Sincronizando...' : 'Sincronizar'}</span>
+                            <span>
+                              {retryingSync || isSyncing ? 'Sincronizando...' : 'Sincronizar'}
+                            </span>
                           </button>
                         )}
                       </div>
@@ -482,10 +544,11 @@ export function VaultDrawer({
                         <div className="mt-2.5 rounded-lg border border-white/15 bg-[#090912] p-2.5">
                           <p className="mb-1.5 text-[10px] text-amber-200/80">
                             Pégalo en <strong>Supabase → SQL Editor</strong> y pulsa{' '}
-                            <strong>Run</strong>:
+                            <strong>Run</strong> (crea <code>saved_mangas</code> y{' '}
+                            <code>stock_alerts</code>):
                           </p>
-                          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-gray-200 select-all">
-                            {VAULT_SETUP_SQL}
+                          <pre className="max-h-44 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-gray-200 select-all">
+                            {VAULT_ALL_TABLES_SQL}
                           </pre>
                         </div>
                       )}
@@ -591,6 +654,68 @@ export function VaultDrawer({
                   })}
                 </div>
               )}
+              {stockAlerts.length > 0 && (
+                <div className="mt-5 border-t border-white/10 pt-4">
+                  <div className="mb-2.5 flex items-center justify-between">
+                    <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-gray-200">
+                      <BellRing className="h-3.5 w-3.5 text-violet-300" aria-hidden="true" />
+                      <span>Alertas de stock activas</span>
+                    </h3>
+                    <span className="font-mono-nums text-[11px] text-violet-300">
+                      {stockAlerts.length}
+                    </span>
+                  </div>
+                  <div className="space-y-2">
+                    {stockAlerts.map((alert) => {
+                      const alertIsLocal = Boolean(
+                        alert._localFallback || stockAlertSyncIssue || user?.isDemo
+                      );
+                      return (
+                        <div
+                          key={`${alert.manga_id}-${alert.region}-${alert.email}`}
+                          className="flex items-center justify-between gap-2.5 rounded-xl border border-white/10 bg-white/[0.04] px-3 py-2.5"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-semibold text-white">
+                              {alert.manga_title} · {alert.volume_label}
+                            </p>
+                            <p className="truncate text-[11px] text-[#9CA3AF]">{alert.email}</p>
+                            {!user?.isDemo && (
+                              <span
+                                className={`mt-1 inline-flex items-center gap-1 text-[10px] font-medium ${
+                                  alertIsLocal ? 'text-amber-300' : 'text-emerald-300/90'
+                                }`}
+                              >
+                                {alertIsLocal ? (
+                                  <>
+                                    <CloudOff className="h-3 w-3" aria-hidden="true" />
+                                    <span>Solo local</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Cloud className="h-3 w-3" aria-hidden="true" />
+                                    <span>En Supabase</span>
+                                  </>
+                                )}
+                              </span>
+                            )}
+                          </div>
+                          {onRemoveStockAlert && (
+                            <button
+                              type="button"
+                              onClick={() => void onRemoveStockAlert(alert)}
+                              aria-label={`Cancelar alerta de ${alert.manga_title}`}
+                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-gray-400 transition-colors hover:border-rose-400/40 hover:text-rose-300"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* Pie del cajón */}
@@ -598,7 +723,7 @@ export function VaultDrawer({
               <span>
                 {user?.isDemo
                   ? 'Modo demostración local activo (guardado en este navegador).'
-                  : syncIssue
+                  : activeIssue
                     ? 'Respaldo local activo (pendiente de sincronizar con Supabase).'
                     : 'Sincronizado en la nube con Supabase.'}
               </span>

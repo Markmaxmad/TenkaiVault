@@ -687,6 +687,8 @@ create policy "Usuarios autenticados gestionan sus alertas"
   using (auth.uid() = user_id)
   with check (auth.uid() = user_id);`;
 
+export const VAULT_ALL_TABLES_SQL = `-- 1) Colección personal (Mi Vault)\n${VAULT_SETUP_SQL}\n\n-- 2) Alertas de disponibilidad / stock\n${STOCK_ALERTS_SETUP_SQL}`;
+
 function readUserVaultBackup(userId) {
   if (!userId) return [];
   try {
@@ -1095,6 +1097,100 @@ export function getStockAlertForItem({ mangaId, region }) {
 }
 
 /**
+ * Sincroniza y obtiene las alertas de stock del usuario junto con el estado de la tabla `stock_alerts`.
+ */
+export async function fetchStockAlertsWithStatus(userId) {
+  const localAlerts = readLocalStockAlerts();
+  if (!userId) {
+    return { alerts: localAlerts, syncIssue: null };
+  }
+
+  const supabase = await getSupabaseClient();
+  if (!supabase) {
+    return { alerts: localAlerts, syncIssue: null };
+  }
+
+  const session = await ensureActiveSupabaseSession(supabase);
+  if (!session?.user?.id) {
+    return {
+      alerts: localAlerts,
+      syncIssue: null,
+    };
+  }
+
+  const activeUserId = session.user.id;
+  const { data, error } = await supabase
+    .from('stock_alerts')
+    .select('id, manga_id, manga_title, edition_name, volume_label, region, email, created_at')
+    .eq('user_id', activeUserId)
+    .order('created_at', { ascending: false });
+
+  if (error) {
+    const syncIssue = classifyVaultSupabaseError(error, 'stock_alerts');
+    return {
+      alerts: localAlerts.map((item) => ({ ...item, _localFallback: true })),
+      syncIssue,
+    };
+  }
+
+  const cloudAlerts = (data || []).map((row) => ({
+    ...row,
+    _localFallback: false,
+    _syncIssue: null,
+  }));
+
+  const pendingLocal = localAlerts.filter(
+    (item) =>
+      item._localFallback &&
+      !cloudAlerts.some(
+        (c) =>
+          c.manga_id === item.manga_id &&
+          c.region === item.region &&
+          c.email === item.email
+      )
+  );
+
+  for (const item of pendingLocal) {
+    try {
+      const { data: syncedRow, error: syncErr } = await supabase
+        .from('stock_alerts')
+        .upsert(
+          {
+            user_id: activeUserId,
+            email: item.email,
+            manga_id: item.manga_id,
+            manga_title: item.manga_title,
+            edition_name: item.edition_name,
+            volume_label: item.volume_label,
+            region: item.region || 'LATAM',
+          },
+          { onConflict: 'email,manga_id,region' }
+        )
+        .select('id, manga_id, manga_title, edition_name, volume_label, region, email, created_at')
+        .maybeSingle();
+
+      if (!syncErr && syncedRow) {
+        cloudAlerts.unshift({ ...syncedRow, _localFallback: false, _syncIssue: null });
+      }
+    } catch {
+      // Mantener copia local si falla un registro puntual
+    }
+  }
+
+  const merged = [...cloudAlerts];
+  for (const localItem of localAlerts) {
+    const exists = merged.some(
+      (c) => c.manga_id === localItem.manga_id && c.region === localItem.region
+    );
+    if (!exists) {
+      merged.push(localItem);
+    }
+  }
+  writeLocalStockAlerts(merged);
+  return { alerts: merged, syncIssue: null };
+}
+
+/**
  * Registra una alerta de disponibilidad por correo electrónico (Supabase si existe tabla + respaldo local).
  * @param {{ userId?: string | null, email: string, mangaId: string, mangaTitle: string, editionName: string, volumeLabel: string, region: string }} params
  */
@@ -1124,29 +1220,51 @@ export async function saveStockAlert({
   const supabase = await getSupabaseClient();
   if (supabase) {
     try {
-      const { data, error } = await supabase
-        .from('stock_alerts')
-        .upsert(
-          {
-            user_id: userId,
-            email: cleanEmail,
-            manga_id: mangaId,
-            manga_title: mangaTitle,
-            edition_name: editionName,
-            volume_label: volumeLabel,
-            region,
-          },
-          { onConflict: 'email,manga_id,region' }
-        )
-        .select()
-        .single();
+      const session = await ensureActiveSupabaseSession(supabase);
+      const activeUserId = session?.user?.id || null;
 
-      if (!error && data) {
-        entry.id = data.id || entry.id;
-        entry.created_at = data.created_at || entry.created_at;
-      } else if (error) {
-        entry._localFallback = true;
-        entry._syncIssue = classifyVaultSupabaseError(error, 'stock_alerts');
+      if (activeUserId) {
+        const { data, error } = await supabase
+          .from('stock_alerts')
+          .upsert(
+            {
+              user_id: activeUserId,
+              email: cleanEmail,
+              manga_id: mangaId,
+              manga_title: mangaTitle,
+              edition_name: editionName,
+              volume_label: volumeLabel,
+              region,
+            },
+            { onConflict: 'email,manga_id,region' }
+          )
+          .select('id, created_at')
+          .maybeSingle();
+
+        if (!error) {
+          if (data?.id) entry.id = data.id;
+          if (data?.created_at) entry.created_at = data.created_at;
+        } else {
+          entry._localFallback = true;
+          entry._syncIssue = classifyVaultSupabaseError(error, 'stock_alerts');
+        }
+      } else {
+        const { error } = await supabase.from('stock_alerts').insert({
+          user_id: userId || null,
+          email: cleanEmail,
+          manga_id: mangaId,
+          manga_title: mangaTitle,
+          edition_name: editionName,
+          volume_label: volumeLabel,
+          region,
+        });
+        const isDuplicate =
+          error?.code === '23505' ||
+          /duplicate key|unique constraint/i.test(error?.message || '');
+        if (error && !isDuplicate) {
+          entry._localFallback = true;
+          entry._syncIssue = classifyVaultSupabaseError(error, 'stock_alerts');
+        }
       }
     } catch (err) {
       entry._localFallback = true;

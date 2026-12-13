@@ -38,11 +38,13 @@ import {
   clearAuthParamsFromUrl,
   extractAuthErrorFromUrl,
   fetchSavedMangasWithStatus,
+  fetchStockAlertsWithStatus,
   getCurrentUser,
   hasAuthCallbackInUrl,
   hasPersistedSessionHint,
   isSupabaseConfigured,
   removeMangaFromVault,
+  removeStockAlert,
   saveMangaToVault,
   signOutUser,
   subscribeToAuthStateChange,
@@ -61,6 +63,7 @@ import {
   MangaItem,
   RegionCode,
   SavedMangaRecord,
+  StockAlertRecord,
   UserProfile,
   VaultSyncIssue,
 } from './types/manga';
@@ -189,7 +192,10 @@ export function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [savedRecords, setSavedRecords] = useState<SavedMangaRecord[]>([]);
+  const [stockAlerts, setStockAlerts] = useState<StockAlertRecord[]>([]);
   const [vaultSyncIssue, setVaultSyncIssue] = useState<VaultSyncIssue | null>(null);
+  const [stockAlertSyncIssue, setStockAlertSyncIssue] = useState<VaultSyncIssue | null>(null);
+  const [vaultSyncing, setVaultSyncing] = useState(false);
   const [vaultOpen, setVaultOpen] = useState(false);
 
   const [detailState, setDetailState] = useState<ActiveSeriesDetailState | null>(null);
@@ -320,29 +326,39 @@ export function App() {
     return () => controller.abort();
   }, [allMalIds]);
 
-  // Autenticación y sincronización de Mi Vault
+  // Autenticación y sincronización de Mi Vault + Alertas de stock
   const refreshVaultForUser = useCallback(
     async (u: UserProfile | null) => {
       if (!u) {
         setSavedRecords([]);
+        setStockAlerts([]);
         setVaultSyncIssue(null);
+        setStockAlertSyncIssue(null);
         return;
       }
+      setVaultSyncing(true);
       try {
-        const { records, syncIssue } = await fetchSavedMangasWithStatus(u.id);
-        setSavedRecords(records as SavedMangaRecord[]);
-        setVaultSyncIssue((syncIssue as VaultSyncIssue | null) || null);
-        if (syncIssue && !u.isDemo) {
-          if (syncIssue.code === 'table_missing' || syncIssue.code === 'schema_mismatch') {
+        const [vaultRes, alertsRes] = await Promise.all([
+          fetchSavedMangasWithStatus(u.id),
+          fetchStockAlertsWithStatus(u.id),
+        ]);
+        setSavedRecords(vaultRes.records as SavedMangaRecord[]);
+        setVaultSyncIssue((vaultRes.syncIssue as VaultSyncIssue | null) || null);
+        setStockAlerts(alertsRes.alerts as StockAlertRecord[]);
+        setStockAlertSyncIssue((alertsRes.syncIssue as VaultSyncIssue | null) || null);
+
+        const primaryIssue = vaultRes.syncIssue || alertsRes.syncIssue;
+        if (primaryIssue && !u.isDemo) {
+          if (primaryIssue.code === 'table_missing' || primaryIssue.code === 'schema_mismatch') {
             showToast({
-              message: syncIssue.message,
+              message: primaryIssue.message,
               tone: 'warning',
               actionLabel: 'Abrir Mi Vault',
               onAction: () => setVaultOpen(true),
             });
-          } else if (syncIssue.code === 'rls_denied') {
+          } else if (primaryIssue.code === 'rls_denied') {
             showToast({
-              message: syncIssue.message,
+              message: primaryIssue.message,
               tone: 'warning',
               actionLabel: 'Ver solución',
               onAction: () => setVaultOpen(true),
@@ -364,6 +380,8 @@ export function App() {
             onAction: () => setVaultOpen(true),
           });
         }
+      } finally {
+        setVaultSyncing(false);
       }
     },
     [showToast]
@@ -532,7 +550,9 @@ export function App() {
     await signOutUser();
     setUser(null);
     setSavedRecords([]);
+    setStockAlerts([]);
     setVaultSyncIssue(null);
+    setStockAlertSyncIssue(null);
     setVaultOpen(false);
     showToast('Sesión cerrada.');
   }, [showToast]);
@@ -942,7 +962,7 @@ export function App() {
         onOpenAuth={(mode) => openAuthView(mode)}
         user={user}
         savedCount={savedRecords.length}
-        vaultSyncPending={Boolean(vaultSyncIssue && !user?.isDemo)}
+        vaultSyncPending={Boolean((vaultSyncIssue || stockAlertSyncIssue) && !user?.isDemo)}
         onOpenVault={() => {
           if (!user) {
             openAuthView('login', 'Inicia sesión para consultar tu colección en Mi Vault.');
@@ -1096,7 +1116,10 @@ export function App() {
         user={user}
         onLogout={handleLogout}
         savedRecords={savedRecords}
+        stockAlerts={stockAlerts}
         syncIssue={vaultSyncIssue}
+        stockAlertSyncIssue={stockAlertSyncIssue}
+        isSyncing={vaultSyncing}
         onRetrySync={() => refreshVaultForUser(user)}
         liveCovers={liveCovers}
         liveCatalogCovers={liveCatalogCovers}
@@ -1114,6 +1137,19 @@ export function App() {
           handleSubmitSearch(title);
         }}
         onRemoveSaved={handleRemoveSaved}
+        onRemoveStockAlert={async (alert) => {
+          await removeStockAlert({
+            mangaId: alert.manga_id,
+            region: alert.region,
+            email: alert.email,
+          });
+          setStockAlerts((prev) =>
+            prev.filter(
+              (item) => !(item.manga_id === alert.manga_id && item.region === alert.region)
+            )
+          );
+          showToast({ message: 'Alerta de stock cancelada.', tone: 'info' });
+        }}
       />
 
       <GuideModal
