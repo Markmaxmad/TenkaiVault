@@ -6,6 +6,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Code2,
   Copy,
   ExternalLink,
   Folder,
@@ -20,7 +21,13 @@ import { MANGAS, REGIONS, formatPrice, getBestOffer } from '../data/mangas.js';
 import { CatalogMangaItem, MANGA_CATALOG } from '../data/mangaCatalog';
 import { VAULT_SETUP_SQL } from '../lib/supabase.js';
 import { getCachedCatalogBookCover } from '../services/coverService';
-import { MangaItem, RegionCode, SavedMangaRecord, UserProfile } from '../types/manga';
+import {
+  MangaItem,
+  RegionCode,
+  SavedMangaRecord,
+  UserProfile,
+  VaultSyncIssue,
+} from '../types/manga';
 import { useLockBodyScroll } from '../lib/useLockBodyScroll';
 import { ImageWithFallback } from './ImageWithFallback';
 
@@ -30,7 +37,7 @@ interface VaultDrawerProps {
   user: UserProfile | null;
   onLogout?: () => void;
   savedRecords: SavedMangaRecord[];
-  syncIssue?: { code: string; message: string } | null;
+  syncIssue?: VaultSyncIssue | null;
   onRetrySync?: () => Promise<void> | void;
   liveCovers: Record<number, string>;
   liveCatalogCovers?: Record<number, string>;
@@ -88,15 +95,59 @@ export function VaultDrawer({
   useLockBodyScroll(open);
   const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({});
   const [copiedSql, setCopiedSql] = useState(false);
+  const [showSqlPreview, setShowSqlPreview] = useState(false);
   const [retryingSync, setRetryingSync] = useState(false);
 
+  const showSqlControls =
+    syncIssue?.code === 'table_missing' ||
+    syncIssue?.code === 'schema_mismatch' ||
+    syncIssue?.code === 'rls_denied';
+
+  const syncIssueTitle =
+    syncIssue?.code === 'table_missing'
+      ? 'Tabla saved_mangas pendiente en Supabase'
+      : syncIssue?.code === 'schema_mismatch'
+        ? 'Actualiza la estructura de saved_mangas'
+        : syncIssue?.code === 'rls_denied'
+          ? 'Permisos RLS pendientes en Supabase'
+          : syncIssue?.code === 'session_expired'
+            ? 'Sesión expirada en la nube'
+            : syncIssue?.code === 'network_error'
+              ? 'Sin conexión con Supabase'
+              : 'Sincronización con Supabase en pausa';
+
   const handleCopySql = async () => {
+    let copied = false;
     try {
-      await navigator.clipboard.writeText(VAULT_SETUP_SQL);
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(VAULT_SETUP_SQL);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+
+    if (!copied && typeof document !== 'undefined') {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = VAULT_SETUP_SQL;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (copied) {
       setCopiedSql(true);
       window.setTimeout(() => setCopiedSql(false), 2600);
-    } catch {
-      setCopiedSql(false);
+    } else {
+      setShowSqlPreview(true);
     }
   };
 
@@ -367,49 +418,75 @@ export function VaultDrawer({
             {/* Contenido */}
             <div className="flex-1 overflow-y-auto p-5">
               {syncIssue && !user?.isDemo && (
-                <div className="mb-4 rounded-xl border border-amber-400/30 bg-amber-500/10 p-3.5 text-xs leading-relaxed text-amber-100">
-                  <div className="flex items-start gap-2">
+                <div
+                  role="alert"
+                  className="mb-4 rounded-xl border border-amber-400/35 bg-amber-500/10 p-3.5 text-xs leading-relaxed text-amber-100"
+                >
+                  <div className="flex items-start gap-2.5">
                     <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
                     <div className="min-w-0 flex-1">
-                      <p className="font-semibold text-amber-200">
-                        Guardado local activo (pendiente en Supabase)
-                      </p>
+                      <p className="font-semibold text-amber-200">{syncIssueTitle}</p>
                       <p className="mt-0.5 text-[11px] text-amber-100/90">
-                        {syncIssue.message}
+                        {syncIssue.message} Tus cambios siguen guardados en este navegador hasta
+                        completar la sincronización.
                       </p>
-                      {(syncIssue.code === 'table_missing' || syncIssue.code === 'rls_denied') && (
-                        <div className="mt-2.5 flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            onClick={() => void handleCopySql()}
-                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-amber-300/35 bg-black/35 px-2.5 text-[11px] font-semibold text-amber-100 transition-colors hover:bg-black/55"
-                          >
-                            {copiedSql ? (
-                              <>
-                                <Check className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
-                                <span>¡SQL copiado!</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                                <span>Copiar SQL para Supabase</span>
-                              </>
-                            )}
-                          </button>
-                          {onRetrySync && (
+
+                      <div className="mt-2.5 flex flex-wrap gap-2">
+                        {showSqlControls && (
+                          <>
                             <button
                               type="button"
-                              onClick={() => void handleRetrySync()}
-                              disabled={retryingSync}
-                              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-white/20 disabled:opacity-60"
+                              onClick={() => void handleCopySql()}
+                              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-amber-300/40 bg-black/40 px-2.5 text-[11px] font-semibold text-amber-100 transition-colors hover:bg-black/60"
                             >
-                              <RefreshCw
-                                className={`h-3.5 w-3.5 ${retryingSync ? 'animate-spin' : ''}`}
-                                aria-hidden="true"
-                              />
-                              <span>Sincronizar</span>
+                              {copiedSql ? (
+                                <>
+                                  <Check className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+                                  <span>¡SQL copiado!</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                                  <span>Copiar SQL para Supabase</span>
+                                </>
+                              )}
                             </button>
-                          )}
+                            <button
+                              type="button"
+                              onClick={() => setShowSqlPreview((prev) => !prev)}
+                              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-white/[0.06] px-2.5 text-[11px] font-semibold text-gray-200 transition-colors hover:bg-white/12 hover:text-white"
+                            >
+                              <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>{showSqlPreview ? 'Ocultar SQL' : 'Ver SQL'}</span>
+                            </button>
+                          </>
+                        )}
+
+                        {onRetrySync && (
+                          <button
+                            type="button"
+                            onClick={() => void handleRetrySync()}
+                            disabled={retryingSync}
+                            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-white/10 px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-white/20 disabled:opacity-60"
+                          >
+                            <RefreshCw
+                              className={`h-3.5 w-3.5 ${retryingSync ? 'animate-spin' : ''}`}
+                              aria-hidden="true"
+                            />
+                            <span>{retryingSync ? 'Sincronizando...' : 'Sincronizar'}</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {showSqlControls && showSqlPreview && (
+                        <div className="mt-2.5 rounded-lg border border-white/15 bg-[#090912] p-2.5">
+                          <p className="mb-1.5 text-[10px] text-amber-200/80">
+                            Pégalo en <strong>Supabase → SQL Editor</strong> y pulsa{' '}
+                            <strong>Run</strong>:
+                          </p>
+                          <pre className="max-h-40 overflow-auto whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-gray-200 select-all">
+                            {VAULT_SETUP_SQL}
+                          </pre>
                         </div>
                       )}
                     </div>
@@ -517,12 +594,19 @@ export function VaultDrawer({
             </div>
 
             {/* Pie del cajón */}
-            <div className="border-t border-white/10 px-5 py-3.5 text-[11px] text-[#9CA3AF]">
-              {user?.isDemo
-                ? 'Modo demostración local activo (guardado en este navegador).'
-                : syncIssue
-                  ? 'Respaldo local activo en este navegador (pendiente de sincronizar con Supabase).'
-                  : 'Sincronizado en la nube con Supabase.'}
+            <div className="flex items-center justify-between gap-2 border-t border-white/10 px-5 py-3.5 text-[11px] text-[#9CA3AF]">
+              <span>
+                {user?.isDemo
+                  ? 'Modo demostración local activo (guardado en este navegador).'
+                  : syncIssue
+                    ? 'Respaldo local activo (pendiente de sincronizar con Supabase).'
+                    : 'Sincronizado en la nube con Supabase.'}
+              </span>
+              {savedRecords.length > 0 && (
+                <span className="font-mono-nums shrink-0 text-[11px] text-violet-300">
+                  {savedRecords.length} {savedRecords.length === 1 ? 'tomo' : 'tomos'}
+                </span>
+              )}
             </div>
           </motion.aside>
         </div>

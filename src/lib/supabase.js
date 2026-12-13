@@ -661,6 +661,32 @@ create policy "Usuarios eliminan sus propios mangas"
   on public.saved_mangas for delete to authenticated
   using (auth.uid() = user_id);`;
 
+export const STOCK_ALERTS_SETUP_SQL = `create table if not exists public.stock_alerts (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid references auth.users(id) on delete set null,
+  email text not null,
+  manga_id text not null,
+  manga_title text not null,
+  edition_name text not null,
+  volume_label text not null,
+  region text not null default 'LATAM',
+  created_at timestamptz not null default now(),
+  constraint stock_alerts_email_manga_region_unique unique (email, manga_id, region)
+);
+
+alter table public.stock_alerts enable row level security;
+
+drop policy if exists "Cualquier visitante puede crear alerta de stock" on public.stock_alerts;
+create policy "Cualquier visitante puede crear alerta de stock"
+  on public.stock_alerts for insert to anon, authenticated
+  with check (true);
+
+drop policy if exists "Usuarios autenticados gestionan sus alertas" on public.stock_alerts;
+create policy "Usuarios autenticados gestionan sus alertas"
+  on public.stock_alerts for all to authenticated
+  using (auth.uid() = user_id)
+  with check (auth.uid() = user_id);`;
+
 function readUserVaultBackup(userId) {
   if (!userId) return [];
   try {
@@ -684,21 +710,41 @@ function writeUserVaultBackup(userId, items) {
   }
 }
 
-function classifyVaultSupabaseError(err) {
+function classifyVaultSupabaseError(err, tableName = 'saved_mangas') {
   const codeRaw = String(err?.code || '').toUpperCase();
+  const statusRaw = Number(err?.status || err?.statusCode || 0);
   const messageRaw = err instanceof Error ? err.message : String(err?.message || err || '');
   const lower = messageRaw.toLowerCase();
 
   if (
     codeRaw === '42P01' ||
     codeRaw === 'PGRST205' ||
-    lower.includes('saved_mangas') && (lower.includes('does not exist') || lower.includes('schema cache') || lower.includes('not found')) ||
+    codeRaw === 'PGRST106' ||
+    statusRaw === 404 ||
+    (lower.includes(tableName) &&
+      (lower.includes('does not exist') ||
+        lower.includes('schema cache') ||
+        lower.includes('not found'))) ||
     lower.includes('could not find the table') ||
-    lower.includes('relation "public.saved_mangas" does not exist')
+    lower.includes(`relation "public.${tableName}" does not exist`)
   ) {
     return {
       code: 'table_missing',
-      message: 'Falta crear la tabla saved_mangas en tu Supabase.',
+      tableName,
+      message: `Falta crear la tabla ${tableName} en tu Supabase.`,
+      rawMessage: messageRaw,
+    };
+  }
+
+  if (
+    codeRaw === '42703' ||
+    codeRaw === 'PGRST204' ||
+    (lower.includes('column') && (lower.includes('does not exist') || lower.includes('schema cache')))
+  ) {
+    return {
+      code: 'schema_mismatch',
+      tableName,
+      message: `La estructura de ${tableName} en Supabase está desactualizada. Ejecuta el SQL actualizado.`,
       rawMessage: messageRaw,
     };
   }
@@ -711,13 +757,16 @@ function classifyVaultSupabaseError(err) {
   ) {
     return {
       code: 'rls_denied',
-      message: 'Permiso denegado en Supabase (revisa las políticas RLS de saved_mangas).',
+      tableName,
+      message: `Permiso denegado en Supabase (revisa las políticas RLS de ${tableName}).`,
       rawMessage: messageRaw,
     };
   }
 
   if (
     codeRaw === 'PGRST301' ||
+    codeRaw === '23503' ||
+    statusRaw === 401 ||
     lower.includes('jwt') ||
     lower.includes('expired') ||
     lower.includes('not authenticated') ||
@@ -726,14 +775,30 @@ function classifyVaultSupabaseError(err) {
   ) {
     return {
       code: 'session_expired',
-      message: 'Tu sesión expiró. Cierra sesión y vuelve a entrar para guardar en la nube.',
+      tableName,
+      message: 'Tu sesión expiró o no es válida. Vuelve a iniciar sesión para guardar en la nube.',
+      rawMessage: messageRaw,
+    };
+  }
+
+  if (
+    lower.includes('failed to fetch') ||
+    lower.includes('networkerror') ||
+    lower.includes('load failed') ||
+    lower.includes('network request failed')
+  ) {
+    return {
+      code: 'network_error',
+      tableName,
+      message: 'No se pudo contactar con Supabase por red. Se guardó una copia local temporal.',
       rawMessage: messageRaw,
     };
   }
 
   return {
     code: 'cloud_error',
-    message: messageRaw || 'No se pudo conectar con Supabase.',
+    tableName,
+    message: messageRaw || `No se pudo sincronizar ${tableName} con Supabase.`,
     rawMessage: messageRaw,
   };
 }
@@ -1052,6 +1117,8 @@ export async function saveStockAlert({
     region,
     email: cleanEmail,
     created_at: new Date().toISOString(),
+    _localFallback: false,
+    _syncIssue: null,
   };
 
   const supabase = await getSupabaseClient();
@@ -1077,10 +1144,16 @@ export async function saveStockAlert({
       if (!error && data) {
         entry.id = data.id || entry.id;
         entry.created_at = data.created_at || entry.created_at;
+      } else if (error) {
+        entry._localFallback = true;
+        entry._syncIssue = classifyVaultSupabaseError(error, 'stock_alerts');
       }
-    } catch {
-      // Si la tabla opcional stock_alerts aún no está creada en Supabase, se conserva respaldo local sin fallar
+    } catch (err) {
+      entry._localFallback = true;
+      entry._syncIssue = classifyVaultSupabaseError(err, 'stock_alerts');
     }
+  } else {
+    entry._localFallback = true;
   }
 
   const current = readLocalStockAlerts().filter(

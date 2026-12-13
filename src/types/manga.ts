@@ -94,6 +94,20 @@ export interface UserProfile {
   isDemo?: boolean;
 }
 
+export interface VaultSyncIssue {
+  code:
+    | 'table_missing'
+    | 'schema_mismatch'
+    | 'rls_denied'
+    | 'session_expired'
+    | 'network_error'
+    | 'cloud_error'
+    | string;
+  message: string;
+  tableName?: string;
+  rawMessage?: string;
+}
+
 export interface SavedMangaRecord {
   id: string;
   user_id: string;
@@ -102,6 +116,8 @@ export interface SavedMangaRecord {
   cover_url: string;
   region: RegionCode;
   created_at: string;
+  _localFallback?: boolean;
+  _syncIssue?: VaultSyncIssue | null;
 }
 
 export interface StockAlertRecord {
@@ -113,6 +129,8 @@ export interface StockAlertRecord {
   region: RegionCode;
   email: string;
   created_at: string;
+  _localFallback?: boolean;
+  _syncIssue?: VaultSyncIssue | null;
 }
 
 export interface GroundedStoreOffer {

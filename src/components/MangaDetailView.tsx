@@ -974,9 +974,15 @@ export function MangaDetailView({
       })) as StockAlertRecord;
       setActiveAlert(saved);
       setAlertFormOpen(false);
-      onNotifyToast?.(
-        `Alerta de stock activada para ${trimmed} (${series.seriesTitle} · ${effectiveVolumeLabel}).`
-      );
+      if (saved._localFallback && saved._syncIssue) {
+        onNotifyToast?.(
+          `Alerta guardada en este navegador para ${trimmed}. (${saved._syncIssue.message})`
+        );
+      } else {
+        onNotifyToast?.(
+          `Alerta de stock activada para ${trimmed} (${series.seriesTitle} · ${effectiveVolumeLabel}).`
+        );
+      }
     } catch {
       setAlertError('No pudimos guardar la alerta en este momento. Intenta nuevamente.');
     } finally {

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
 import { AdminPricesPage } from './components/AdminPricesPage';
 import { AuthPage } from './components/AuthPage';
 import {
@@ -61,7 +62,18 @@ import {
   RegionCode,
   SavedMangaRecord,
   UserProfile,
+  VaultSyncIssue,
 } from './types/manga';
+
+type ToastTone = 'info' | 'success' | 'warning' | 'error';
+
+interface ToastPayload {
+  message: string;
+  tone?: ToastTone;
+  actionLabel?: string;
+  onAction?: () => void;
+  durationMs?: number;
+}
 
 const REGION_STORAGE_KEY = 'tenkai_region_v1';
 
@@ -177,9 +189,7 @@ export function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [savedRecords, setSavedRecords] = useState<SavedMangaRecord[]>([]);
-  const [vaultSyncIssue, setVaultSyncIssue] = useState<{ code: string; message: string } | null>(
-    null
-  );
+  const [vaultSyncIssue, setVaultSyncIssue] = useState<VaultSyncIssue | null>(null);
   const [vaultOpen, setVaultOpen] = useState(false);
 
   const [detailState, setDetailState] = useState<ActiveSeriesDetailState | null>(null);
@@ -187,7 +197,12 @@ export function App() {
 
   const [activeGuide, setActiveGuide] = useState<BuyingGuide | null>(null);
   const [legalTopic, setLegalTopic] = useState<LegalTopic | null>(null);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toastState, setToastState] = useState<{
+    message: string;
+    tone: ToastTone;
+    actionLabel?: string;
+    onAction?: () => void;
+  } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   const allMalIds = useMemo(
@@ -203,15 +218,62 @@ export function App() {
     getCachedCatalog50Covers(allCatalogIds)
   );
 
-  const showToast = useCallback((message: string) => {
-    setToastMessage(message);
+  const dismissToast = useCallback(() => {
+    setToastState(null);
+    if (toastTimerRef.current !== null) {
+      window.clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = null;
+    }
+  }, []);
+
+  const showToast = useCallback((input: string | ToastPayload) => {
+    const raw = typeof input === 'string' ? { message: input } : input;
+    const lower = raw.message.toLowerCase();
+    let resolvedTone: ToastTone = raw.tone || 'info';
+    if (!raw.tone) {
+      if (
+        lower.includes('falta crear') ||
+        lower.includes('falta configurar') ||
+        lower.includes('permiso denegado') ||
+        lower.includes('solo en este navegador') ||
+        lower.includes('pendiente') ||
+        lower.includes('respaldo local') ||
+        lower.includes('expiró')
+      ) {
+        resolvedTone = 'warning';
+      } else if (
+        lower.includes('no se pudo') ||
+        lower.includes('no pudimos') ||
+        lower.includes('error')
+      ) {
+        resolvedTone = 'error';
+      } else if (
+        lower.includes('guardado en mi vault') ||
+        lower.includes('activada') ||
+        lower.includes('bienvenido') ||
+        lower.includes('sincronizado')
+      ) {
+        resolvedTone = 'success';
+      }
+    }
+
+    const duration =
+      raw.durationMs ?? (resolvedTone === 'warning' || resolvedTone === 'error' ? 6200 : 3600);
+
+    setToastState({
+      message: raw.message,
+      tone: resolvedTone,
+      actionLabel: raw.actionLabel,
+      onAction: raw.onAction,
+    });
+
     if (toastTimerRef.current !== null) {
       window.clearTimeout(toastTimerRef.current);
     }
     toastTimerRef.current = window.setTimeout(() => {
-      setToastMessage(null);
+      setToastState(null);
       toastTimerRef.current = null;
-    }, 3400);
+    }, duration);
   }, []);
 
   useEffect(() => {
@@ -269,18 +331,38 @@ export function App() {
       try {
         const { records, syncIssue } = await fetchSavedMangasWithStatus(u.id);
         setSavedRecords(records as SavedMangaRecord[]);
-        setVaultSyncIssue(syncIssue);
-        if (syncIssue?.code === 'table_missing') {
-          showToast('Falta crear la tabla saved_mangas en Supabase (puedes copiar el SQL desde Mi Vault).');
+        setVaultSyncIssue((syncIssue as VaultSyncIssue | null) || null);
+        if (syncIssue && !u.isDemo) {
+          if (syncIssue.code === 'table_missing' || syncIssue.code === 'schema_mismatch') {
+            showToast({
+              message: syncIssue.message,
+              tone: 'warning',
+              actionLabel: 'Abrir Mi Vault',
+              onAction: () => setVaultOpen(true),
+            });
+          } else if (syncIssue.code === 'rls_denied') {
+            showToast({
+              message: syncIssue.message,
+              tone: 'warning',
+              actionLabel: 'Ver solución',
+              onAction: () => setVaultOpen(true),
+            });
+          }
         }
       } catch (err) {
         const msg = err instanceof Error ? err.message : '';
         if (/saved_mangas|does not exist|schema cache/i.test(msg)) {
           setVaultSyncIssue({
             code: 'table_missing',
+            tableName: 'saved_mangas',
             message: 'Falta crear la tabla saved_mangas en tu Supabase.',
           });
-          showToast('Falta crear la tabla saved_mangas en tu Supabase (ver Mi Vault).');
+          showToast({
+            message: 'Falta crear la tabla saved_mangas en tu Supabase.',
+            tone: 'warning',
+            actionLabel: 'Abrir Mi Vault',
+            onAction: () => setVaultOpen(true),
+          });
         }
       }
     },
@@ -681,22 +763,25 @@ export function App() {
             mangaTitle: payload.mangaTitle,
             coverUrl: payload.coverUrl,
             region,
-          })) as SavedMangaRecord & {
-            _localFallback?: boolean;
-            _syncIssue?: { code: string; message: string };
-          };
+          })) as SavedMangaRecord;
           setSavedRecords((prev) => [
             created,
             ...prev.filter((r) => r.manga_id !== payload.mangaId),
           ]);
           if (created._localFallback && created._syncIssue) {
             setVaultSyncIssue(created._syncIssue);
-            showToast(
-              `"${payload.mangaTitle}" guardado en este navegador (falta configurar saved_mangas en Supabase).`
-            );
+            showToast({
+              message: `"${payload.mangaTitle}" guardado en este navegador. ${created._syncIssue.message}`,
+              tone: 'warning',
+              actionLabel: 'Configurar SQL',
+              onAction: () => setVaultOpen(true),
+            });
           } else {
             setVaultSyncIssue(null);
-            showToast(`"${payload.mangaTitle}" guardado en Mi Vault.`);
+            showToast({
+              message: `"${payload.mangaTitle}" guardado en Mi Vault.`,
+              tone: 'success',
+            });
           }
         }
       } catch (err) {
@@ -705,15 +790,29 @@ export function App() {
         if (errCode === 'session_expired') {
           setUser(null);
           setSavedRecords([]);
+          setVaultSyncIssue(null);
           openAuthView('login', 'Tu sesión expiró. Inicia sesión otra vez para guardar en Mi Vault.');
           return;
         }
         if (/row-level security|permission denied/i.test(msg)) {
-          showToast('Permiso denegado en Supabase (revisa las políticas RLS de saved_mangas).');
+          showToast({
+            message: 'Permiso denegado en Supabase (revisa las políticas RLS de saved_mangas).',
+            tone: 'error',
+            actionLabel: 'Abrir Mi Vault',
+            onAction: () => setVaultOpen(true),
+          });
         } else if (/saved_mangas|does not exist|schema cache/i.test(msg)) {
-          showToast('Falta crear la tabla saved_mangas en tu Supabase.');
+          showToast({
+            message: 'Falta crear la tabla saved_mangas en tu Supabase.',
+            tone: 'warning',
+            actionLabel: 'Abrir Mi Vault',
+            onAction: () => setVaultOpen(true),
+          });
         } else {
-          showToast(msg || 'No se pudo actualizar Mi Vault. Inténtalo nuevamente.');
+          showToast({
+            message: msg || 'No se pudo actualizar Mi Vault. Inténtalo nuevamente.',
+            tone: 'error',
+          });
         }
       }
     },
@@ -843,6 +942,7 @@ export function App() {
         onOpenAuth={(mode) => openAuthView(mode)}
         user={user}
         savedCount={savedRecords.length}
+        vaultSyncPending={Boolean(vaultSyncIssue && !user?.isDemo)}
         onOpenVault={() => {
           if (!user) {
             openAuthView('login', 'Inicia sesión para consultar tu colección en Mi Vault.');
@@ -1042,13 +1142,60 @@ export function App() {
 
       <LegalModal topic={legalTopic} onClose={() => setLegalTopic(null)} />
 
-      {toastMessage && (
+      {toastState && (
         <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-5 left-1/2 z-[70] max-w-[92vw] -translate-x-1/2 rounded-xl border border-violet-400/45 bg-[#141328]/95 px-4 py-2.5 text-center text-xs font-semibold text-white shadow-[0_14px_34px_rgba(0,0,0,0.65)] backdrop-blur-md"
+          role={toastState.tone === 'error' || toastState.tone === 'warning' ? 'alert' : 'status'}
+          aria-live={toastState.tone === 'error' ? 'assertive' : 'polite'}
+          className={`fixed bottom-5 left-1/2 z-[70] flex w-max max-w-[94vw] -translate-x-1/2 items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold shadow-[0_14px_34px_rgba(0,0,0,0.72)] backdrop-blur-md sm:max-w-lg ${
+            toastState.tone === 'warning'
+              ? 'border-amber-400/55 bg-[#221A0E]/95 text-amber-100'
+              : toastState.tone === 'error'
+                ? 'border-rose-400/55 bg-[#241118]/95 text-rose-100'
+                : toastState.tone === 'success'
+                  ? 'border-emerald-400/50 bg-[#0F201A]/95 text-emerald-100'
+                  : 'border-violet-400/45 bg-[#141328]/95 text-white'
+          }`}
         >
-          {toastMessage}
+          {toastState.tone === 'warning' ? (
+            <AlertTriangle className="h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
+          ) : toastState.tone === 'error' ? (
+            <AlertCircle className="h-4 w-4 shrink-0 text-rose-300" aria-hidden="true" />
+          ) : toastState.tone === 'success' ? (
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-300" aria-hidden="true" />
+          ) : (
+            <Info className="h-4 w-4 shrink-0 text-violet-300" aria-hidden="true" />
+          )}
+
+          <span className="text-left leading-snug">{toastState.message}</span>
+
+          {toastState.actionLabel && toastState.onAction && (
+            <button
+              type="button"
+              onClick={() => {
+                const action = toastState.onAction;
+                dismissToast();
+                action?.();
+              }}
+              className={`shrink-0 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors ${
+                toastState.tone === 'warning'
+                  ? 'border-amber-300/45 bg-amber-400/20 text-amber-100 hover:bg-amber-400/35'
+                  : toastState.tone === 'error'
+                    ? 'border-rose-300/45 bg-rose-400/20 text-rose-100 hover:bg-rose-400/35'
+                    : 'border-violet-300/45 bg-violet-500/25 text-white hover:bg-violet-500/40'
+              }`}
+            >
+              {toastState.actionLabel}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={dismissToast}
+            aria-label="Cerrar notificación"
+            className="ml-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-white/65 transition-colors hover:bg-white/10 hover:text-white"
+          >
+            <X className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
         </div>
       )}
     </div>
