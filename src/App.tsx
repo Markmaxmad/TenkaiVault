@@ -34,8 +34,11 @@ import {
   getRecentSearches,
 } from './lib/recentSearches';
 import {
+  clearAuthParamsFromUrl,
+  extractAuthErrorFromUrl,
   fetchSavedMangas,
   getCurrentUser,
+  hasAuthCallbackInUrl,
   hasPersistedSessionHint,
   isSupabaseConfigured,
   removeMangaFromVault,
@@ -88,12 +91,12 @@ interface ActiveSeriesDetailState {
 
 type AppViewRoute =
   | { kind: 'home' }
-  | { kind: 'auth'; mode: 'login' | 'register' }
+  | { kind: 'auth'; mode: 'login' | 'register' | 'recovery' }
   | { kind: 'admin' };
 
 function parseHashRoute(): {
   view: 'home' | 'auth' | 'admin' | 'search' | 'detail';
-  authMode?: 'login' | 'register';
+  authMode?: 'login' | 'register' | 'recovery';
   query?: string;
   seriesKey?: string;
   vol?: number | null;
@@ -109,8 +112,12 @@ function parseHashRoute(): {
   }
 
   if (rawHash.startsWith('#/auth')) {
-    const isRegister = rawHash.includes('register');
-    return { view: 'auth', authMode: isRegister ? 'register' : 'login' };
+    const authMode = rawHash.includes('recovery')
+      ? 'recovery'
+      : rawHash.includes('register')
+        ? 'register'
+        : 'login';
+    return { view: 'auth', authMode };
   }
 
   if (rawHash.startsWith('#/buscar/')) {
@@ -264,7 +271,15 @@ export function App() {
 
   useEffect(() => {
     let active = true;
-    const shouldCheckAuth = isSupabaseConfigured || hasPersistedSessionHint();
+    const urlAuthError = extractAuthErrorFromUrl();
+    if (urlAuthError) {
+      setAuthReasonMessage(`No se pudo completar el acceso: ${urlAuthError}`);
+      setAppRoute({ kind: 'auth', mode: 'login' });
+      window.history.replaceState(null, '', '#/auth/login');
+    }
+
+    const shouldCheckAuth =
+      isSupabaseConfigured || hasPersistedSessionHint() || hasAuthCallbackInUrl();
 
     if (!shouldCheckAuth) {
       setAuthReady(true);
@@ -275,6 +290,7 @@ export function App() {
           setUser(resolved);
           setAuthReady(true);
           if (resolved) {
+            clearAuthParamsFromUrl();
             void refreshVaultForUser(resolved);
           }
         })
@@ -283,14 +299,41 @@ export function App() {
         });
     }
 
-    const unsubscribe = subscribeToAuthStateChange(() => {
-      void getCurrentUser().then((resolved) => {
+    const unsubscribe = subscribeToAuthStateChange(
+      (event: string, resolved: UserProfile | null) => {
         if (!active) return;
         setUser(resolved);
         setAuthReady(true);
-        void refreshVaultForUser(resolved);
-      });
-    });
+
+        if (event === 'PASSWORD_RECOVERY') {
+          clearAuthParamsFromUrl();
+          setAuthReasonMessage('Introduce tu nueva contraseña para completar la recuperación.');
+          setAppRoute({ kind: 'auth', mode: 'recovery' });
+          window.history.replaceState(null, '', '#/auth/recovery');
+          return;
+        }
+
+        if (event === 'SIGNED_IN' && resolved) {
+          clearAuthParamsFromUrl();
+          setAuthReasonMessage(null);
+          void refreshVaultForUser(resolved);
+          setAppRoute((prev) => {
+            if (prev.kind === 'auth' && prev.mode !== 'recovery') {
+              window.history.replaceState(null, '', '#');
+              return { kind: 'home' };
+            }
+            return prev;
+          });
+          return;
+        }
+
+        if (event === 'SIGNED_OUT' || !resolved) {
+          setSavedRecords([]);
+        } else {
+          void refreshVaultForUser(resolved);
+        }
+      }
+    );
 
     return () => {
       active = false;

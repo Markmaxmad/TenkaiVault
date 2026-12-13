@@ -1,17 +1,19 @@
 import { useState, useEffect, useRef } from 'react';
 import { motion } from 'motion/react';
-import { ArrowLeft, Eye, EyeOff, Loader2, Sparkles } from 'lucide-react';
+import { ArrowLeft, ExternalLink, Eye, EyeOff, Loader2, Sparkles } from 'lucide-react';
 import {
   isSupabaseConfigured,
+  resendConfirmationEmail,
   resetUserPassword,
   signInUser,
   signInWithGoogle,
   signUpUser,
+  updateUserPassword,
 } from '../lib/supabase.js';
 import { UserProfile } from '../types/manga';
 
 interface AuthPageProps {
-  mode: 'login' | 'register';
+  mode: 'login' | 'register' | 'recovery';
   reasonMessage?: string | null;
   onModeChange: (m: 'login' | 'register') => void;
   onBack: () => void;
@@ -42,7 +44,7 @@ function GoogleIcon() {
 }
 
 /**
- * Patrón geométrico de cuadrícula sutil en las esquinas (inspirado en el diseño minimalista oscuro).
+ * Patrón geométrico de cuadrícula sutil en las esquinas.
  */
 function CornerGridPattern({ position }: { position: 'top-left' | 'bottom-right' }) {
   const cells = [
@@ -85,13 +87,19 @@ export function AuthPage({
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [forgotMode, setForgotMode] = useState(false);
 
   const [submitting, setSubmitting] = useState(false);
+  const [resendingEmail, setResendingEmail] = useState(false);
+  const [showResendConfirmation, setShowResendConfirmation] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
+  const [googleExternalUrl, setGoogleExternalUrl] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [infoMsg, setInfoMsg] = useState('');
+
+  const isRecoveryMode = mode === 'recovery';
 
   useEffect(() => {
     if (scrollContainerRef.current) {
@@ -108,10 +116,54 @@ export function AuthPage({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onBack]);
 
+  const handleResendConfirmation = async () => {
+    if (!email.trim() || !email.includes('@')) {
+      setError('Introduce tu correo electrónico arriba para reenviar el enlace.');
+      return;
+    }
+    setError('');
+    setResendingEmail(true);
+    try {
+      await resendConfirmationEmail(email.trim());
+      setInfoMsg('Enlace de confirmación reenviado. Revisa tu bandeja de entrada o spam.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo reenviar el correo.');
+    } finally {
+      setResendingEmail(false);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
     setInfoMsg('');
+    setShowResendConfirmation(false);
+
+    if (isRecoveryMode) {
+      if (password.length < 6) {
+        setError('La nueva contraseña debe tener al menos 6 caracteres.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError('Las contraseñas no coinciden.');
+        return;
+      }
+      setSubmitting(true);
+      try {
+        const res = await updateUserPassword(password);
+        if (res.user) {
+          onAuthSuccess(res.user);
+        } else {
+          setInfoMsg('Contraseña actualizada. Ya puedes iniciar sesión.');
+          onModeChange('login');
+        }
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'No se pudo actualizar la contraseña.');
+      } finally {
+        setSubmitting(false);
+      }
+      return;
+    }
 
     if (!email.trim() || !email.includes('@')) {
       setError('Introduce un correo electrónico válido.');
@@ -153,6 +205,7 @@ export function AuthPage({
           password,
         });
         if (result.needsEmailConfirmation) {
+          setShowResendConfirmation(true);
           setInfoMsg(
             'Cuenta creada. Revisa tu bandeja de correo para confirmar el enlace y luego inicia sesión.'
           );
@@ -165,9 +218,15 @@ export function AuthPage({
           email: email.trim(),
           password,
         });
-        onAuthSuccess(loggedUser);
+        if (loggedUser) {
+          onAuthSuccess(loggedUser);
+        }
       }
     } catch (err) {
+      const code = (err as { code?: string })?.code;
+      if (code === 'email_not_confirmed') {
+        setShowResendConfirmation(true);
+      }
       setError(err instanceof Error ? err.message : 'No se pudo completar la operación.');
     } finally {
       setSubmitting(false);
@@ -177,9 +236,15 @@ export function AuthPage({
   const handleGoogleConnect = async () => {
     setError('');
     setInfoMsg('');
+    setGoogleExternalUrl(null);
     setGoogleLoading(true);
     try {
       const result = await signInWithGoogle();
+      if (result.needsExternalTab && result.url) {
+        setGoogleExternalUrl(result.url);
+        setGoogleLoading(false);
+        return;
+      }
       if (!result.redirected && result.user) {
         onAuthSuccess(result.user);
       }
@@ -224,183 +289,261 @@ export function AuthPage({
           transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
           className="relative z-10 mx-auto my-auto w-full max-w-[380px] py-8"
         >
-        {/* Logo PNG 100% transparente centrado + Titular */}
-        <div className="flex flex-col items-center text-center">
-          <img
-            src="./assets/aistudio/logo_tenkai_vault_png_7c621237.png"
-            alt="Logo Tenkai Vault"
-            className="h-12 w-auto object-contain bg-transparent"
-          />
-          <h1 className="mt-4 text-2xl font-bold tracking-tight text-white sm:text-[26px]">
-            {forgotMode
-              ? 'Recupera tu contraseña'
-              : mode === 'login'
-                ? 'Inicia sesión en Tenkai Vault'
-                : 'Crea tu cuenta en Tenkai Vault'}
-          </h1>
-        </div>
-
-        {reasonMessage && !forgotMode && (
-          <div className="mt-4 flex items-start gap-2 rounded-md border border-violet-400/30 bg-[#7C3AED]/12 px-3.5 py-2.5 text-xs leading-relaxed text-violet-100">
-            <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-300" />
-            <span>{reasonMessage}</span>
+          {/* Logo PNG 100% transparente centrado + Titular */}
+          <div className="flex flex-col items-center text-center">
+            <img
+              src="./assets/aistudio/logo_tenkai_vault_png_7c621237.png"
+              alt="Logo Tenkai Vault"
+              className="h-12 w-auto object-contain bg-transparent"
+            />
+            <h1 className="mt-4 text-2xl font-bold tracking-tight text-white sm:text-[26px]">
+              {isRecoveryMode
+                ? 'Define tu nueva contraseña'
+                : forgotMode
+                  ? 'Recupera tu contraseña'
+                  : mode === 'login'
+                    ? 'Inicia sesión en Tenkai Vault'
+                    : 'Crea tu cuenta en Tenkai Vault'}
+            </h1>
           </div>
-        )}
 
-        <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-          {!forgotMode && mode === 'register' && (
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-gray-300">
-                Nombre o alias
-              </label>
-              <input
-                type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Ej. Kenji"
-                className="h-10 w-full rounded-[4px] border border-white/15 bg-[#0D0D16] px-3 text-sm text-white placeholder-gray-500 transition-colors focus:border-white/45 focus:outline-none"
-              />
+          {!isSupabaseConfigured && (
+            <div className="mt-4 rounded-md border border-amber-400/25 bg-amber-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-amber-200">
+              <strong>Modo demostración:</strong> añade{' '}
+              <code className="text-amber-100">VITE_SUPABASE_URL</code> y{' '}
+              <code className="text-amber-100">VITE_SUPABASE_ANON_KEY</code> en tus secretos de
+              entorno para probar el acceso real con tu proyecto de Supabase.
             </div>
           )}
 
-          <div>
-            <label className="mb-1.5 block text-xs font-medium text-gray-300">
-              Correo electrónico
-            </label>
-            <input
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="tu@correo.com"
-              className="h-10 w-full rounded-[4px] border border-white/15 bg-[#0D0D16] px-3 text-sm text-white placeholder-gray-500 transition-colors focus:border-white/45 focus:outline-none"
-            />
-          </div>
+          {reasonMessage && !forgotMode && !isRecoveryMode && (
+            <div className="mt-4 flex items-start gap-2 rounded-md border border-violet-400/30 bg-[#7C3AED]/12 px-3.5 py-2.5 text-xs leading-relaxed text-violet-100">
+              <Sparkles className="mt-0.5 h-3.5 w-3.5 shrink-0 text-violet-300" />
+              <span>{reasonMessage}</span>
+            </div>
+          )}
 
-          {!forgotMode && (
-            <div>
-              <label className="mb-1.5 block text-xs font-medium text-gray-300">Contraseña</label>
-              <div className="relative">
+          <form onSubmit={handleSubmit} className="mt-6 space-y-4">
+            {!forgotMode && !isRecoveryMode && mode === 'register' && (
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-gray-300">
+                  Nombre o alias
+                </label>
+                <input
+                  type="text"
+                  autoComplete="name"
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Ej. Kenji"
+                  className="h-10 w-full rounded-[4px] border border-white/15 bg-[#0D0D16] px-3 text-sm text-white placeholder-gray-500 transition-colors focus:border-white/45 focus:outline-none"
+                />
+              </div>
+            )}
+
+            {!isRecoveryMode && (
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-gray-300">
+                  Correo electrónico
+                </label>
+                <input
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="tu@correo.com"
+                  className="h-10 w-full rounded-[4px] border border-white/15 bg-[#0D0D16] px-3 text-sm text-white placeholder-gray-500 transition-colors focus:border-white/45 focus:outline-none"
+                />
+              </div>
+            )}
+
+            {!forgotMode && (
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-gray-300">
+                  {isRecoveryMode ? 'Nueva contraseña' : 'Contraseña'}
+                </label>
+                <div className="relative">
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete={
+                      isRecoveryMode || mode === 'register' ? 'new-password' : 'current-password'
+                    }
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••"
+                    className="h-10 w-full rounded-[4px] border border-white/15 bg-[#0D0D16] pl-3 pr-10 text-sm text-white placeholder-gray-500 transition-colors focus:border-white/45 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((prev) => !prev)}
+                    aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-white"
+                  >
+                    {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {isRecoveryMode && (
+              <div>
+                <label className="mb-1.5 block text-xs font-medium text-gray-300">
+                  Repetir nueva contraseña
+                </label>
                 <input
                   type={showPassword ? 'text' : 'password'}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="h-10 w-full rounded-[4px] border border-white/15 bg-[#0D0D16] pl-3 pr-10 text-sm text-white placeholder-gray-500 transition-colors focus:border-white/45 focus:outline-none"
+                  className="h-10 w-full rounded-[4px] border border-white/15 bg-[#0D0D16] px-3 text-sm text-white placeholder-gray-500 transition-colors focus:border-white/45 focus:outline-none"
                 />
+              </div>
+            )}
+
+            {!forgotMode && !isRecoveryMode && mode === 'login' && (
+              <div className="flex justify-start">
                 <button
                   type="button"
-                  onClick={() => setShowPassword((prev) => !prev)}
-                  aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-white"
+                  onClick={() => {
+                    setError('');
+                    setInfoMsg('');
+                    setShowResendConfirmation(false);
+                    setForgotMode(true);
+                  }}
+                  className="text-xs text-[#9CA3AF] transition-colors hover:text-white"
                 >
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  ¿Olvidaste tu contraseña?
                 </button>
               </div>
-            </div>
-          )}
+            )}
 
-          {!forgotMode && mode === 'login' && (
-            <div className="flex justify-start">
+            {error && <p className="text-xs font-medium text-rose-400">{error}</p>}
+            {infoMsg && <p className="text-xs font-medium text-emerald-300">{infoMsg}</p>}
+
+            {showResendConfirmation && isSupabaseConfigured && (
               <button
                 type="button"
-                onClick={() => {
-                  setError('');
-                  setInfoMsg('');
-                  setForgotMode(true);
-                }}
-                className="text-xs text-[#9CA3AF] transition-colors hover:text-white"
+                onClick={handleResendConfirmation}
+                disabled={resendingEmail}
+                className="flex h-9 w-full items-center justify-center gap-2 rounded-[4px] border border-violet-400/35 bg-[#7C3AED]/15 text-xs font-semibold text-violet-200 transition-colors hover:bg-[#7C3AED]/25 disabled:opacity-60"
               >
-                ¿Olvidaste tu contraseña?
+                {resendingEmail && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                <span>Reenviar correo de confirmación</span>
               </button>
-            </div>
-          )}
+            )}
 
-          {error && <p className="text-xs font-medium text-rose-400">{error}</p>}
-          {infoMsg && <p className="text-xs font-medium text-emerald-300">{infoMsg}</p>}
-
-          <button
-            type="submit"
-            disabled={submitting || googleLoading}
-            className="flex h-10 w-full items-center justify-center gap-2 rounded-[4px] bg-white text-sm font-semibold text-[#0B0B14] transition-colors hover:bg-gray-200 disabled:opacity-70"
-          >
-            {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
-            <span>
-              {forgotMode
-                ? 'Enviar enlace de recuperación'
-                : mode === 'login'
-                  ? 'Iniciar sesión'
-                  : 'Crear cuenta gratis'}
-            </span>
-          </button>
-        </form>
-
-        {forgotMode ? (
-          <p className="mt-5 text-center text-xs text-[#9CA3AF]">
             <button
-              type="button"
-              onClick={() => {
-                setForgotMode(false);
-                setError('');
-                setInfoMsg('');
-              }}
-              className="font-medium text-violet-300 hover:text-white"
+              type="submit"
+              disabled={submitting || googleLoading}
+              className="flex h-10 w-full items-center justify-center gap-2 rounded-[4px] bg-white text-sm font-semibold text-[#0B0B14] transition-colors hover:bg-gray-200 disabled:opacity-70"
             >
-              Volver a iniciar sesión
+              {submitting && <Loader2 className="h-4 w-4 animate-spin" />}
+              <span>
+                {isRecoveryMode
+                  ? 'Guardar nueva contraseña'
+                  : forgotMode
+                    ? 'Enviar enlace de recuperación'
+                    : mode === 'login'
+                      ? 'Iniciar sesión'
+                      : 'Crear cuenta gratis'}
+              </span>
             </button>
-          </p>
-        ) : (
-          <>
-            {/* Separador limpio "O continúa con" */}
-            <div className="my-5 flex items-center gap-3">
-              <div className="h-px flex-1 bg-white/15" />
-              <span className="text-xs text-[#9CA3AF]">O continúa con</span>
-              <div className="h-px flex-1 bg-white/15" />
-            </div>
+          </form>
 
-            {/* Botón de conexión rápida con Google */}
-            <button
-              type="button"
-              onClick={handleGoogleConnect}
-              disabled={googleLoading || submitting}
-              className="flex h-10 w-full items-center justify-center gap-2.5 rounded-[4px] border border-white/15 bg-[#10101C] text-sm font-medium text-white transition-colors hover:border-white/30 hover:bg-white/[0.08] disabled:opacity-70"
-            >
-              {googleLoading ? (
-                <Loader2 className="h-4 w-4 animate-spin text-violet-300" />
-              ) : (
-                <GoogleIcon />
-              )}
-              <span>Conectar rápido con Google</span>
-            </button>
-
-            <p className="mt-6 text-center text-xs text-[#9CA3AF]">
-              {mode === 'login' ? '¿No tienes una cuenta?' : '¿Ya tienes una cuenta?'}{' '}
+          {isRecoveryMode ? (
+            <p className="mt-5 text-center text-xs text-[#9CA3AF]">
               <button
                 type="button"
                 onClick={() => {
                   setError('');
                   setInfoMsg('');
-                  onModeChange(mode === 'login' ? 'register' : 'login');
+                  onModeChange('login');
                 }}
                 className="font-medium text-violet-300 hover:text-white"
               >
-                {mode === 'login' ? 'Regístrate' : 'Inicia sesión'}
+                Volver a iniciar sesión
               </button>
             </p>
-          </>
-        )}
+          ) : forgotMode ? (
+            <p className="mt-5 text-center text-xs text-[#9CA3AF]">
+              <button
+                type="button"
+                onClick={() => {
+                  setForgotMode(false);
+                  setError('');
+                  setInfoMsg('');
+                }}
+                className="font-medium text-violet-300 hover:text-white"
+              >
+                Volver a iniciar sesión
+              </button>
+            </p>
+          ) : (
+            <>
+              {/* Separador limpio "O continúa con" */}
+              <div className="my-5 flex items-center gap-3">
+                <div className="h-px flex-1 bg-white/15" />
+                <span className="text-xs text-[#9CA3AF]">O continúa con</span>
+                <div className="h-px flex-1 bg-white/15" />
+              </div>
 
-        {!isSupabaseConfigured && (
-          <p className="mt-5 rounded-[4px] border border-white/10 bg-white/[0.03] px-3 py-2 text-center text-[11px] text-[#9CA3AF]">
-            Modo demostración activo: configura Supabase en tus variables de entorno para activar
-            el inicio real con Google y correo.
-          </p>
-        )}
-      </motion.main>
+              {/* Botón de conexión rápida con Google */}
+              <button
+                type="button"
+                onClick={handleGoogleConnect}
+                disabled={googleLoading || submitting}
+                className="flex h-10 w-full items-center justify-center gap-2.5 rounded-[4px] border border-white/15 bg-[#10101C] text-sm font-medium text-white transition-colors hover:border-white/30 hover:bg-white/[0.08] disabled:opacity-70"
+              >
+                {googleLoading ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-violet-300" />
+                ) : (
+                  <GoogleIcon />
+                )}
+                <span>Conectar rápido con Google</span>
+              </button>
 
-      {/* Pie discreto */}
-      <div className="relative z-10 pb-2 text-center text-[11px] text-gray-500">
-        Tenkai Vault · Acceso seguro
-      </div>
+              {googleExternalUrl && (
+                <div className="mt-3 rounded-md border border-violet-400/30 bg-[#7C3AED]/12 p-3 text-xs leading-relaxed text-violet-100">
+                  <p>
+                    Google bloquea abrir su acceso dentro de la vista embebida. Ábrelo en una nueva
+                    pestaña y al volver tu sesión se sincronizará automáticamente:
+                  </p>
+                  <a
+                    href={googleExternalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-2 inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-[4px] bg-[#7C3AED] px-3 text-xs font-semibold text-white transition-colors hover:bg-[#6D28D9]"
+                  >
+                    <span>Continuar con Google en nueva pestaña</span>
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
+                  </a>
+                </div>
+              )}
+
+              <p className="mt-6 text-center text-xs text-[#9CA3AF]">
+                {mode === 'login' ? '¿No tienes una cuenta?' : '¿Ya tienes una cuenta?'}{' '}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setError('');
+                    setInfoMsg('');
+                    setShowResendConfirmation(false);
+                    setGoogleExternalUrl(null);
+                    onModeChange(mode === 'login' ? 'register' : 'login');
+                  }}
+                  className="font-medium text-violet-300 hover:text-white"
+                >
+                  {mode === 'login' ? 'Regístrate' : 'Inicia sesión'}
+                </button>
+              </p>
+            </>
+          )}
+        </motion.main>
+
+        {/* Pie discreto */}
+        <div className="relative z-10 pb-2 text-center text-[11px] text-gray-500">
+          Tenkai Vault · Acceso seguro
+        </div>
       </div>
     </div>
   );

@@ -1,9 +1,9 @@
 /**
  * Cliente oficial de Supabase para Tenkai Vault con carga diferida (lazy).
  * `@supabase/supabase-js` se importa dinámicamente solo cuando se abre login,
- * registro, Mi Vault o existe una sesión activa.
+ * registro, Mi Vault o existe una sesión/callback activo.
  * Si VITE_SUPABASE_URL o VITE_SUPABASE_ANON_KEY aún no están configuradas,
- * el módulo activa un Modo Demostración seguro sin pantallas en blanco.
+ * el módulo activa un Modo Demostración local sin pantallas en blanco.
  */
 
 function sanitizeEnvValue(raw) {
@@ -67,12 +67,158 @@ const DEMO_SAVED_KEY = 'tenkai_demo_saved_v1';
 let supabaseClientPromise = null;
 let resolvedSupabaseClient = null;
 
+function buildAppRedirectUrl(hashSuffix = '') {
+  if (typeof window === 'undefined') return '';
+  return `${window.location.origin}${window.location.pathname}${hashSuffix}`;
+}
+
+function isRunningInsideIframe() {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+function mapSupabaseUser(u) {
+  if (!u) return null;
+  return {
+    id: u.id,
+    email: u.email || '',
+    name:
+      u.user_metadata?.full_name ||
+      u.user_metadata?.display_name ||
+      u.user_metadata?.name ||
+      (u.email ? u.email.split('@')[0] : 'Lector'),
+    isDemo: false,
+  };
+}
+
+function mapSupabaseAuthError(err) {
+  const rawMessage = err instanceof Error ? err.message : String(err || '');
+  const lower = rawMessage.toLowerCase();
+
+  let message = rawMessage || 'No se pudo completar la operación.';
+  let code = 'auth_error';
+
+  if (lower.includes('invalid login credentials')) {
+    message = 'Correo o contraseña incorrectos.';
+    code = 'invalid_credentials';
+  } else if (lower.includes('email not confirmed')) {
+    message = 'Tu correo aún no ha sido confirmado. Revisa tu bandeja de entrada o spam.';
+    code = 'email_not_confirmed';
+  } else if (
+    lower.includes('user already registered') ||
+    lower.includes('already been registered')
+  ) {
+    message = 'Este correo ya está registrado. Inicia sesión o recupera tu contraseña.';
+    code = 'user_exists';
+  } else if (lower.includes('password should be at least')) {
+    message = 'La contraseña debe tener al menos 6 caracteres.';
+    code = 'weak_password';
+  } else if (lower.includes('rate limit') || lower.includes('security purposes')) {
+    message = 'Demasiados intentos seguidos. Espera unos segundos y vuelve a intentarlo.';
+    code = 'rate_limited';
+  } else if (lower.includes('provider is not enabled')) {
+    message = 'El inicio con Google no está habilitado todavía en tu proyecto de Supabase.';
+    code = 'provider_disabled';
+  } else if (lower.includes('signup is disabled') || lower.includes('signups not allowed')) {
+    message = 'El registro con correo está desactivado en tu proyecto de Supabase.';
+    code = 'signup_disabled';
+  } else if (lower.includes('invalid email') || lower.includes('unable to validate email')) {
+    message = 'Introduce un correo electrónico válido.';
+    code = 'invalid_email';
+  } else if (lower.includes('new password should be different')) {
+    message = 'La nueva contraseña debe ser distinta a la anterior.';
+    code = 'same_password';
+  }
+
+  const mapped = new Error(message);
+  mapped.code = code;
+  return mapped;
+}
+
+/**
+ * Comprueba si la URL actual trae parámetros de retorno de Supabase Auth (OAuth, confirmación o recuperación).
+ */
+export function hasAuthCallbackInUrl() {
+  if (typeof window === 'undefined') return false;
+  const search = window.location.search || '';
+  const hash = window.location.hash || '';
+  return (
+    /(?:^|[?&])code=/.test(search) ||
+    /(?:^|[?&])error=/.test(search) ||
+    /access_token=|refresh_token=|type=signup|type=recovery|type=magiclink|error_description=/i.test(
+      hash
+    )
+  );
+}
+
+/**
+ * Extrae y limpia mensajes de error si Supabase redirigió con error en query o hash.
+ */
+export function extractAuthErrorFromUrl() {
+  if (typeof window === 'undefined') return null;
+  try {
+    const searchParams = new URLSearchParams(window.location.search || '');
+    const hashRaw = (window.location.hash || '').replace(/^#/, '');
+    const hashParams = hashRaw.includes('=') && !hashRaw.startsWith('/')
+      ? new URLSearchParams(hashRaw)
+      : null;
+
+    const errDesc =
+      searchParams.get('error_description') ||
+      hashParams?.get('error_description') ||
+      searchParams.get('error') ||
+      hashParams?.get('error');
+
+    if (!errDesc) return null;
+
+    const cleanUrl = `${window.location.pathname}#`;
+    window.history.replaceState(null, '', cleanUrl);
+    return decodeURIComponent(errDesc.replace(/\+/g, ' '));
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Limpia de la URL los parámetros temporales de OAuth / confirmación una vez procesada la sesión.
+ */
+export function clearAuthParamsFromUrl() {
+  if (typeof window === 'undefined') return;
+  try {
+    const url = new URL(window.location.href);
+    let changed = false;
+    for (const key of ['code', 'state', 'error', 'error_code', 'error_description']) {
+      if (url.searchParams.has(key)) {
+        url.searchParams.delete(key);
+        changed = true;
+      }
+    }
+    const cleanHash =
+      url.hash && !url.hash.startsWith('#/') && /access_token=|refresh_token=|type=/i.test(url.hash)
+        ? '#'
+        : url.hash;
+    if (cleanHash !== url.hash) {
+      url.hash = cleanHash;
+      changed = true;
+    }
+    if (changed) {
+      window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+    }
+  } catch {
+    // Ignore URL errors
+  }
+}
+
 /**
  * Comprueba de forma síncrona y sin cargar el SDK si existe una sesión guardada en el navegador.
  */
 export function hasPersistedSessionHint() {
   try {
-    if (localStorage.getItem(DEMO_USER_KEY)) return true;
+    if (!isSupabaseConfigured && localStorage.getItem(DEMO_USER_KEY)) return true;
     for (let i = 0; i < localStorage.length; i += 1) {
       const k = localStorage.key(i);
       if (k && /^sb-.*-auth-token$/i.test(k) && localStorage.getItem(k)) {
@@ -99,9 +245,15 @@ export async function getSupabaseClient() {
           auth: {
             persistSession: true,
             autoRefreshToken: true,
+            detectSessionInUrl: true,
           },
         });
         resolvedSupabaseClient = client;
+        try {
+          localStorage.removeItem(DEMO_USER_KEY);
+        } catch {
+          // Ignore storage cleanup errors
+        }
         return client;
       })
       .catch(() => {
@@ -114,7 +266,7 @@ export async function getSupabaseClient() {
 }
 
 /**
- * Suscribe un callback a los cambios de sesión de Supabase Auth cargando el SDK bajo demanda.
+ * Suscribe un callback `(event, user)` a los cambios de sesión de Supabase Auth.
  */
 export function subscribeToAuthStateChange(callback) {
   if (!isSupabaseConfigured) return () => {};
@@ -123,13 +275,27 @@ export function subscribeToAuthStateChange(callback) {
 
   void getSupabaseClient().then((client) => {
     if (unsubscribed || !client) return;
-    const { data } = client.auth.onAuthStateChange(callback);
+    const { data } = client.auth.onAuthStateChange((event, session) => {
+      if (unsubscribed) return;
+      callback(event, mapSupabaseUser(session?.user || null));
+    });
     subscription = data.subscription;
   });
+
+  const handleStorageSync = (e) => {
+    if (!e.key || !/^sb-.*-auth-token$/i.test(e.key)) return;
+    void getCurrentUser().then((resolved) => {
+      if (!unsubscribed) {
+        callback(resolved ? 'SIGNED_IN' : 'SIGNED_OUT', resolved);
+      }
+    });
+  };
+  window.addEventListener('storage', handleStorageSync);
 
   return () => {
     unsubscribed = true;
     subscription?.unsubscribe?.();
+    window.removeEventListener('storage', handleStorageSync);
   };
 }
 
@@ -139,18 +305,14 @@ export function subscribeToAuthStateChange(callback) {
 export async function getCurrentUser() {
   const supabase = await getSupabaseClient();
   if (supabase) {
+    const { data: sessionData } = await supabase.auth.getSession();
+    if (sessionData?.session?.user) {
+      return mapSupabaseUser(sessionData.session.user);
+    }
+
     const { data, error } = await supabase.auth.getUser();
     if (error || !data?.user) return null;
-    const u = data.user;
-    return {
-      id: u.id,
-      email: u.email || '',
-      name:
-        u.user_metadata?.full_name ||
-        u.user_metadata?.display_name ||
-        (u.email ? u.email.split('@')[0] : 'Lector'),
-      isDemo: false,
-    };
+    return mapSupabaseUser(data.user);
   }
 
   try {
@@ -167,19 +329,26 @@ export async function getCurrentUser() {
 export async function signInWithGoogle() {
   const supabase = await getSupabaseClient();
   if (supabase) {
-    const redirectTo = `${window.location.origin}${window.location.pathname}`;
+    const redirectTo = buildAppRedirectUrl();
+    const inIframe = isRunningInsideIframe();
     const { data, error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
         redirectTo,
+        skipBrowserRedirect: inIframe,
         queryParams: {
           access_type: 'offline',
           prompt: 'select_account',
         },
       },
     });
-    if (error) throw new Error(error.message);
-    return { redirected: true, url: data?.url || null, user: null };
+    if (error) throw mapSupabaseAuthError(error);
+    return {
+      redirected: !inIframe,
+      needsExternalTab: inIframe && Boolean(data?.url),
+      url: data?.url || null,
+      user: null,
+    };
   }
 
   const demoGoogleUser = {
@@ -193,7 +362,7 @@ export async function signInWithGoogle() {
   } catch {
     // Ignore storage errors
   }
-  return { redirected: false, url: null, user: demoGoogleUser };
+  return { redirected: false, needsExternalTab: false, url: null, user: demoGoogleUser };
 }
 
 /**
@@ -206,20 +375,26 @@ export async function signUpUser({ name, email, password }) {
       email,
       password,
       options: {
+        emailRedirectTo: buildAppRedirectUrl(),
         data: {
           display_name: name,
+          full_name: name,
         },
       },
     });
-    if (error) throw new Error(error.message);
+    if (error) throw mapSupabaseAuthError(error);
     const u = data.user;
     if (!u) {
       throw new Error('Revisa tu correo para confirmar la cuenta antes de entrar.');
     }
+    if (Array.isArray(u.identities) && u.identities.length === 0) {
+      throw mapSupabaseAuthError(new Error('User already registered'));
+    }
+    const mappedUser = mapSupabaseUser(u);
     return {
       user: {
-        id: u.id,
-        email: u.email || email,
+        id: mappedUser?.id || u.id,
+        email: mappedUser?.email || email,
         name: u.user_metadata?.display_name || name,
         isDemo: false,
       },
@@ -242,6 +417,25 @@ export async function signUpUser({ name, email, password }) {
 }
 
 /**
+ * Reenvía el correo de confirmación de registro.
+ */
+export async function resendConfirmationEmail(email) {
+  const supabase = await getSupabaseClient();
+  if (!supabase) {
+    return { isDemo: true };
+  }
+  const { error } = await supabase.auth.resend({
+    type: 'signup',
+    email,
+    options: {
+      emailRedirectTo: buildAppRedirectUrl(),
+    },
+  });
+  if (error) throw mapSupabaseAuthError(error);
+  return { isDemo: false };
+}
+
+/**
  * Inicia sesión con correo y contraseña.
  */
 export async function signInUser({ email, password }) {
@@ -251,14 +445,18 @@ export async function signInUser({ email, password }) {
       email,
       password,
     });
-    if (error) throw new Error(error.message);
+    if (error) throw mapSupabaseAuthError(error);
     const u = data.user;
+    if (!u) {
+      throw new Error('No se pudo obtener la sesión del usuario.');
+    }
     return {
       id: u.id,
       email: u.email || email,
       name:
         u.user_metadata?.full_name ||
         u.user_metadata?.display_name ||
+        u.user_metadata?.name ||
         email.split('@')[0],
       isDemo: false,
     };
@@ -284,14 +482,28 @@ export async function signInUser({ email, password }) {
 export async function resetUserPassword(email) {
   const supabase = await getSupabaseClient();
   if (supabase) {
-    const redirectTo = `${window.location.origin}${window.location.pathname}`;
     const { error } = await supabase.auth.resetPasswordForEmail(email, {
-      redirectTo,
+      redirectTo: buildAppRedirectUrl('#/auth/recovery'),
     });
-    if (error) throw new Error(error.message);
+    if (error) throw mapSupabaseAuthError(error);
     return { isDemo: false };
   }
   return { isDemo: true };
+}
+
+/**
+ * Actualiza la contraseña cuando el usuario llega desde el enlace de recuperación.
+ */
+export async function updateUserPassword(newPassword) {
+  const supabase = await getSupabaseClient();
+  if (!supabase) {
+    return { isDemo: true, user: null };
+  }
+  const { data, error } = await supabase.auth.updateUser({
+    password: newPassword,
+  });
+  if (error) throw mapSupabaseAuthError(error);
+  return { isDemo: false, user: mapSupabaseUser(data.user) };
 }
 
 /**
