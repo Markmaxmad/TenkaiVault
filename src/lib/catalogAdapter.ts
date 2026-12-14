@@ -144,7 +144,7 @@ export function buildSeriesGroupFromCatalogItem(
     author: item.creator,
     genre,
     subgenre: item.salesBadge,
-    editorial: 'Panini',
+    editorial: item.editorial,
     format: 'Tomo individual',
     pages: 192,
     cover: cachedCover,
@@ -169,7 +169,7 @@ export function buildSeriesGroupFromCatalogItem(
       volumeNumber: 1,
       title: `${cleanTitle} — ${pack.editionName}`,
       volumeLabel: pack.editionName,
-      editorial: pack.editorial || 'Norma',
+      editorial: pack.editorial || item.editorial,
       format: pack.format,
       pages: pack.pages || 576,
       badge: 'Paquete',
@@ -181,7 +181,7 @@ export function buildSeriesGroupFromCatalogItem(
     };
     return {
       editionName: pack.editionName,
-      editorial: pack.editorial || 'Editorial oficial',
+      editorial: pack.editorial || item.editorial,
       format: pack.format,
       items: [packItem],
     };
@@ -205,7 +205,7 @@ export function buildSeriesGroupFromCatalogItem(
     editions: [
       {
         editionName: 'Edición Tankōbon',
-        editorial: 'Editorial oficial',
+        editorial: item.editorial,
         format: 'Tomo individual',
         items: [baseItem],
       },

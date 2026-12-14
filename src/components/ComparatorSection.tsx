@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowUpRight,
   Bookmark,
+  Building2,
   Check,
   ChevronDown,
   ChevronLeft,
@@ -24,6 +25,7 @@ import {
   CatalogMangaItem,
   MANGA_CATALOG,
 } from '../data/mangaCatalog';
+import { Editorial } from '../types/manga';
 import {
   fetchCatalogBookCover,
   fetchGoogleBooksVolumeCardCover,
@@ -53,6 +55,7 @@ import {
 
 export type SortOption = 'discount' | 'popularity' | 'price';
 export type CatalogFilterCategory = 'Todos' | CatalogCategory;
+export type CatalogFilterEditorial = 'Todas' | Editorial;
 
 interface ComparatorSectionProps {
   activeCategory: CatalogFilterCategory;
@@ -105,6 +108,28 @@ const CATEGORY_FILTERS: Array<{
     label: `Acción / Fantasía (${CATEGORY_COUNTS['Acción / Fantasía']})`,
   },
 ];
+
+const EDITORIAL_ORDER: Editorial[] = [
+  'Norma',
+  'Planeta',
+  'Ivrea',
+  'Panini',
+  'Milky Way',
+  'Distrito Manga',
+  'Devir',
+  'Importación',
+];
+
+const EDITORIAL_DISPLAY_LABELS: Record<Editorial, string> = {
+  Norma: 'Norma Editorial',
+  Planeta: 'Planeta Cómic',
+  Ivrea: 'Editorial Ivrea',
+  Panini: 'Panini Manga',
+  'Milky Way': 'Milky Way Ediciones',
+  'Distrito Manga': 'Distrito Manga',
+  Devir: 'Devir Manga',
+  Importación: 'Importación / Int.',
+};
 
 function normalizeSearchText(raw: string): string {
   return (raw || '')
@@ -442,11 +467,16 @@ function CatalogMangaCard({
             <Bookmark className={`h-3.5 w-3.5 ${isSaved ? 'fill-white' : ''}`} aria-hidden="true" />
           </button>
 
-          {/* Sección y ventas / superventas dentro de la imagen en la parte inferior */}
+          {/* Sección, editorial oficial y ventas dentro de la imagen en la parte inferior */}
           <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col justify-end bg-gradient-to-t from-[#070610]/95 via-[#070610]/85 to-transparent px-2.5 pb-2 pt-9">
-            <p className="truncate text-[10px] font-extrabold uppercase tracking-wider text-violet-300 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
-              {item.category}
-            </p>
+            <div className="flex items-center justify-between gap-1.5">
+              <p className="truncate text-[10px] font-extrabold uppercase tracking-wider text-violet-300 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
+                {item.category}
+              </p>
+              <span className="shrink-0 text-[10px] font-bold uppercase tracking-wide text-sky-300 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
+                {item.editorial}
+              </span>
+            </div>
             <p className="mt-0.5 truncate text-[10px] font-semibold text-emerald-300 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
               {item.salesBadge}
             </p>
@@ -581,21 +611,42 @@ export function ComparatorSection({
   onOpenAuth,
 }: ComparatorSectionProps) {
   const [showAllMangas, setShowAllMangas] = useState(initialShowAll);
+  const [activeEditorial, setActiveEditorial] = useState<CatalogFilterEditorial>('Todas');
   const [bestDealsOnly, setBestDealsOnly] = useState(false);
   const [liveDropsById, setLiveDropsById] = useState<Record<number, number>>({});
   const [genreMenuOpen, setGenreMenuOpen] = useState(false);
+  const [editorialMenuOpen, setEditorialMenuOpen] = useState(false);
   const genreDropdownRef = useRef<HTMLDivElement>(null);
-  const prevFilterRef = useRef(`${activeCategory}|${searchQuery}|${bestDealsOnly}`);
+  const desktopEditorialDropdownRef = useRef<HTMLDivElement>(null);
+  const mobileEditorialDropdownRef = useRef<HTMLDivElement>(null);
+  const prevFilterRef = useRef(
+    `${activeCategory}|${activeEditorial}|${searchQuery}|${bestDealsOnly}`
+  );
 
   useEffect(() => {
-    if (!genreMenuOpen) return;
+    if (!genreMenuOpen && !editorialMenuOpen) return;
     function handleOutside(e: MouseEvent) {
-      if (genreDropdownRef.current && !genreDropdownRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        genreMenuOpen &&
+        genreDropdownRef.current &&
+        !genreDropdownRef.current.contains(target)
+      ) {
         setGenreMenuOpen(false);
+      }
+      if (editorialMenuOpen) {
+        const insideDesktop = desktopEditorialDropdownRef.current?.contains(target);
+        const insideMobile = mobileEditorialDropdownRef.current?.contains(target);
+        if (!insideDesktop && !insideMobile) {
+          setEditorialMenuOpen(false);
+        }
       }
     }
     function handleKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') setGenreMenuOpen(false);
+      if (e.key === 'Escape') {
+        setGenreMenuOpen(false);
+        setEditorialMenuOpen(false);
+      }
     }
     document.addEventListener('mousedown', handleOutside);
     document.addEventListener('keydown', handleKey);
@@ -603,7 +654,7 @@ export function ComparatorSection({
       document.removeEventListener('mousedown', handleOutside);
       document.removeEventListener('keydown', handleKey);
     };
-  }, [genreMenuOpen]);
+  }, [genreMenuOpen, editorialMenuOpen]);
 
   const handleOfferDropChange = useCallback((itemId: number, discountPct: number) => {
     setLiveDropsById((prev) =>
@@ -612,19 +663,53 @@ export function ComparatorSection({
   }, []);
 
   useEffect(() => {
-    const nextFilterKey = `${activeCategory}|${searchQuery}|${bestDealsOnly}`;
+    const nextFilterKey = `${activeCategory}|${activeEditorial}|${searchQuery}|${bestDealsOnly}`;
     if (prevFilterRef.current !== nextFilterKey) {
       prevFilterRef.current = nextFilterKey;
       setShowAllMangas(false);
       onShowAllChange?.(false);
     }
-  }, [activeCategory, searchQuery, bestDealsOnly, onShowAllChange]);
+  }, [activeCategory, activeEditorial, searchQuery, bestDealsOnly, onShowAllChange]);
 
   useEffect(() => {
     if (initialShowAll && userId) {
       setShowAllMangas(true);
     }
   }, [initialShowAll, userId]);
+
+  const editorialFilterOptions = useMemo(() => {
+    const q = normalizeSearchText(searchQuery);
+    const baseItems = MANGA_CATALOG.filter((item) => {
+      if (activeCategory !== 'Todos' && item.category !== activeCategory) {
+        return false;
+      }
+      if (!q) return true;
+      const haystack = normalizeSearchText(
+        `${item.title} ${item.creator} ${item.category} ${item.editorial} ${item.salesBadge}`
+      );
+      return haystack.includes(q);
+    });
+
+    const counts = baseItems.reduce<Record<string, number>>((acc, item) => {
+      acc[item.editorial] = (acc[item.editorial] || 0) + 1;
+      return acc;
+    }, {});
+
+    return [
+      {
+        value: 'Todas' as CatalogFilterEditorial,
+        label: 'Todas las editoriales',
+        shortLabel: 'Editorial',
+        count: baseItems.length,
+      },
+      ...EDITORIAL_ORDER.map((editorial) => ({
+        value: editorial as CatalogFilterEditorial,
+        label: EDITORIAL_DISPLAY_LABELS[editorial],
+        shortLabel: editorial,
+        count: counts[editorial] || 0,
+      })),
+    ];
+  }, [activeCategory, searchQuery]);
 
   const filteredItems = useMemo(() => {
     const q = normalizeSearchText(searchQuery);
@@ -633,11 +718,14 @@ export function ComparatorSection({
       if (activeCategory !== 'Todos' && item.category !== activeCategory) {
         return false;
       }
+      if (activeEditorial !== 'Todas' && item.editorial !== activeEditorial) {
+        return false;
+      }
 
       if (!q) return true;
 
       const haystack = normalizeSearchText(
-        `${item.title} ${item.creator} ${item.category} ${item.salesBadge}`
+        `${item.title} ${item.creator} ${item.category} ${item.editorial} ${item.salesBadge}`
       );
       return haystack.includes(q);
     });
@@ -653,7 +741,7 @@ export function ComparatorSection({
       const scoreB = dropB * 10000 + getOfferPriorityScore(b);
       return scoreB - scoreA;
     });
-  }, [activeCategory, searchQuery, bestDealsOnly, liveDropsById]);
+  }, [activeCategory, activeEditorial, searchQuery, bestDealsOnly, liveDropsById]);
 
   const displayedItems = useMemo(
     () => (showAllMangas ? filteredItems : filteredItems.slice(0, 5)),
@@ -672,9 +760,15 @@ export function ComparatorSection({
 
   const hasMore = filteredItems.length > 5;
   const hasActiveFilters =
-    activeCategory !== 'Todos' || searchQuery.trim() !== '' || bestDealsOnly;
+    activeCategory !== 'Todos' ||
+    activeEditorial !== 'Todas' ||
+    searchQuery.trim() !== '' ||
+    bestDealsOnly;
 
   const handleClearAllFilters = () => {
+    setActiveEditorial('Todas');
+    setEditorialMenuOpen(false);
+    setGenreMenuOpen(false);
     setBestDealsOnly(false);
     onResetFilters();
   };
@@ -699,6 +793,11 @@ export function ComparatorSection({
               {displayedItems.length}
             </span>{' '}
             de <span className="font-mono-nums font-semibold text-white">{filteredItems.length}</span>
+            {activeEditorial !== 'Todas' && (
+              <span className="ml-2 font-semibold text-sky-300">
+                · {EDITORIAL_DISPLAY_LABELS[activeEditorial]}
+              </span>
+            )}
             {bestDealsOnly && (
               <span className="ml-2 text-amber-300 font-semibold">
                 · Mejores ofertas primero
@@ -710,7 +809,7 @@ export function ComparatorSection({
         {/* Buscador instantáneo local */}
         <div className="relative w-full md:w-80 lg:w-96">
           <label htmlFor="catalog-instant-search" className="sr-only">
-            Filtrar catálogo por título, autor o categoría
+            Filtrar catálogo por título, autor, categoría o editorial
           </label>
           <Search
             className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-violet-300"
@@ -721,7 +820,7 @@ export function ComparatorSection({
             type="search"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Filtrar por título, autor o categoría..."
+            placeholder="Filtrar por título, autor o editorial..."
             className="h-11 w-full rounded-xl border border-white/15 bg-[#131325] pl-10 pr-9 text-sm text-white placeholder-[#9CA3AF] transition-colors focus:border-[#7C3AED] focus:outline-none focus:ring-2 focus:ring-[#7C3AED]/40 [&::-webkit-search-cancel-button]:appearance-none"
           />
           {searchQuery && (
@@ -737,108 +836,193 @@ export function ComparatorSection({
         </div>
       </div>
 
-      {/* Filtros por categoría: botón con icono "Géneros" solo en responsiva (< md), pestañas completas en escritorio */}
+      {/* Filtros por categoría y editorial oficial */}
       <div className="relative z-30 mb-6 rounded-2xl border border-white/10 bg-white/5 p-3 backdrop-blur-md sm:mb-8 md:p-4">
-        {/* Vista responsiva (< md): botón "Géneros" + "Mejores ofertas" + reiniciar */}
-        <div className="flex items-center justify-between gap-2 md:hidden">
-          <div ref={genreDropdownRef} className="relative min-w-0 flex-1">
-            <button
-              type="button"
-              onClick={() => setGenreMenuOpen((prev) => !prev)}
-              aria-expanded={genreMenuOpen}
-              aria-haspopup="listbox"
-              className={`flex min-h-[40px] w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
-                activeCategory !== 'Todos' || genreMenuOpen
-                  ? 'border-[#7C3AED] bg-[#7C3AED]/20 text-white shadow-[0_0_16px_rgba(124,58,237,0.28)]'
-                  : 'border-white/12 bg-[#0B0B14]/75 text-gray-200 hover:border-violet-400/40 hover:text-white'
-              }`}
-            >
-              <span className="flex min-w-0 items-center gap-2">
-                <Tags className="h-3.5 w-3.5 shrink-0 text-violet-300" aria-hidden="true" />
-                <span className="truncate">
-                  {activeCategory === 'Todos' ? 'Géneros' : activeCategory}
-                </span>
-              </span>
-              <ChevronDown
-                className={`h-3.5 w-3.5 shrink-0 text-gray-300 transition-transform duration-200 ${
-                  genreMenuOpen ? 'rotate-180' : ''
+        {/* Vista responsiva (< md): selectores "Géneros" + "Editorial" + "Mejores ofertas" + reiniciar */}
+        <div className="flex flex-col gap-2 md:hidden">
+          <div className="grid grid-cols-2 gap-2">
+            <div ref={genreDropdownRef} className="relative min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setEditorialMenuOpen(false);
+                  setGenreMenuOpen((prev) => !prev);
+                }}
+                aria-expanded={genreMenuOpen}
+                aria-haspopup="listbox"
+                className={`flex min-h-[40px] w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+                  activeCategory !== 'Todos' || genreMenuOpen
+                    ? 'border-[#7C3AED] bg-[#7C3AED]/20 text-white shadow-[0_0_16px_rgba(124,58,237,0.28)]'
+                    : 'border-white/12 bg-[#0B0B14]/75 text-gray-200 hover:border-violet-400/40 hover:text-white'
                 }`}
-                aria-hidden="true"
-              />
-            </button>
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <Tags className="h-3.5 w-3.5 shrink-0 text-violet-300" aria-hidden="true" />
+                  <span className="truncate">
+                    {activeCategory === 'Todos' ? 'Géneros' : activeCategory}
+                  </span>
+                </span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 shrink-0 text-gray-300 transition-transform duration-200 ${
+                    genreMenuOpen ? 'rotate-180' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
 
-            <AnimatePresence>
-              {genreMenuOpen && (
-                <motion.div
-                  initial={{ opacity: 0, y: -6, scale: 0.98 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -6, scale: 0.98 }}
-                  transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-                  role="listbox"
-                  aria-label="Seleccionar género del catálogo"
-                  className="absolute left-0 top-full z-50 mt-2 w-60 rounded-xl border border-white/15 bg-[#121224]/98 p-1.5 shadow-[0_20px_48px_rgba(0,0,0,0.85)] backdrop-blur-xl"
-                >
-                  {CATEGORY_FILTERS.map((cat) => {
-                    const active = activeCategory === cat.value;
-                    return (
-                      <button
-                        key={`mobile-cat-${cat.value}`}
-                        type="button"
-                        role="option"
-                        aria-selected={active}
-                        onClick={() => {
-                          onCategoryChange(cat.value);
-                          setGenreMenuOpen(false);
-                        }}
-                        className={`flex min-h-[38px] w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold transition-colors ${
-                          active
-                            ? 'bg-[#7C3AED]/25 text-white'
-                            : 'text-gray-300 hover:bg-white/[0.06] hover:text-white'
-                        }`}
-                      >
-                        <span className="truncate">{cat.label}</span>
-                        {active && (
-                          <Check className="h-3.5 w-3.5 shrink-0 text-violet-300" aria-hidden="true" />
-                        )}
-                      </button>
-                    );
-                  })}
-                </motion.div>
-              )}
-            </AnimatePresence>
+              <AnimatePresence>
+                {genreMenuOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                    transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                    role="listbox"
+                    aria-label="Seleccionar género del catálogo"
+                    className="absolute left-0 top-full z-50 mt-2 w-60 rounded-xl border border-white/15 bg-[#121224]/98 p-1.5 shadow-[0_20px_48px_rgba(0,0,0,0.85)] backdrop-blur-xl"
+                  >
+                    {CATEGORY_FILTERS.map((cat) => {
+                      const active = activeCategory === cat.value;
+                      return (
+                        <button
+                          key={`mobile-cat-${cat.value}`}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          onClick={() => {
+                            onCategoryChange(cat.value);
+                            setGenreMenuOpen(false);
+                          }}
+                          className={`flex min-h-[38px] w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold transition-colors ${
+                            active
+                              ? 'bg-[#7C3AED]/25 text-white'
+                              : 'text-gray-300 hover:bg-white/[0.06] hover:text-white'
+                          }`}
+                        >
+                          <span className="truncate">{cat.label}</span>
+                          {active && (
+                            <Check className="h-3.5 w-3.5 shrink-0 text-violet-300" aria-hidden="true" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            <div ref={mobileEditorialDropdownRef} className="relative min-w-0">
+              <button
+                type="button"
+                onClick={() => {
+                  setGenreMenuOpen(false);
+                  setEditorialMenuOpen((prev) => !prev);
+                }}
+                aria-expanded={editorialMenuOpen}
+                aria-haspopup="listbox"
+                aria-label="Filtrar catálogo por editorial oficial"
+                className={`flex min-h-[40px] w-full items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs font-bold transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+                  activeEditorial !== 'Todas' || editorialMenuOpen
+                    ? 'border-[#7C3AED] bg-[#7C3AED]/20 text-white shadow-[0_0_16px_rgba(124,58,237,0.28)]'
+                    : 'border-white/12 bg-[#0B0B14]/75 text-gray-200 hover:border-violet-400/40 hover:text-white'
+                }`}
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <Building2 className="h-3.5 w-3.5 shrink-0 text-sky-300" aria-hidden="true" />
+                  <span className="truncate">
+                    {activeEditorial === 'Todas' ? 'Editorial' : activeEditorial}
+                  </span>
+                </span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 shrink-0 text-gray-300 transition-transform duration-200 ${
+                    editorialMenuOpen ? 'rotate-180' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              <AnimatePresence>
+                {editorialMenuOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                    transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                    role="listbox"
+                    aria-label="Seleccionar editorial oficial"
+                    className="absolute right-0 top-full z-50 mt-2 w-64 rounded-xl border border-white/15 bg-[#121224]/98 p-1.5 shadow-[0_20px_48px_rgba(0,0,0,0.85)] backdrop-blur-xl"
+                  >
+                    {editorialFilterOptions.map((opt) => {
+                      const active = activeEditorial === opt.value;
+                      return (
+                        <button
+                          key={`mobile-ed-${opt.value}`}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          onClick={() => {
+                            setActiveEditorial(opt.value);
+                            setEditorialMenuOpen(false);
+                          }}
+                          className={`flex min-h-[38px] w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold transition-colors ${
+                            active
+                              ? 'bg-[#7C3AED]/25 text-white'
+                              : opt.count === 0
+                                ? 'text-gray-500 hover:bg-white/[0.04] hover:text-gray-300'
+                                : 'text-gray-300 hover:bg-white/[0.06] hover:text-white'
+                          }`}
+                        >
+                          <span className="truncate">{opt.label}</span>
+                          <span className="flex shrink-0 items-center gap-1.5">
+                            <span className="font-mono-nums text-[11px] text-gray-400">
+                              {opt.count}
+                            </span>
+                            {active && (
+                              <Check className="h-3.5 w-3.5 text-violet-300" aria-hidden="true" />
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => setBestDealsOnly((prev) => !prev)}
-            aria-pressed={bestDealsOnly}
-            className={`group/deals inline-flex min-h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-extrabold tracking-wide transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
-              bestDealsOnly
-                ? 'border-amber-300/90 bg-gradient-to-r from-amber-500 via-fuchsia-600 to-[#7C3AED] text-white shadow-[0_0_20px_rgba(245,158,11,0.5)]'
-                : 'border-fuchsia-400/55 bg-gradient-to-r from-[#7C3AED] via-fuchsia-600 to-amber-500 text-white shadow-[0_0_16px_rgba(168,85,247,0.4)] hover:brightness-110'
-            }`}
-          >
-            <Flame
-              className="h-3.5 w-3.5 shrink-0 fill-amber-200 text-amber-100"
-              aria-hidden="true"
-            />
-            <span>Mejores ofertas</span>
-          </button>
-
-          {hasActiveFilters && (
+          <div className="flex items-center justify-between gap-2">
             <button
               type="button"
-              onClick={handleClearAllFilters}
-              aria-label="Limpiar filtros del catálogo"
-              title="Limpiar filtros"
-              className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-gray-300 transition-colors hover:border-violet-400/40 hover:text-white"
+              onClick={() => setBestDealsOnly((prev) => !prev)}
+              aria-pressed={bestDealsOnly}
+              className={`group/deals inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-extrabold tracking-wide transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-300 ${
+                bestDealsOnly
+                  ? 'border-amber-300/90 bg-gradient-to-r from-amber-500 via-fuchsia-600 to-[#7C3AED] text-white shadow-[0_0_20px_rgba(245,158,11,0.5)]'
+                  : 'border-fuchsia-400/55 bg-gradient-to-r from-[#7C3AED] via-fuchsia-600 to-amber-500 text-white shadow-[0_0_16px_rgba(168,85,247,0.4)] hover:brightness-110'
+              }`}
             >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              <Flame
+                className="h-3.5 w-3.5 shrink-0 fill-amber-200 text-amber-100"
+                aria-hidden="true"
+              />
+              <span>Mejores ofertas</span>
             </button>
-          )}
+
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={handleClearAllFilters}
+                aria-label="Limpiar filtros del catálogo"
+                title="Limpiar filtros"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-gray-300 transition-colors hover:border-violet-400/40 hover:text-white"
+              >
+                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
         </div>
 
-        {/* Vista escritorio (md+): pestañas horizontales */}
+        {/* Vista escritorio (md+): pestañas horizontales + selector editorial oficial */}
         <div className="hidden md:flex md:flex-row md:items-center md:justify-between md:gap-3">
           <div
             className="flex flex-wrap items-center gap-2"
@@ -867,6 +1051,81 @@ export function ComparatorSection({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 md:ml-auto shrink-0">
+            <div ref={desktopEditorialDropdownRef} className="relative">
+              <button
+                type="button"
+                onClick={() => setEditorialMenuOpen((prev) => !prev)}
+                aria-expanded={editorialMenuOpen}
+                aria-haspopup="listbox"
+                aria-label="Filtrar catálogo por editorial oficial"
+                className={`inline-flex min-h-[38px] items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+                  activeEditorial !== 'Todas' || editorialMenuOpen
+                    ? 'border-[#7C3AED] bg-[#7C3AED]/25 text-white shadow-[0_0_18px_rgba(124,58,237,0.35)]'
+                    : 'border-white/10 bg-[#0B0B14]/70 text-gray-200 hover:border-violet-400/40 hover:text-white'
+                }`}
+              >
+                <Building2 className="h-3.5 w-3.5 shrink-0 text-sky-300" aria-hidden="true" />
+                <span>
+                  {activeEditorial === 'Todas'
+                    ? 'Editorial: Todas'
+                    : `Editorial: ${activeEditorial}`}
+                </span>
+                <ChevronDown
+                  className={`h-3.5 w-3.5 shrink-0 text-gray-300 transition-transform duration-200 ${
+                    editorialMenuOpen ? 'rotate-180' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+
+              <AnimatePresence>
+                {editorialMenuOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -6, scale: 0.98 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                    transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                    role="listbox"
+                    aria-label="Seleccionar editorial oficial del catálogo"
+                    className="absolute right-0 top-full z-50 mt-2 w-64 rounded-xl border border-white/15 bg-[#121224]/98 p-1.5 shadow-[0_20px_48px_rgba(0,0,0,0.85)] backdrop-blur-xl"
+                  >
+                    {editorialFilterOptions.map((opt) => {
+                      const active = activeEditorial === opt.value;
+                      return (
+                        <button
+                          key={`desktop-ed-${opt.value}`}
+                          type="button"
+                          role="option"
+                          aria-selected={active}
+                          onClick={() => {
+                            setActiveEditorial(opt.value);
+                            setEditorialMenuOpen(false);
+                          }}
+                          className={`flex min-h-[36px] w-full items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-left text-xs font-semibold transition-colors ${
+                            active
+                              ? 'bg-[#7C3AED]/25 text-white'
+                              : opt.count === 0
+                                ? 'text-gray-500 hover:bg-white/[0.04] hover:text-gray-300'
+                                : 'text-gray-300 hover:bg-white/[0.06] hover:text-white'
+                          }`}
+                        >
+                          <span className="truncate">{opt.label}</span>
+                          <span className="flex shrink-0 items-center gap-1.5">
+                            <span className="font-mono-nums text-[11px] text-gray-400">
+                              {opt.count}
+                            </span>
+                            {active && (
+                              <Check className="h-3.5 w-3.5 text-violet-300" aria-hidden="true" />
+                            )}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
             {hasActiveFilters && (
               <button
                 type="button"
@@ -912,7 +1171,9 @@ export function ComparatorSection({
         >
           <Sparkles className="mb-3 h-8 w-8 text-violet-400" aria-hidden="true" />
           <h3 className="text-lg font-bold text-white">
-            No encontramos ese manga en los {MANGA_CATALOG.length} títulos locales
+            {activeEditorial !== 'Todas' && !searchQuery.trim()
+              ? `No hay títulos de ${EDITORIAL_DISPLAY_LABELS[activeEditorial]} en esta selección`
+              : `No encontramos ese manga en los ${MANGA_CATALOG.length} títulos locales`}
           </h3>
           <p className="mt-1 max-w-md text-sm text-[#9CA3AF]">
             Puedes limpiar los filtros para ver los {MANGA_CATALOG.length} mangas o consultar el precio directamente en tiendas oficiales.

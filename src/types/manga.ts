@@ -6,7 +6,15 @@ export type Genre =
   | 'Seinen'
   | 'Shōjo'
   | 'Acción / Fantasía';
-export type Editorial = 'Panini' | 'Ivrea' | 'Norma' | 'Planeta';
+export type Editorial =
+  | 'Norma'
+  | 'Planeta'
+  | 'Ivrea'
+  | 'Panini'
+  | 'Milky Way'
+  | 'Distrito Manga'
+  | 'Devir'
+  | 'Importación';
 export type FormatFilter =
   | 'Todos'
   | 'Tomo individual'
