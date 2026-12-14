@@ -9,8 +9,6 @@ import {
   BookOpen,
   ChevronUp,
   Clock,
-  Cloud,
-  CloudOff,
   Compass,
   Globe,
   Mail,
@@ -976,15 +974,9 @@ export function MangaDetailView({
       })) as StockAlertRecord;
       setActiveAlert(saved);
       setAlertFormOpen(false);
-      if (saved._localFallback && saved._syncIssue) {
-        onNotifyToast?.(
-          `Alerta guardada en este navegador para ${trimmed}. (${saved._syncIssue.message})`
-        );
-      } else {
-        onNotifyToast?.(
-          `Alerta de stock activada para ${trimmed} (${series.seriesTitle} · ${effectiveVolumeLabel}).`
-        );
-      }
+      onNotifyToast?.(
+        `Alerta de stock activada para ${trimmed} (${series.seriesTitle} · ${effectiveVolumeLabel}).`
+      );
     } catch {
       setAlertError('No pudimos guardar la alerta en este momento. Intenta nuevamente.');
     } finally {
@@ -1845,22 +1837,6 @@ export function MangaDetailView({
                     Te avisaremos cuando {series.seriesTitle} ({effectiveVolumeLabel}) vuelva a
                     estar disponible en alguna tienda de {regionCfg.label}.
                   </p>
-                  <div className="mt-1.5 flex flex-wrap items-center gap-1.5 text-[11px]">
-                    {activeAlert._localFallback ? (
-                      <span className="inline-flex items-center gap-1 text-amber-200">
-                        <CloudOff className="h-3 w-3 shrink-0" aria-hidden="true" />
-                        <span>
-                          Guardada solo en este navegador
-                          {activeAlert._syncIssue ? ` · ${activeAlert._syncIssue.message}` : ''}
-                        </span>
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 text-emerald-300">
-                        <Cloud className="h-3 w-3 shrink-0" aria-hidden="true" />
-                        <span>Sincronizada en Supabase</span>
-                      </span>
-                    )}
-                  </div>
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0">

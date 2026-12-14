@@ -88,7 +88,6 @@ import {
   SavedMangaRecord,
   StockAlertRecord,
   UserProfile,
-  VaultSyncIssue,
 } from './types/manga';
 
 type ToastTone = 'info' | 'success' | 'warning' | 'error';
@@ -216,9 +215,6 @@ export function App() {
   const [authReady, setAuthReady] = useState(false);
   const [savedRecords, setSavedRecords] = useState<SavedMangaRecord[]>([]);
   const [stockAlerts, setStockAlerts] = useState<StockAlertRecord[]>([]);
-  const [vaultSyncIssue, setVaultSyncIssue] = useState<VaultSyncIssue | null>(null);
-  const [stockAlertSyncIssue, setStockAlertSyncIssue] = useState<VaultSyncIssue | null>(null);
-  const [vaultSyncing, setVaultSyncing] = useState(false);
   const [vaultOpen, setVaultOpen] = useState(false);
   const [vaultMounted, setVaultMounted] = useState(false);
 
@@ -356,18 +352,15 @@ export function App() {
     return () => controller.abort();
   }, [allMalIds]);
 
-  // Autenticación y sincronización de Mi Vault + Alertas de stock
+  // Autenticación y carga de Mi Vault + Alertas de stock
   const refreshVaultForUser = useCallback(
     async (u: UserProfile | null) => {
       if (!u) {
         setSavedRecords([]);
         setStockAlerts([]);
-        setVaultSyncIssue(null);
-        setStockAlertSyncIssue(null);
         return;
       }
-      setVaultSyncing(true);
-      console.debug('[Tenkai Vault][UI] Sincronizando Mi Vault para usuario:', {
+      console.debug('[Tenkai Vault][UI] Cargando Mi Vault para usuario:', {
         userId: u.id,
         isDemo: Boolean(u.isDemo),
       });
@@ -377,57 +370,19 @@ export function App() {
           fetchStockAlertsWithStatus(u.id),
         ]);
         setSavedRecords(vaultRes.records as SavedMangaRecord[]);
-        setVaultSyncIssue((vaultRes.syncIssue as VaultSyncIssue | null) || null);
         setStockAlerts(alertsRes.alerts as StockAlertRecord[]);
-        setStockAlertSyncIssue((alertsRes.syncIssue as VaultSyncIssue | null) || null);
 
-        console.debug('[Tenkai Vault][UI] Sincronización de Mi Vault completada:', {
+        console.debug('[Tenkai Vault][UI] Carga de Mi Vault completada:', {
           savedCount: vaultRes.records.length,
           vaultSyncIssue: vaultRes.syncIssue || null,
           alertsCount: alertsRes.alerts.length,
           alertSyncIssue: alertsRes.syncIssue || null,
         });
-
-        const primaryIssue = vaultRes.syncIssue || alertsRes.syncIssue;
-        if (primaryIssue && !u.isDemo) {
-          console.warn('[Tenkai Vault][UI] Se detectó incidencia de sincronización en Mi Vault:', primaryIssue);
-          if (primaryIssue.code === 'table_missing' || primaryIssue.code === 'schema_mismatch') {
-            showToast({
-              message: primaryIssue.message,
-              tone: 'warning',
-              actionLabel: 'Abrir Mi Vault',
-              onAction: () => setVaultOpen(true),
-            });
-          } else if (primaryIssue.code === 'rls_denied') {
-            showToast({
-              message: primaryIssue.message,
-              tone: 'warning',
-              actionLabel: 'Ver solución',
-              onAction: () => setVaultOpen(true),
-            });
-          }
-        }
       } catch (err) {
         console.error('[Tenkai Vault][UI] Excepción inesperada en refreshVaultForUser:', err);
-        const msg = err instanceof Error ? err.message : '';
-        if (/saved_mangas|does not exist|schema cache/i.test(msg)) {
-          setVaultSyncIssue({
-            code: 'table_missing',
-            tableName: 'saved_mangas',
-            message: 'Falta crear la tabla saved_mangas en tu Supabase.',
-          });
-          showToast({
-            message: 'Falta crear la tabla saved_mangas en tu Supabase.',
-            tone: 'warning',
-            actionLabel: 'Abrir Mi Vault',
-            onAction: () => setVaultOpen(true),
-          });
-        }
-      } finally {
-        setVaultSyncing(false);
       }
     },
-    [showToast]
+    []
   );
 
   useEffect(() => {
@@ -594,8 +549,6 @@ export function App() {
     setUser(null);
     setSavedRecords([]);
     setStockAlerts([]);
-    setVaultSyncIssue(null);
-    setStockAlertSyncIssue(null);
     setVaultOpen(false);
     showToast('Sesión cerrada.');
   }, [showToast]);
@@ -843,28 +796,20 @@ export function App() {
             ...prev.filter((r) => r.manga_id !== payload.mangaId),
           ]);
           if (created._localFallback && created._syncIssue) {
-            console.warn('[Tenkai Vault][UI] Guardado en respaldo local tras fallo en nube:', {
+            console.warn('[Tenkai Vault][UI] Guardado en almacenamiento local tras fallo en nube:', {
               mangaId: payload.mangaId,
               syncIssue: created._syncIssue,
-            });
-            setVaultSyncIssue(created._syncIssue);
-            showToast({
-              message: `"${payload.mangaTitle}" guardado en este navegador. ${created._syncIssue.message}`,
-              tone: 'warning',
-              actionLabel: 'Configurar SQL',
-              onAction: () => setVaultOpen(true),
             });
           } else {
             console.info('[Tenkai Vault][UI] Guardado completado en Mi Vault:', {
               id: created.id,
               mangaId: created.manga_id,
             });
-            setVaultSyncIssue(null);
-            showToast({
-              message: `"${payload.mangaTitle}" guardado en Mi Vault.`,
-              tone: 'success',
-            });
           }
+          showToast({
+            message: `"${payload.mangaTitle}" guardado en Mi Vault.`,
+            tone: 'success',
+          });
         }
       } catch (err) {
         const errCode = (err as { code?: string })?.code;
@@ -878,30 +823,13 @@ export function App() {
         if (errCode === 'session_expired') {
           setUser(null);
           setSavedRecords([]);
-          setVaultSyncIssue(null);
           openAuthView('login', 'Tu sesión expiró. Inicia sesión otra vez para guardar en Mi Vault.');
           return;
         }
-        if (/row-level security|permission denied/i.test(msg)) {
-          showToast({
-            message: 'Permiso denegado en Supabase (revisa las políticas RLS de saved_mangas).',
-            tone: 'error',
-            actionLabel: 'Abrir Mi Vault',
-            onAction: () => setVaultOpen(true),
-          });
-        } else if (/saved_mangas|does not exist|schema cache/i.test(msg)) {
-          showToast({
-            message: 'Falta crear la tabla saved_mangas en tu Supabase.',
-            tone: 'warning',
-            actionLabel: 'Abrir Mi Vault',
-            onAction: () => setVaultOpen(true),
-          });
-        } else {
-          showToast({
-            message: msg || 'No se pudo actualizar Mi Vault. Inténtalo nuevamente.',
-            tone: 'error',
-          });
-        }
+        showToast({
+          message: 'No se pudo actualizar Mi Vault en este momento. Inténtalo nuevamente.',
+          tone: 'error',
+        });
       }
     },
     [openAuthView, region, savedRecords, showToast, user]
@@ -1036,7 +964,6 @@ export function App() {
         onOpenAuth={(mode) => openAuthView(mode)}
         user={user}
         savedCount={savedRecords.length}
-        vaultSyncPending={Boolean((vaultSyncIssue || stockAlertSyncIssue) && !user?.isDemo)}
         onOpenVault={() => {
           if (!user) {
             openAuthView('login', 'Inicia sesión para consultar tu colección en Mi Vault.');
@@ -1197,10 +1124,6 @@ export function App() {
             onLogout={handleLogout}
             savedRecords={savedRecords}
             stockAlerts={stockAlerts}
-            syncIssue={vaultSyncIssue}
-            stockAlertSyncIssue={stockAlertSyncIssue}
-            isSyncing={vaultSyncing}
-            onRetrySync={() => refreshVaultForUser(user)}
             liveCovers={liveCovers}
             liveCatalogCovers={liveCatalogCovers}
             region={region}

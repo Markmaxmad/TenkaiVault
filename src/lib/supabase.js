@@ -1181,11 +1181,13 @@ export async function removeMangaFromVault({ userId, mangaId }) {
       if (error) {
         console.error('[Tenkai Vault][Mi Vault] Error en DELETE public.saved_mangas:', formatRawSupabaseError(error));
         const syncIssue = classifyVaultSupabaseError(error);
-        if (syncIssue.code === 'table_missing' || syncIssue.code === 'rls_denied') {
-          console.warn('[Tenkai Vault][Mi Vault] DELETE omitido en nube por tabla/RLS; copia local eliminada.');
-          return;
+        if (syncIssue.code === 'session_expired') {
+          const authErr = new Error(syncIssue.message);
+          authErr.code = 'session_expired';
+          throw authErr;
         }
-        throw new Error(syncIssue.message);
+        console.warn('[Tenkai Vault][Mi Vault] DELETE omitido en nube; copia local eliminada.');
+        return;
       }
       console.info('[Tenkai Vault][Mi Vault] Eliminado correctamente de Supabase:', {
         mangaId,

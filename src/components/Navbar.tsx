@@ -47,7 +47,6 @@ interface NavbarProps {
   onOpenAuth: (mode: 'login' | 'register') => void;
   user: UserProfile | null;
   savedCount: number;
-  vaultSyncPending?: boolean;
   onOpenVault: () => void;
   mangas: MangaItem[];
   liveCovers: Record<number, string>;
@@ -78,7 +77,6 @@ export function Navbar({
   onOpenAuth,
   user,
   savedCount,
-  vaultSyncPending = false,
   onOpenVault,
   mangas,
   liveCovers,
@@ -845,13 +843,6 @@ export function Navbar({
               />
               <span className="hidden sm:inline">Mi Vault</span>
               {user && <span className="font-mono-nums text-[11px] text-violet-300">{savedCount}</span>}
-              {user && vaultSyncPending && (
-                <span
-                  title="Pendiente de sincronizar con Supabase"
-                  aria-label="Pendiente de sincronizar con Supabase"
-                  className="h-1.5 w-1.5 rounded-full bg-amber-400"
-                />
-              )}
             </button>
 
             {!user && (
@@ -1026,13 +1017,6 @@ export function Navbar({
             <span>Mi Vault</span>
             {user && (
               <span className="font-mono-nums text-violet-300">({savedCount})</span>
-            )}
-            {user && vaultSyncPending && (
-              <span
-                title="Pendiente de sincronizar con Supabase"
-                aria-label="Pendiente de sincronizar con Supabase"
-                className="h-1.5 w-1.5 rounded-full bg-amber-400"
-              />
             )}
           </button>
 
