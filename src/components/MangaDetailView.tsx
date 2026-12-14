@@ -27,6 +27,7 @@ import {
   SERIES_METADATA,
 } from '../data/mangas.js';
 import { getExtendedCatalogSynopsis } from '../data/mangaCatalog';
+import { getEditorialReferenceSummary } from '../data/editorialBaselinePrices';
 import {
   buildSpecialFixedPriceRecords,
   findSpecialCatalogEntry,
@@ -67,6 +68,7 @@ import {
   getSeriesTitleSlug,
   GroundedPriceSource,
   MangaPriceRecord,
+  requestOnDemandSupabasePriceSync,
   resolveVolumePricesFromSeriesRows,
 } from '../services/priceService';
 import {
@@ -666,14 +668,37 @@ export function MangaDetailView({
 
   const specialFixedEntry = useMemo(
     () =>
-      isPackActive
+      isPackActive || region !== 'MX'
         ? null
         : findSpecialCatalogEntry({
             seriesId: series.seriesId,
             title: series.seriesTitle,
             volumeNumber: effectiveVolumeNumber,
           }),
-    [isPackActive, series.seriesId, series.seriesTitle, effectiveVolumeNumber]
+    [isPackActive, region, series.seriesId, series.seriesTitle, effectiveVolumeNumber]
+  );
+
+  const editorialRef = useMemo(
+    () =>
+      getEditorialReferenceSummary({
+        seriesId: series.seriesId,
+        seriesTitle: series.seriesTitle,
+        editorial: activeEdition.editorial,
+        editionName: activeEdition.editionName,
+        format: activeEdition.format,
+        volumeNumber: isPackActive ? null : effectiveVolumeNumber,
+        region,
+      }),
+    [
+      series.seriesId,
+      series.seriesTitle,
+      activeEdition.editorial,
+      activeEdition.editionName,
+      activeEdition.format,
+      isPackActive,
+      effectiveVolumeNumber,
+      region,
+    ]
   );
 
   const ecommerceLookupKey = `${series.seriesId}::${
@@ -748,6 +773,48 @@ export function MangaDetailView({
     );
     return dbHasRegion || ecommerceHasRegion || Boolean(specialFixedEntry);
   }, [supabaseVolumePrices, ecommercePrices, specialFixedEntry, region]);
+
+  useEffect(() => {
+    if (seriesBatchDoneKey !== series.seriesId) return;
+    const dbHasRegionVolume = supabaseVolumePrices.some(
+      (r) => r.region === region && r.price > 0
+    );
+    if (dbHasRegionVolume) return;
+
+    let cancelled = false;
+    void requestOnDemandSupabasePriceSync({
+      seriesId: series.seriesId,
+      seriesTitle: series.seriesTitle,
+      volume: isPackActive ? null : effectiveVolumeNumber,
+      region,
+    }).then(async (syncRes) => {
+      if (cancelled || !syncRes.refreshed) return;
+      const batchMap = await fetchMangaPricesBySeriesIds(seriesLookupKeys);
+      if (cancelled) return;
+      const deduped = new Map<string, MangaPriceRecord>();
+      for (const key of seriesLookupKeys) {
+        for (const row of batchMap[key] || []) {
+          deduped.set(row.id, row);
+        }
+      }
+      setSeriesSupabasePrices(
+        Array.from(deduped.values()).sort((a, b) => a.current_price - b.current_price)
+      );
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    seriesBatchDoneKey,
+    series.seriesId,
+    series.seriesTitle,
+    isPackActive,
+    effectiveVolumeNumber,
+    region,
+    supabaseVolumePrices,
+    seriesLookupKeys,
+  ]);
 
   useEffect(() => {
     if (seriesBatchDoneKey !== series.seriesId) return;
@@ -1529,11 +1596,12 @@ export function MangaDetailView({
                   </div>
                 ) : (
                   <div className="flex flex-col items-start gap-0.5 lg:items-end">
-                    <span className="text-sm font-bold text-violet-200">
-                      Ver precio en tienda
+                    <span className="font-mono-nums text-sm font-bold text-violet-200">
+                      Ref. {editorialRef.editorial}: ~
+                      {formatCurrencyPrice(editorialRef.price, editorialRef.currency)}
                     </span>
                     <span className="text-[11px] text-[#B4B9C7]">
-                      {dynamicStoreLinks.length} tiendas en {regionCfg.label}
+                      {dynamicStoreLinks.length} tiendas en {regionCfg.label} · Consulta abajo
                     </span>
                   </div>
                 )}
@@ -1965,8 +2033,8 @@ export function MangaDetailView({
                 {formatCurrencyPrice(bestLivePrice.price, bestLivePrice.currency)}
               </p>
             ) : (
-              <p className="truncate text-xs font-bold text-violet-200">
-                Ver precio en tienda
+              <p className="font-mono-nums truncate text-xs font-bold text-violet-200">
+                Ref. ~{formatCurrencyPrice(editorialRef.price, editorialRef.currency)}
               </p>
             )}
           </div>

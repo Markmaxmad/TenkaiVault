@@ -167,8 +167,11 @@ export function buildSpecialFixedPriceRecords(
   seriesId: string,
   region: RegionCode
 ): MangaPriceRecord[] {
+  if (region !== 'MX') {
+    return [];
+  }
   const todayIso = new Date().toISOString();
-  const currency = region === 'ES' ? 'EUR' : region === 'LATAM' ? 'USD' : 'MXN';
+  const currency = 'MXN';
   return SPECIAL_STORE_ORDER.map((storeKey) => {
     const offer = entry.tiendas[storeKey];
     const meta = SPECIAL_STORE_META[storeKey];

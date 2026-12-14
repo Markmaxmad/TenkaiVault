@@ -1089,6 +1089,7 @@ export function App() {
                 handleSubmitSearch(q);
               }}
               savedIds={savedIds}
+              region={region}
               liveCatalogCovers={liveCatalogCovers}
               initialShowAll={showAllCatalog}
               onShowAllChange={setShowAllCatalog}

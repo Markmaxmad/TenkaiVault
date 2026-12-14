@@ -25,7 +25,7 @@ import {
   CatalogMangaItem,
   MANGA_CATALOG,
 } from '../data/mangaCatalog';
-import { Editorial } from '../types/manga';
+import { Editorial, RegionCode } from '../types/manga';
 import {
   fetchCatalogBookCover,
   fetchGoogleBooksVolumeCardCover,
@@ -36,9 +36,14 @@ import { ImageWithFallback } from './ImageWithFallback';
 import {
   calculatePriceDrop,
   fetchLiveMangaPrices,
+  formatCurrencyPrice,
   LivePricesResult,
   prefetchMangaPricesBatch,
 } from '../services/priceService';
+import {
+  getCatalogSeriesLookupKeys,
+  getEditorialReferenceSummary,
+} from '../data/editorialBaselinePrices';
 import { isSupabaseConfigured } from '../lib/supabase.js';
 import { useSubtle3DTilt } from '../lib/useSubtle3DTilt';
 import {
@@ -65,6 +70,7 @@ interface ComparatorSectionProps {
   onResetFilters: () => void;
   onExternalSearch?: (query: string) => void;
   savedIds: string[];
+  region?: RegionCode;
   liveCatalogCovers?: Record<number, string>;
   initialShowAll?: boolean;
   onShowAllChange?: (expanded: boolean) => void;
@@ -156,6 +162,7 @@ function getOfferPriorityScore(item: CatalogMangaItem): number {
 interface CatalogMangaCardProps {
   item: CatalogMangaItem;
   index: number;
+  region: RegionCode;
   isSaved: boolean;
   batchCoverUrl?: string | null;
   onToggleSave: (item: CatalogMangaItem, coverUrl: string) => void;
@@ -167,6 +174,7 @@ interface CatalogMangaCardProps {
 function CatalogMangaCard({
   item,
   index,
+  region,
   isSaved,
   batchCoverUrl = null,
   onToggleSave,
@@ -311,7 +319,9 @@ function CatalogMangaCard({
     const controller = new AbortController();
 
     fetchLiveMangaPrices({
-      keys: [`catalog-${item.id}`, String(item.id)],
+      keys: getCatalogSeriesLookupKeys(item.id),
+      volumeNumber: selectedVol === 1 ? undefined : selectedVol,
+      region,
       skipGoogleFallback: true,
       signal: controller.signal,
     })
@@ -327,11 +337,11 @@ function CatalogMangaCard({
         }
       })
       .catch(() => {
-        // Fallback silencioso a Amazon CTA si falla la consulta
+        // Fallback silencioso a referencia oficial por editorial
       });
 
     return () => controller.abort();
-  }, [isVisible, item.id]);
+  }, [isVisible, item.id, region, selectedVol]);
 
   const handleAllFailed = () => {
     setCoverUrl(null);
@@ -355,12 +365,14 @@ function CatalogMangaCard({
 
   const specialFixedEntry = useMemo(
     () =>
-      findSpecialCatalogEntry({
-        catalogId: item.id,
-        title: cleanTitle,
-        volumeNumber: selectedVol,
-      }),
-    [item.id, cleanTitle, selectedVol]
+      region === 'MX'
+        ? findSpecialCatalogEntry({
+            catalogId: item.id,
+            title: cleanTitle,
+            volumeNumber: selectedVol,
+          })
+        : null,
+    [region, item.id, cleanTitle, selectedVol]
   );
 
   const cheapestSpecialStore = useMemo(
@@ -368,22 +380,32 @@ function CatalogMangaCard({
     [specialFixedEntry]
   );
 
-  const amazonVolumeUrl = `https://www.amazon.com/s?k=${encodeURIComponent(cleanTitle)}+Vol+${selectedVol}+Manga`;
+  const editorialRef = useMemo(
+    () =>
+      getEditorialReferenceSummary({
+        catalogId: item.id,
+        seriesTitle: cleanTitle,
+        editorial: item.editorial,
+        volumeNumber: selectedVol,
+        region,
+      }),
+    [item.id, cleanTitle, item.editorial, selectedVol, region]
+  );
+
   const effectiveBuyUrl =
-    selectedVol === 1 && bestOffer && bestOffer.product_url
+    bestOffer && bestOffer.product_url
       ? buildAffiliateUrl(bestOffer.product_url, bestOffer.store_id || bestOffer.store_name)
       : specialFixedEntry && cheapestSpecialStore
         ? buildAffiliateUrl(
             specialFixedEntry.tiendas[cheapestSpecialStore].url,
             cheapestSpecialStore
           )
-        : buildAffiliateUrl(amazonVolumeUrl, 'amazon');
-  const effectiveBuyStoreLabel =
-    selectedVol === 1 && bestOffer
-      ? bestOffer.store_name
-      : specialFixedEntry && cheapestSpecialStore
-        ? SPECIAL_STORE_META[cheapestSpecialStore].label
-        : 'Amazon';
+        : buildAffiliateUrl(editorialRef.buyUrl, editorialRef.storeId);
+  const effectiveBuyStoreLabel = bestOffer
+    ? bestOffer.store_name
+    : specialFixedEntry && cheapestSpecialStore
+      ? SPECIAL_STORE_META[cheapestSpecialStore].label
+      : editorialRef.storeName;
   const animateStaggerDelay = index >= 5 ? Math.min(index - 5, 10) * 0.02 : 0;
 
   return (
@@ -519,8 +541,42 @@ function CatalogMangaCard({
         </div>
       </div>
 
-      {/* Selector de volumen + Acciones en una sola fila: Ver tomos y Comprar */}
-      <div className="mt-2.5 flex flex-col gap-1.5 border-t border-white/10 pt-2.5">
+      {/* Precio verificado o referencia oficial + Selector de volumen + Acciones */}
+      <div className="mt-2.5 flex flex-col gap-1.5 border-t border-white/10 pt-2">
+        <div className="flex items-center justify-between gap-1.5 px-0.5 text-[11px]">
+          {bestOffer ? (
+            <>
+              <span className="font-mono-nums font-extrabold text-emerald-300">
+                {formatCurrencyPrice(bestOffer.current_price, bestOffer.currency)}
+              </span>
+              <span className="truncate text-[10px] font-medium text-[#9CA3AF]">
+                {bestOffer.store_name}
+              </span>
+            </>
+          ) : specialFixedEntry && cheapestSpecialStore ? (
+            <>
+              <span className="font-mono-nums font-extrabold text-emerald-300">
+                {formatCurrencyPrice(
+                  specialFixedEntry.tiendas[cheapestSpecialStore].precio,
+                  'MXN'
+                )}
+              </span>
+              <span className="truncate text-[10px] font-medium text-[#9CA3AF]">
+                {SPECIAL_STORE_META[cheapestSpecialStore].label}
+              </span>
+            </>
+          ) : (
+            <>
+              <span className="font-mono-nums font-bold text-violet-200">
+                Ref. {formatCurrencyPrice(editorialRef.price, editorialRef.currency)}
+              </span>
+              <span className="truncate text-[10px] font-medium text-[#9CA3AF]">
+                PVP {item.editorial}
+              </span>
+            </>
+          )}
+        </div>
+
         {/* Selector de tomo (Tomo 1 hasta Tomo N) */}
         <div className="flex items-center justify-between gap-1 rounded-lg border border-white/12 bg-[#0B0B14]/85 px-1 py-0.5">
           <button
@@ -601,6 +657,7 @@ export function ComparatorSection({
   onResetFilters,
   onExternalSearch,
   savedIds,
+  region = 'LATAM',
   liveCatalogCovers = {},
   initialShowAll = false,
   onShowAllChange,
@@ -751,7 +808,7 @@ export function ComparatorSection({
   useEffect(() => {
     if (!isSupabaseConfigured || displayedItems.length === 0) return;
     const controller = new AbortController();
-    const batchKeys = displayedItems.flatMap((it) => [`catalog-${it.id}`, String(it.id)]);
+    const batchKeys = displayedItems.flatMap((it) => getCatalogSeriesLookupKeys(it.id));
     void prefetchMangaPricesBatch(batchKeys, controller.signal).catch(() => {
       // Silenciar cancelación al cambiar de filtro o desmontar
     });
@@ -1236,6 +1293,7 @@ export function ComparatorSection({
                 key={item.id}
                 item={item}
                 index={idx}
+                region={region}
                 isSaved={savedIds.includes(`catalog-${item.id}`)}
                 batchCoverUrl={liveCatalogCovers[item.id] || null}
                 onToggleSave={onToggleSaveCatalog}

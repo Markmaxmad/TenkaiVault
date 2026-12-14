@@ -73,84 +73,142 @@ const BATCH_SIZE = 5;
 const BATCH_PAUSE_MS = 500;
 const STALE_THRESHOLD_MS = 24 * 60 * 60 * 1000; // 24 horas
 
+interface CatalogBatchSeed {
+  series_id: string;
+  title: string;
+  search_query?: string;
+  volume: number | null;
+}
+
 /**
- * Títulos principales del catálogo sincronizados en modo automático (`batch_all`),
+ * Catálogo completo de 97 títulos sincronizados en modo automático (`batch_all`),
  * alineados 1:1 con los `series_id` canónicos de Tenkai Vault.
  */
-const MANGA_CATALOG_BATCH: CatalogMangaInput[] = [
-  // Shōnen (20)
-  { series_id: 'one-piece', title: 'One Piece', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'jujutsu-kaisen', title: 'Jujutsu Kaisen', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-3', title: 'Kimetsu no Yaiba (Demon Slayer)', search_query: 'Kimetsu no Yaiba Demon Slayer Tomo 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'my-hero-academia', title: 'My Hero Academia', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-5', title: 'Tokyo Revengers', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'chainsaw-man', title: 'Chainsaw Man', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-7', title: 'Dandadan', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-8', title: 'Spy × Family', search_query: 'Spy x Family Tomo 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-9', title: "Frieren: Beyond Journey's End", search_query: 'Frieren Tomo 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-10', title: 'Sakamoto Days', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-11', title: 'Attack on Titan (Shingeki no Kyojin)', search_query: 'Ataque a los Titanes Shingeki no Kyojin Tomo 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'hunter-x-hunter', title: 'Hunter × Hunter', search_query: 'Hunter x Hunter Tomo 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-13', title: 'Kaiju No. 8', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-14', title: 'Black Clover', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-15', title: 'Bleach', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'naruto', title: 'Naruto', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'dragon-ball-super', title: 'Dragon Ball Super', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-18', title: 'Dr. Stone', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-19', title: 'Kagurabachi', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-20', title: 'Yomi no Tsugai', search_query: 'Yomi no Tsugai Tomo 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
+const MANGA_CATALOG_BATCH_SEEDS: CatalogBatchSeed[] = [
+  // Shōnen (1-20)
+  { series_id: 'one-piece', title: 'One Piece', volume: 1 },
+  { series_id: 'jujutsu-kaisen', title: 'Jujutsu Kaisen', volume: 1 },
+  { series_id: 'catalog-3', title: 'Kimetsu no Yaiba (Demon Slayer)', search_query: 'Kimetsu no Yaiba Demon Slayer Tomo 1 manga', volume: 1 },
+  { series_id: 'my-hero-academia', title: 'My Hero Academia', volume: 1 },
+  { series_id: 'catalog-5', title: 'Tokyo Revengers', volume: 1 },
+  { series_id: 'chainsaw-man', title: 'Chainsaw Man', volume: 1 },
+  { series_id: 'catalog-7', title: 'Dandadan', volume: 1 },
+  { series_id: 'catalog-8', title: 'Spy × Family', search_query: 'Spy x Family Tomo 1 manga', volume: 1 },
+  { series_id: 'catalog-9', title: "Frieren: Beyond Journey's End", search_query: 'Frieren Tomo 1 manga', volume: 1 },
+  { series_id: 'catalog-10', title: 'Sakamoto Days', volume: 1 },
+  { series_id: 'catalog-11', title: 'Attack on Titan (Shingeki no Kyojin)', search_query: 'Ataque a los Titanes Shingeki no Kyojin Tomo 1 manga', volume: 1 },
+  { series_id: 'hunter-x-hunter', title: 'Hunter × Hunter', search_query: 'Hunter x Hunter Tomo 1 manga', volume: 1 },
+  { series_id: 'catalog-13', title: 'Kaiju No. 8', volume: 1 },
+  { series_id: 'catalog-14', title: 'Black Clover', volume: 1 },
+  { series_id: 'catalog-15', title: 'Bleach', volume: 1 },
+  { series_id: 'naruto', title: 'Naruto', volume: 1 },
+  { series_id: 'dragon-ball-super', title: 'Dragon Ball Super', volume: 1 },
+  { series_id: 'catalog-18', title: 'Dr. Stone', volume: 1 },
+  { series_id: 'catalog-19', title: 'Kagurabachi', volume: 1 },
+  { series_id: 'catalog-20', title: 'Yomi no Tsugai', search_query: 'Yomi no Tsugai Tomo 1 manga', volume: 1 },
 
-  // Deportes (15)
-  { series_id: 'blue-lock', title: 'Blue Lock', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'haikyu', title: 'Haikyu!!', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'slam-dunk', title: 'Slam Dunk', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'ao-ashi', title: 'Ao Ashi', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'hajime-no-ippo', title: 'Hajime no Ippo', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-26', title: 'Captain Tsubasa', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-27', title: 'Major / Major 2nd', search_query: 'Major 2nd Vol 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-28', title: 'The Prince of Tennis', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-29', title: 'Ace of Diamond (Daiya no Ace)', search_query: 'Ace of Diamond Vol 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-30', title: "Kuroko's Basketball", volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-31', title: 'Yowamushi Pedal', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-32', title: 'Eyeshield 21', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-33', title: 'Ahiru no Sora', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-34', title: 'Medalist', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-35', title: 'Oblivion Battery (Bōkyaku Battery)', search_query: 'Oblivion Battery Vol 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
+  // Deportes (21-35)
+  { series_id: 'blue-lock', title: 'Blue Lock', volume: 1 },
+  { series_id: 'haikyu', title: 'Haikyu!!', volume: 1 },
+  { series_id: 'slam-dunk', title: 'Slam Dunk', volume: 1 },
+  { series_id: 'ao-ashi', title: 'Ao Ashi', volume: 1 },
+  { series_id: 'hajime-no-ippo', title: 'Hajime no Ippo', volume: 1 },
+  { series_id: 'catalog-26', title: 'Captain Tsubasa', volume: 1 },
+  { series_id: 'catalog-27', title: 'Major / Major 2nd', search_query: 'Major 2nd Vol 1 manga', volume: 1 },
+  { series_id: 'catalog-28', title: 'The Prince of Tennis', volume: 1 },
+  { series_id: 'catalog-29', title: 'Ace of Diamond (Daiya no Ace)', search_query: 'Ace of Diamond Vol 1 manga', volume: 1 },
+  { series_id: 'catalog-30', title: "Kuroko's Basketball", volume: 1 },
+  { series_id: 'catalog-31', title: 'Yowamushi Pedal', volume: 1 },
+  { series_id: 'catalog-32', title: 'Eyeshield 21', volume: 1 },
+  { series_id: 'catalog-33', title: 'Ahiru no Sora', volume: 1 },
+  { series_id: 'catalog-34', title: 'Medalist', volume: 1 },
+  { series_id: 'catalog-35', title: 'Oblivion Battery (Bōkyaku Battery)', search_query: 'Oblivion Battery Vol 1 manga', volume: 1 },
 
-  // Comedia Romántica (15)
-  { series_id: 'catalog-36', title: 'Blue Box (Ao no Hako)', search_query: 'Blue Box Ao no Hako Tomo 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-37', title: 'The Fragrant Flower Blooms with Dignity', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'kaguya-sama', title: 'Kaguya-sama: Love Is War', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-39', title: 'The Quintessential Quintuplets', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'komi-san', title: "Komi Can't Communicate", search_query: 'Komi-san no puede comunicarse Tomo 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'sono-bisque-doll', title: 'My Dress-Up Darling', search_query: 'My Dress-Up Darling Sono Bisque Doll Tomo 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-42', title: 'Rent-A-Girlfriend', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'horimiya', title: 'Horimiya', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-44', title: 'Wotakoi: Love Is Hard for Otaku', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-45', title: 'Kimi ni Todoke: From Me to You', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-46', title: 'The Dangers in My Heart', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-47', title: "Don't Toy with Me, Miss Nagatoro", volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-48', title: 'Teasing Master Takagi-san', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-49', title: 'My Love Story with Yamada-kun at Lv999', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-50', title: 'Fly Me to the Moon (Tonikaku Kawaii)', search_query: 'Fly Me to the Moon Tonikaku Kawaii Tomo 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
+  // Comedia Romántica (36-50)
+  { series_id: 'blue-box', title: 'Blue Box (Ao no Hako)', search_query: 'Blue Box Ao no Hako Tomo 1 manga', volume: 1 },
+  { series_id: 'catalog-37', title: 'The Fragrant Flower Blooms with Dignity', volume: 1 },
+  { series_id: 'kaguya-sama', title: 'Kaguya-sama: Love Is War', volume: 1 },
+  { series_id: 'catalog-39', title: 'The Quintessential Quintuplets', volume: 1 },
+  { series_id: 'catalog-40', title: "Komi Can't Communicate", search_query: 'Komi-san no puede comunicarse Tomo 1 manga', volume: 1 },
+  { series_id: 'catalog-41', title: 'My Dress-Up Darling', search_query: 'My Dress-Up Darling Sono Bisque Doll Tomo 1 manga', volume: 1 },
+  { series_id: 'catalog-42', title: 'Rent-A-Girlfriend', volume: 1 },
+  { series_id: 'horimiya', title: 'Horimiya', volume: 1 },
+  { series_id: 'wotakoi', title: 'Wotakoi: Love Is Hard for Otaku', volume: 1 },
+  { series_id: 'catalog-45', title: 'Kimi ni Todoke: From Me to You', volume: 1 },
+  { series_id: 'catalog-46', title: 'The Dangers in My Heart', volume: 1 },
+  { series_id: 'catalog-47', title: "Don't Toy with Me, Miss Nagatoro", volume: 1 },
+  { series_id: 'catalog-48', title: 'Teasing Master Takagi-san', volume: 1 },
+  { series_id: 'catalog-49', title: 'My Love Story with Yamada-kun at Lv999', volume: 1 },
+  { series_id: 'catalog-50', title: 'Fly Me to the Moon (Tonikaku Kawaii)', search_query: 'Fly Me to the Moon Tonikaku Kawaii Tomo 1 manga', volume: 1 },
 
-  // Seinen (15)
-  { series_id: 'berserk', title: 'Berserk', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'vinland-saga', title: 'Vinland Saga', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-53', title: 'Vagabond', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-54', title: 'Monster', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-55', title: 'Kingdom', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-56', title: 'Tokyo Ghoul', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-57', title: 'Goodnight Punpun (Oyasumi Punpun)', search_query: 'Buenas noches Punpun Oyasumi Punpun Tomo 1 manga', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-58', title: '20th Century Boys', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-59', title: 'Dorohedoro', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-60', title: 'Golden Kamuy', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-61', title: 'Witch Hat Atelier', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-62', title: 'Pluto', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-63', title: 'Hellsing', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-64', title: 'Gantz', volume: 1, region: 'ES', currency: 'EUR' },
-  { series_id: 'catalog-65', title: 'Blame!', volume: 1, region: 'ES', currency: 'EUR' },
+  // Seinen (51-65)
+  { series_id: 'berserk', title: 'Berserk', volume: 1 },
+  { series_id: 'vinland-saga', title: 'Vinland Saga', volume: 1 },
+  { series_id: 'catalog-53', title: 'Vagabond', volume: 1 },
+  { series_id: 'catalog-54', title: 'Monster', volume: 1 },
+  { series_id: 'catalog-55', title: 'Kingdom', volume: 1 },
+  { series_id: 'catalog-56', title: 'Tokyo Ghoul', volume: 1 },
+  { series_id: 'catalog-57', title: 'Goodnight Punpun (Oyasumi Punpun)', search_query: 'Buenas noches Punpun Oyasumi Punpun Tomo 1 manga', volume: 1 },
+  { series_id: 'catalog-58', title: '20th Century Boys', volume: 1 },
+  { series_id: 'catalog-59', title: 'Dorohedoro', volume: 1 },
+  { series_id: 'catalog-60', title: 'Golden Kamuy', volume: 1 },
+  { series_id: 'catalog-61', title: 'Witch Hat Atelier', volume: 1 },
+  { series_id: 'catalog-62', title: 'Pluto', volume: 1 },
+  { series_id: 'catalog-63', title: 'Hellsing', volume: 1 },
+  { series_id: 'catalog-64', title: 'Gantz', volume: 1 },
+  { series_id: 'catalog-65', title: 'Blame!', volume: 1 },
+
+  // Clásicos, JoJo y Novedades (66-97)
+  { series_id: 'catalog-66', title: "JoJo's Bizarre Adventure Parte 1: Phantom Blood", search_query: 'JoJo Phantom Blood Tomo 1 manga', volume: 1 },
+  { series_id: 'catalog-67', title: "JoJo's Bizarre Adventure Parte 2: Battle Tendency", search_query: 'JoJo Battle Tendency Tomo 1 manga', volume: 1 },
+  { series_id: 'catalog-68', title: "JoJo's Bizarre Adventure Parte 3: Stardust Crusaders", search_query: 'JoJo Stardust Crusaders Tomo 1 manga', volume: 1 },
+  { series_id: 'catalog-69', title: "JoJo's Bizarre Adventure Parte 4: Diamond Is Unbreakable", search_query: 'JoJo Diamond Is Unbreakable Tomo 1 manga', volume: 1 },
+  { series_id: 'catalog-70', title: "JoJo's Bizarre Adventure Parte 5: Golden Wind", search_query: 'JoJo Golden Wind Tomo 1 manga', volume: 1 },
+  { series_id: 'catalog-71', title: "JoJo's Bizarre Adventure Parte 6: Stone Ocean", search_query: 'JoJo Stone Ocean Tomo 1 manga', volume: 1 },
+  { series_id: 'catalog-72', title: 'Dragon Ball', volume: 1 },
+  { series_id: 'catalog-73', title: 'Dragon Ball Z', volume: 1 },
+  { series_id: 'catalog-74', title: 'Death Note', volume: 1 },
+  { series_id: 'catalog-75', title: 'Fullmetal Alchemist', volume: 1 },
+  { series_id: 'catalog-76', title: 'Yu Yu Hakusho', volume: 1 },
+  { series_id: 'catalog-77', title: 'Saint Seiya (Los Caballeros del Zodiaco)', search_query: 'Saint Seiya Caballeros del Zodiaco Tomo 1 manga', volume: 1 },
+  { series_id: 'catalog-78', title: 'Mashle: Magic and Muscles', search_query: 'Mashle Tomo 1 manga', volume: 1 },
+  { series_id: 'catalog-79', title: 'Undead Unluck', volume: 1 },
+  { series_id: 'catalog-80', title: 'Noragami', volume: 1 },
+  { series_id: 'catalog-81', title: 'Jibaku Shounen Hanako-kun (Toilet-Bound Hanako-kun)', search_query: 'Hanako-kun Tomo 1 manga', volume: 1 },
+  { series_id: 'catalog-82', title: 'Gachiakuta', volume: 1 },
+  { series_id: 'catalog-83', title: 'Tougen Anki', volume: 1 },
+  { series_id: 'catalog-84', title: 'My Hero Academia: Vigilantes', search_query: 'My Hero Academia Vigilantes Tomo 1 manga', volume: 1 },
+  { series_id: 'catalog-85', title: 'Jujutsu Kaisen Modulo', volume: 1 },
+  { series_id: 'catalog-86', title: 'Baki (Grappler Baki)', search_query: 'Baki Grappler Baki Vol 1 manga', volume: 1 },
+  { series_id: 'catalog-87', title: "JoJo's Bizarre Adventure Parte 7: Steel Ball Run", search_query: 'Steel Ball Run Tomo 1 manga', volume: 1 },
+  { series_id: 'catalog-88', title: "JoJo's Bizarre Adventure Parte 8: JoJolion", search_query: 'JoJolion Tomo 1 manga', volume: 1 },
+  { series_id: 'catalog-89', title: "JoJo's Bizarre Adventure Parte 9: The JOJOLands", search_query: 'The JOJOLands Tomo 1 manga', volume: 1 },
+  { series_id: 'catalog-90', title: 'Oshi no Ko', volume: 1 },
+  { series_id: 'catalog-91', title: 'Akira', volume: 1 },
+  { series_id: 'catalog-92', title: 'One-Punch Man', volume: 1 },
+  { series_id: 'catalog-93', title: 'Kengan Ashura', volume: 1 },
+  { series_id: 'catalog-94', title: 'Shuumatsu no Valkyrie (Record of Ragnarok)', search_query: 'Record of Ragnarok Shuumatsu no Valkyrie Tomo 1 manga', volume: 1 },
+  { series_id: 'catalog-95', title: 'Los diarios de la boticaria (The Apothecary Diaries)', search_query: 'Diarios de la boticaria Tomo 1 manga', volume: 1 },
+  { series_id: 'catalog-96', title: 'Solo Leveling', search_query: 'Solo Leveling Vol 1 manga', volume: 1 },
+  { series_id: 'catalog-97', title: 'Sailor Moon (Bishōjo Senshi Sailor Moon)', search_query: 'Sailor Moon Tomo 1 manga', volume: 1 },
 ];
+
+function buildCatalogBatchForRegions(regions: PriceRegion[]): CatalogMangaInput[] {
+  const result: CatalogMangaInput[] = [];
+  for (const seed of MANGA_CATALOG_BATCH_SEEDS) {
+    for (const region of regions) {
+      result.push({
+        series_id: seed.series_id,
+        title: seed.title,
+        search_query: seed.search_query,
+        volume: seed.volume,
+        region,
+        currency: defaultCurrencyForRegion(region),
+      });
+    }
+  }
+  return result;
+}
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -621,6 +679,17 @@ Deno.serve(async (req: Request) => {
     );
   }
 
+  // Regiones objetivo para modo lote
+  const rawRegions = Array.isArray(rawBody?.regions)
+    ? rawBody.regions.filter(
+        (r): r is PriceRegion => r === 'ES' || r === 'MX' || r === 'LATAM'
+      )
+    : rawBody?.region === 'ES' || rawBody?.region === 'MX' || rawBody?.region === 'LATAM'
+      ? [rawBody.region as PriceRegion]
+      : (['ES', 'LATAM'] as PriceRegion[]);
+  const targetRegions: PriceRegion[] =
+    rawRegions.length > 0 ? Array.from(new Set(rawRegions)) : ['ES', 'LATAM'];
+
   // Lista objetivo
   let catalogToSync: CatalogMangaInput[] = [];
   if (isIndividualMode && singleItemInput) {
@@ -628,31 +697,26 @@ Deno.serve(async (req: Request) => {
   } else if (rawBody && Array.isArray(rawBody.mangas) && rawBody.mangas.length > 0) {
     catalogToSync = sanitizeBatchList(rawBody.mangas);
   } else {
-    catalogToSync = MANGA_CATALOG_BATCH;
+    catalogToSync = buildCatalogBatchForRegions(targetRegions);
   }
 
   if (catalogToSync.length === 0) {
-    catalogToSync = MANGA_CATALOG_BATCH;
+    catalogToSync = buildCatalogBatchForRegions(targetRegions);
   }
 
-  // Opcional: limitar tamaño del lote por llamada (útil para cuidar el límite mensual de SerpApi)
-  const rawLimit =
-    typeof rawBody?.limit === 'number' && Number.isFinite(rawBody.limit) && rawBody.limit > 0
-      ? Math.min(catalogToSync.length, Math.floor(rawBody.limit))
-      : null;
-  if (!isIndividualMode && rawLimit) {
-    catalogToSync = catalogToSync.slice(0, rawLimit);
-  }
+  const forceRefresh = Boolean(isPrivilegedCaller && rawBody?.force === true);
+  const rotateByStaleness = !isIndividualMode && rawBody?.stale_first !== false;
 
-  // Consultar filas existentes para aplicar caché de 24h en peticiones individuales no forzadas
+  // Consultar filas existentes para aplicar caché de 24h (individual) o rotación por antigüedad (lote)
   const targetSeriesIds = Array.from(new Set(catalogToSync.map((m) => m.series_id)));
-  let newestExistingForSingleMs = 0;
+  const newestByKeyMs = new Map<string, number>();
 
-  if (isIndividualMode && singleItemInput) {
+  for (let i = 0; i < targetSeriesIds.length; i += 50) {
+    const idChunk = targetSeriesIds.slice(i, i + 50);
     const { data: existingRows, error: selectError } = await supabase
       .from('manga_prices')
-      .select('series_id, volume, store_id, medium, region, price, verified_at')
-      .in('series_id', targetSeriesIds);
+      .select('series_id, volume, region, verified_at')
+      .in('series_id', idChunk);
 
     if (selectError) {
       return Response.json(
@@ -662,41 +726,87 @@ Deno.serve(async (req: Request) => {
     }
 
     for (const row of (existingRows || []) as Array<Partial<ExistingPriceRow>>) {
+      const sid = typeof row.series_id === 'string' ? row.series_id : '';
+      if (!sid) continue;
       const rowVol = row.volume === null || row.volume === undefined ? null : Number(row.volume);
-      const sameVol =
-        singleItemInput.volume === null ? rowVol === null : rowVol === singleItemInput.volume;
-      const sameRegion = row.region === singleItemInput.region;
+      const reg =
+        row.region === 'ES' || row.region === 'MX' || row.region === 'LATAM'
+          ? row.region
+          : null;
+      if (!reg) continue;
       const verifiedMs = typeof row.verified_at === 'string' ? Date.parse(row.verified_at) : 0;
+      if (!Number.isFinite(verifiedMs) || verifiedMs <= 0) continue;
 
-      if (
-        row.series_id === singleItemInput.series_id &&
-        sameVol &&
-        sameRegion &&
-        Number.isFinite(verifiedMs) &&
-        verifiedMs > newestExistingForSingleMs
-      ) {
-        newestExistingForSingleMs = verifiedMs;
+      const composite = `${sid}::${rowVol === null ? 'null' : rowVol}::${reg}`;
+      const prev = newestByKeyMs.get(composite) ?? 0;
+      if (verifiedMs > prev) {
+        newestByKeyMs.set(composite, verifiedMs);
       }
     }
   }
 
-  const forceRefresh = Boolean(isPrivilegedCaller && rawBody?.force === true);
-  if (
-    isIndividualMode &&
-    !forceRefresh &&
-    newestExistingForSingleMs > 0 &&
-    Date.now() - newestExistingForSingleMs < STALE_THRESHOLD_MS
-  ) {
+  const nowMs = Date.now();
+  if (isIndividualMode && singleItemInput) {
+    const singleKey = `${singleItemInput.series_id}::${
+      singleItemInput.volume === null ? 'null' : singleItemInput.volume
+    }::${singleItemInput.region}`;
+    const newestMs = newestByKeyMs.get(singleKey) ?? 0;
+    if (!forceRefresh && newestMs > 0 && nowMs - newestMs < STALE_THRESHOLD_MS) {
+      return Response.json(
+        {
+          ok: true,
+          mode: 'individual',
+          provider: priceApiKey ? 'serpapi-google-shopping' : 'google-books-fallback',
+          hasPriceApiKey: Boolean(priceApiKey),
+          skipped: true,
+          reason: 'fresh_cache',
+          processedMangas: 1,
+          upsertedOffers: 0,
+          timestamp: new Date().toISOString(),
+        },
+        { status: 200, headers: CORS_HEADERS }
+      );
+    }
+  } else if (rotateByStaleness) {
+    const candidates = catalogToSync.filter((m) => {
+      if (forceRefresh) return true;
+      const key = `${m.series_id}::${m.volume === null ? 'null' : m.volume}::${m.region}`;
+      const newestMs = newestByKeyMs.get(key) ?? 0;
+      return newestMs === 0 || nowMs - newestMs >= STALE_THRESHOLD_MS;
+    });
+
+    candidates.sort((a, b) => {
+      const keyA = `${a.series_id}::${a.volume === null ? 'null' : a.volume}::${a.region}`;
+      const keyB = `${b.series_id}::${b.volume === null ? 'null' : b.volume}::${b.region}`;
+      const tsA = newestByKeyMs.get(keyA) ?? 0;
+      const tsB = newestByKeyMs.get(keyB) ?? 0;
+      return tsA - tsB;
+    });
+
+    catalogToSync = candidates;
+  }
+
+  // Opcional: limitar tamaño del lote por llamada (útil para cuidar el límite mensual de SerpApi)
+  const rawLimit =
+    typeof rawBody?.limit === 'number' && Number.isFinite(rawBody.limit) && rawBody.limit > 0
+      ? Math.min(catalogToSync.length, Math.floor(rawBody.limit))
+      : null;
+  if (!isIndividualMode && rawLimit !== null) {
+    catalogToSync = catalogToSync.slice(0, rawLimit);
+  }
+
+  if (!isIndividualMode && catalogToSync.length === 0) {
     return Response.json(
       {
         ok: true,
-        mode: 'individual',
+        mode: 'batch_all',
         provider: priceApiKey ? 'serpapi-google-shopping' : 'google-books-fallback',
         hasPriceApiKey: Boolean(priceApiKey),
         skipped: true,
-        reason: 'fresh_cache',
-        processedMangas: 1,
+        reason: 'all_fresh',
+        processedMangas: 0,
         upsertedOffers: 0,
+        warnings: [],
         timestamp: new Date().toISOString(),
       },
       { status: 200, headers: CORS_HEADERS }

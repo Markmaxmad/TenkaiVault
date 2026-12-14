@@ -529,34 +529,135 @@ export async function fetchLiveMangaPrices(options: {
   keys: string[];
   seriesId?: string | null;
   volumeNumber?: number | null;
+  region?: PriceRegion;
   isbn?: string | null;
   fallbackQuery?: string | null;
   skipGoogleFallback?: boolean;
   signal?: AbortSignal;
 }): Promise<LivePricesResult> {
-  const { keys, seriesId = null, volumeNumber, signal } = options;
-  const effectiveSeriesId =
-    (seriesId || '').trim() ||
-    keys.find((k) => k.startsWith('catalog-')) ||
-    keys.find((k) => Boolean(k) && !/^\d+$/.test(k)) ||
-    null;
+  const { keys, seriesId = null, volumeNumber, region, signal } = options;
+  const candidateSeriesIds = Array.from(
+    new Set(
+      [seriesId, ...keys]
+        .map((k) => (k || '').trim())
+        .filter((k) => Boolean(k) && (k.startsWith('catalog-') || !/^\d+$/.test(k)))
+    )
+  );
 
-  if (!isSupabaseConfigured || !effectiveSeriesId) {
+  if (!isSupabaseConfigured || candidateSeriesIds.length === 0) {
     return { prices: [], source: 'none' };
   }
 
-  const batch = await fetchMangaPricesBySeriesIds([effectiveSeriesId], signal);
-  const rows = batch[effectiveSeriesId] || [];
-  const matched =
+  const batch = await fetchMangaPricesBySeriesIds(candidateSeriesIds, signal);
+  const deduped = new Map<string, MangaPriceRecord>();
+  for (const sid of candidateSeriesIds) {
+    for (const row of batch[sid] || []) {
+      deduped.set(row.id, row);
+    }
+  }
+  const rows = sortRecordsByTotalAsc(Array.from(deduped.values()));
+  const volumeMatched =
     volumeNumber === undefined
       ? sortRecordsByTotalAsc(rows.filter((row) => row.volume === 1 || row.volume === null))
       : resolveVolumePricesFromSeriesRows(rows, keys, volumeNumber);
 
-  if (matched.length > 0) {
-    return { prices: matched, source: 'supabase' };
+  const regionalMatched = region
+    ? volumeMatched.filter((row) => row.region === region)
+    : volumeMatched;
+
+  if (regionalMatched.length > 0) {
+    return { prices: regionalMatched, source: 'supabase' };
   }
 
   return { prices: [], source: 'none' };
+}
+
+const ON_DEMAND_EDGE_COOLDOWN_MS = 15 * 60 * 1000;
+const ON_DEMAND_EDGE_PREFIX = 'tenkai_edge_sync_cooldown_v1:';
+const inFlightOnDemandEdgeSyncs = new Map<
+  string,
+  Promise<{ refreshed: boolean; upsertedOffers: number }>
+>();
+const memoryOnDemandEdgeTimestamps = new Map<string, number>();
+
+/**
+ * Capa 3 de la Estrategia Híbrida: sincroniza bajo demanda en la caché compartida
+ * de Supabase (`update-manga-prices`) cuando un usuario abre un tomo sin filas live.
+ * Falla en silencio limpio si la función o SerpApi aún no están desplegados.
+ */
+export async function requestOnDemandSupabasePriceSync(options: {
+  seriesId: string;
+  seriesTitle: string;
+  volume: number | null;
+  region: PriceRegion;
+}): Promise<{ refreshed: boolean; upsertedOffers: number }> {
+  if (!isSupabaseConfigured || !options.seriesId.trim() || !options.seriesTitle.trim()) {
+    return { refreshed: false, upsertedOffers: 0 };
+  }
+
+  const cleanSeriesId = options.seriesId.trim();
+  const key = `${cleanSeriesId}::${options.volume ?? 'pack'}::${options.region}`;
+  const now = Date.now();
+
+  const memTs = memoryOnDemandEdgeTimestamps.get(key) ?? 0;
+  if (memTs > 0 && now - memTs < ON_DEMAND_EDGE_COOLDOWN_MS) {
+    return { refreshed: false, upsertedOffers: 0 };
+  }
+
+  try {
+    const rawSessionTs = sessionStorage.getItem(`${ON_DEMAND_EDGE_PREFIX}${key}`);
+    if (rawSessionTs && now - Number(rawSessionTs) < ON_DEMAND_EDGE_COOLDOWN_MS) {
+      memoryOnDemandEdgeTimestamps.set(key, Number(rawSessionTs));
+      return { refreshed: false, upsertedOffers: 0 };
+    }
+  } catch {
+    // Ignorar si sessionStorage no está disponible
+  }
+
+  const existing = inFlightOnDemandEdgeSyncs.get(key);
+  if (existing) return existing;
+
+  const task = (async (): Promise<{ refreshed: boolean; upsertedOffers: number }> => {
+    memoryOnDemandEdgeTimestamps.set(key, now);
+    try {
+      sessionStorage.setItem(`${ON_DEMAND_EDGE_PREFIX}${key}`, String(now));
+    } catch {
+      // Ignorar si sessionStorage está restringido
+    }
+
+    try {
+      const supabase = await getSupabaseClient();
+      if (!supabase) return { refreshed: false, upsertedOffers: 0 };
+
+      const { data, error } = await supabase.functions.invoke('update-manga-prices', {
+        body: {
+          series_id: cleanSeriesId,
+          title: options.seriesTitle.trim(),
+          volume: options.volume,
+          region: options.region,
+          force: false,
+        },
+      });
+
+      if (error || !data || data.ok === false) {
+        return { refreshed: false, upsertedOffers: 0 };
+      }
+
+      const upsertedOffers = Number(data.upsertedOffers || 0);
+      if (upsertedOffers > 0) {
+        invalidateSeriesPricesCache(cleanSeriesId);
+        return { refreshed: true, upsertedOffers };
+      }
+      return { refreshed: false, upsertedOffers: 0 };
+    } catch {
+      return { refreshed: false, upsertedOffers: 0 };
+    }
+  })().finally(() => {
+    inFlightOnDemandEdgeSyncs.delete(key);
+  });
+
+  inFlightOnDemandEdgeSyncs.set(key, task);
+  return task;
 }
 
 export interface VolumePurchaseLink {
@@ -1389,6 +1490,123 @@ export async function triggerAdminSerpApiPriceSync(options: {
   return {
     ok: true,
     mode: payload.mode === 'batch_all' ? 'batch_all' : 'individual',
+    provider: payload.provider || 'none',
+    hasPriceApiKey: Boolean(payload.hasPriceApiKey),
+    skipped: Boolean(payload.skipped),
+    reason: payload.reason,
+    processedMangas: Number(payload.processedMangas || 0),
+    upsertedOffers: Number(payload.upsertedOffers || 0),
+    warnings: Array.isArray(payload.warnings) ? payload.warnings : [],
+    timestamp: payload.timestamp || new Date().toISOString(),
+  };
+}
+
+/**
+ * Inserta filas base en `manga_prices` SOLO para combinaciones (serie, tomo, tienda, formato, región)
+ * que aún no existan en Supabase, preservando íntegros los precios verificados o editados manualmente.
+ */
+export async function upsertMissingAdminMangaPrices(
+  inputs: AdminPriceUpsertInput[]
+): Promise<{ insertedCount: number; skippedCount: number }> {
+  if (!isSupabaseConfigured || inputs.length === 0) {
+    return { insertedCount: 0, skippedCount: 0 };
+  }
+
+  const supabase = await getSupabaseClient();
+  if (!supabase) {
+    throw new Error('Supabase no está configurado en el entorno.');
+  }
+
+  const uniqueSeriesIds = Array.from(new Set(inputs.map((i) => i.series_id.trim()).filter(Boolean)));
+  const existingKeys = new Set<string>();
+
+  for (let i = 0; i < uniqueSeriesIds.length; i += 25) {
+    const chunkIds = uniqueSeriesIds.slice(i, i + 25);
+    const { data, error } = await supabase
+      .from('manga_prices')
+      .select('series_id, volume, store_id, medium, region')
+      .in('series_id', chunkIds);
+
+    if (error) {
+      throw new Error(error.message);
+    }
+
+    for (const row of Array.isArray(data) ? data : []) {
+      const rec = row as Record<string, unknown>;
+      const sid = typeof rec.series_id === 'string' ? rec.series_id.trim() : '';
+      const vol = rec.volume === null || rec.volume === undefined ? 'null' : String(rec.volume);
+      const storeId = typeof rec.store_id === 'string' ? rec.store_id.trim() : '';
+      const medium = typeof rec.medium === 'string' ? rec.medium.trim() : 'physical';
+      const region = typeof rec.region === 'string' ? rec.region.trim() : '';
+      if (sid && storeId && region) {
+        existingKeys.add(`${sid}::${vol}::${storeId}::${medium}::${region}`);
+      }
+    }
+  }
+
+  const missingInputs = inputs.filter((item) => {
+    const vol = item.volume === null ? 'null' : String(Math.max(0, Math.floor(item.volume)));
+    const key = `${item.series_id.trim()}::${vol}::${item.store_id.trim()}::${item.medium}::${item.region}`;
+    return !existingKeys.has(key);
+  });
+
+  if (missingInputs.length === 0) {
+    return { insertedCount: 0, skippedCount: inputs.length };
+  }
+
+  const saved = await upsertAdminMangaPrices(missingInputs);
+  return {
+    insertedCount: saved.length,
+    skippedCount: inputs.length - missingInputs.length,
+  };
+}
+
+/**
+ * Ejecuta un lote rotativo de SerpApi (`batch_all`) sobre las 97 series del catálogo
+ * priorizando primero las series sin precios o con verificación más antigua (`stale_first`).
+ */
+export async function triggerAdminBatchHybridPriceSync(options?: {
+  regions?: PriceRegion[];
+  limit?: number;
+  force?: boolean;
+}): Promise<AdminSerpApiSyncResult> {
+  const supabase = await getSupabaseClient();
+  if (!supabase) {
+    throw new Error('Supabase no está configurado en el entorno.');
+  }
+
+  const { data, error } = await supabase.functions.invoke('update-manga-prices', {
+    body: {
+      mode: 'batch_all',
+      regions: options?.regions && options.regions.length > 0 ? options.regions : ['ES', 'LATAM'],
+      limit: options?.limit ?? 20,
+      force: Boolean(options?.force),
+      stale_first: true,
+    },
+  });
+
+  if (error) {
+    const msg = error.message || 'No se pudo ejecutar el lote híbrido en update-manga-prices.';
+    if (/failed to send|fetch|404|not found/i.test(msg)) {
+      throw new Error(
+        'La Edge Function "update-manga-prices" aún no está desplegada en tu proyecto de Supabase.'
+      );
+    }
+    throw new Error(msg);
+  }
+
+  const payload = (data || {}) as Partial<AdminSerpApiSyncResult> & { error?: string };
+  if (!payload.ok) {
+    throw new Error(payload.error || 'La rotación automática en batch devolvió un error.');
+  }
+
+  if (Number(payload.upsertedOffers || 0) > 0) {
+    invalidateSeriesPricesCache();
+  }
+
+  return {
+    ok: true,
+    mode: 'batch_all',
     provider: payload.provider || 'none',
     hasPriceApiKey: Boolean(payload.hasPriceApiKey),
     skipped: Boolean(payload.skipped),

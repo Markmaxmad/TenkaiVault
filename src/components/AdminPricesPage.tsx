@@ -5,6 +5,7 @@ import {
   CalendarCheck,
   Check,
   CopyPlus,
+  Database,
   Download,
   FileSpreadsheet,
   HelpCircle,
@@ -19,6 +20,10 @@ import {
   Zap,
 } from 'lucide-react';
 import { STORES_REGISTRY, findStoreDefinition } from '../data/stores';
+import {
+  buildFullCatalogBaselineCsv,
+  buildFullCatalogBaselinePayloads,
+} from '../data/editorialBaselinePrices';
 import { SeriesGroup } from '../lib/mangaSearch';
 import {
   buildGoogleSheetsTemplateCsv,
@@ -42,8 +47,10 @@ import {
   PriceMedium,
   PriceRegion,
   sanitizeHttpUrl,
+  triggerAdminBatchHybridPriceSync,
   triggerAdminSerpApiPriceSync,
   upsertAdminMangaPrices,
+  upsertMissingAdminMangaPrices,
 } from '../services/priceService';
 import { UserProfile } from '../types/manga';
 import { AuthPage } from './AuthPage';
@@ -271,6 +278,8 @@ export function AdminPricesPage({
 
   const [serpApiRegion, setSerpApiRegion] = useState<PriceRegion>('ES');
   const [serpApiSyncing, setSerpApiSyncing] = useState(false);
+  const [hybridSeeding, setHybridSeeding] = useState(false);
+  const [hybridRotating, setHybridRotating] = useState(false);
   const [showSerpApiGuide, setShowSerpApiGuide] = useState(false);
 
   const seriesById = useMemo(() => {
@@ -897,6 +906,112 @@ export function AdminPricesPage({
     }
   };
 
+  const handleSeedHybridCatalogBaseline = async () => {
+    setCsvErrors([]);
+    setGlobalBanner(null);
+    setHybridSeeding(true);
+
+    try {
+      const payloads = buildFullCatalogBaselinePayloads({
+        regions: ['ES', 'LATAM'],
+        includePacks: true,
+      });
+      const { insertedCount, skippedCount } = await upsertMissingAdminMangaPrices(payloads);
+      if (selectedSeries) {
+        await loadSeriesOffers(selectedSeries.seriesId);
+      }
+      setGlobalBanner({
+        type: 'success',
+        text:
+          insertedCount > 0
+            ? `Base híbrida poblada: ${insertedCount} ofertas iniciales añadidas para las 97 series (ES + USD). Se omitieron ${skippedCount} ya existentes para proteger tus precios verificados.`
+            : `Las 97 series ya tenían cobertura completa en Supabase (${skippedCount} filas existentes conservadas sin cambios).`,
+      });
+    } catch (err) {
+      setGlobalBanner({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo poblar la base híbrida del catálogo en Supabase.',
+      });
+    } finally {
+      setHybridSeeding(false);
+    }
+  };
+
+  const handleDownloadFullCatalogBaselineCsv = () => {
+    const csvContent = buildFullCatalogBaselineCsv({
+      regions: ['ES', 'LATAM'],
+      includePacks: true,
+    });
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'tenkaivault-catalogo-hibrido-97-series.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  const handleRotateHybridSerpApiBatch = async () => {
+    setCsvErrors([]);
+    setGlobalBanner(null);
+    setHybridRotating(true);
+
+    try {
+      const result = await triggerAdminBatchHybridPriceSync({
+        regions: ['ES', 'LATAM'],
+        limit: 20,
+        force: false,
+      });
+
+      if (selectedSeries) {
+        await loadSeriesOffers(selectedSeries.seriesId);
+      }
+
+      if (!result.hasPriceApiKey) {
+        setGlobalBanner({
+          type: result.upsertedOffers > 0 ? 'success' : 'error',
+          text:
+            result.upsertedOffers > 0
+              ? `Falta PRICE_API_KEY en Supabase Secrets (se rotaron ${result.processedMangas} fichas y se guardaron ${result.upsertedOffers} ofertas digitales de respaldo).`
+              : 'Falta añadir el secret PRICE_API_KEY (SerpApi) en Supabase → Edge Functions → Secrets.',
+        });
+        return;
+      }
+
+      if (result.skipped && result.reason === 'all_fresh') {
+        setGlobalBanner({
+          type: 'success',
+          text: 'Todas las series del catálogo ya tienen verificación reciente (< 24h). La próxima rotación automática actualizará las más antiguas.',
+        });
+        return;
+      }
+
+      const extra = result.warnings[0] ? ` (${result.warnings[0]})` : '';
+      setGlobalBanner({
+        type: result.upsertedOffers > 0 ? 'success' : 'error',
+        text:
+          result.upsertedOffers > 0
+            ? `Rotación SerpApi completada: ${result.processedMangas} búsquedas procesadas y ${result.upsertedOffers} ofertas reales actualizadas en Supabase.`
+            : `Rotación ejecutada (${result.processedMangas} búsquedas), pero SerpApi no devolvió ofertas válidas.${extra}`,
+      });
+    } catch (err) {
+      setGlobalBanner({
+        type: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'No se pudo ejecutar la rotación automática en SerpApi.',
+      });
+    } finally {
+      setHybridRotating(false);
+    }
+  };
+
   // 1. Esperando inicialización de sesión o verificación de rol
   if (!authReady || checkingAdmin) {
     return (
@@ -1315,6 +1430,65 @@ export function AdminPricesPage({
                 </p>
               </div>
             )}
+          </div>
+
+          {/* Estrategia Híbrida: Base 97 series + CSV completo + Rotación SerpApi */}
+          <div className="rounded-xl border border-sky-400/25 bg-[#0B0B14]/85 p-3.5 sm:p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Database className="h-4 w-4 text-sky-400" aria-hidden="true" />
+                <h2 className="text-xs font-bold uppercase tracking-wider text-sky-200">
+                  Estrategia Híbrida (97 series · ES + USD)
+                </h2>
+              </div>
+              <span className="text-[11px] text-[#9CA3AF]">
+                Base oficial por editorial + rotación inteligente por antigüedad
+              </span>
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={hybridSeeding || hybridRotating}
+                onClick={() => void handleSeedHybridCatalogBaseline()}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-sky-500 disabled:opacity-50"
+              >
+                {hybridSeeding ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Database className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>
+                  {hybridSeeding
+                    ? 'Poblando 97 series...'
+                    : 'Poblar base híbrida (97 series · ES + USD)'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDownloadFullCatalogBaselineCsv}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-gray-200 transition-colors hover:border-sky-400/50 hover:text-white"
+              >
+                <Download className="h-3.5 w-3.5 text-sky-300" aria-hidden="true" />
+                <span>Descargar CSV completo (97 series)</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={hybridRotating || hybridSeeding}
+                onClick={() => void handleRotateHybridSerpApiBatch()}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-violet-400/45 bg-[#7C3AED]/20 px-3.5 py-2 text-xs font-semibold text-violet-100 transition-colors hover:bg-[#7C3AED]/35 disabled:opacity-50"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 text-violet-300 ${hybridRotating ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>
+                  {hybridRotating ? 'Rotando 20 series...' : 'Rotar 20 series en SerpApi'}
+                </span>
+              </button>
+            </div>
           </div>
 
           {/* Búsqueda automática con SerpApi (Edge Function de Supabase) */}
