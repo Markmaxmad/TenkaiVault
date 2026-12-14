@@ -1,5 +1,9 @@
 import { MANGA_CATALOG } from '../src/data/mangaCatalog';
 import { MANGAS } from '../src/data/mangas.js';
+import {
+  STATIC_CATALOG_COVERS,
+  STATIC_MAL_COVERS,
+} from '../src/data/verifiedSeriesCovers';
 
 export interface ServerResolvedVolumeCover {
   coverUrl: string;
@@ -309,8 +313,14 @@ export async function getCatalogCoversPayload(): Promise<{
   }
 
   inFlightCatalogWarm = (async () => {
-    const catalogCovers: Record<number, string> = { ...(catalogCache?.catalogCovers || {}) };
-    const malCovers: Record<number, string> = { ...(catalogCache?.malCovers || {}) };
+    const catalogCovers: Record<number, string> = {
+      ...STATIC_CATALOG_COVERS,
+      ...(catalogCache?.catalogCovers || {}),
+    };
+    const malCovers: Record<number, string> = {
+      ...STATIC_MAL_COVERS,
+      ...(catalogCache?.malCovers || {}),
+    };
 
     // 1. Curated MANGAS malIds via 1 AniList query
     const uniqueMalIds = Array.from(

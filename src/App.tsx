@@ -1,21 +1,44 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, AlertTriangle, CheckCircle2, Info, X } from 'lucide-react';
-import { AdminPricesPage } from './components/AdminPricesPage';
-import { AuthPage } from './components/AuthPage';
-import {
-  CatalogFilterCategory,
-  ComparatorSection,
-} from './components/ComparatorSection';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, AlertTriangle, CheckCircle2, Info, Loader2, X } from 'lucide-react';
+import type { CatalogFilterCategory } from './components/ComparatorSection';
+import { ComparatorSection } from './components/ComparatorSection';
 import { Footer, LegalTopic } from './components/Footer';
 import { GuidesSection } from './components/GuidesSection';
 import { HeroSection } from './components/HeroSection';
-import { MangaDetailView } from './components/MangaDetailView';
-import { GuideModal, LegalModal } from './components/Modals';
 import { Navbar, NavSectionKey } from './components/Navbar';
-import { SearchResultsSection } from './components/SearchResultsSection';
 import { StatsBar } from './components/StatsBar';
-import { VaultDrawer } from './components/VaultDrawer';
 import { HowItWorksSection } from './components/HowItWorksSection';
+
+const AdminPricesPage = lazy(() =>
+  import('./components/AdminPricesPage').then((m) => ({ default: m.AdminPricesPage }))
+);
+const AuthPage = lazy(() =>
+  import('./components/AuthPage').then((m) => ({ default: m.AuthPage }))
+);
+const MangaDetailView = lazy(() =>
+  import('./components/MangaDetailView').then((m) => ({ default: m.MangaDetailView }))
+);
+const SearchResultsSection = lazy(() =>
+  import('./components/SearchResultsSection').then((m) => ({ default: m.SearchResultsSection }))
+);
+const VaultDrawer = lazy(() =>
+  import('./components/VaultDrawer').then((m) => ({ default: m.VaultDrawer }))
+);
+const GuideModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.GuideModal }))
+);
+const LegalModal = lazy(() =>
+  import('./components/Modals').then((m) => ({ default: m.LegalModal }))
+);
+
+function RouteLoadingFallback() {
+  return (
+    <div className="flex min-h-[50vh] items-center justify-center px-4 py-16 text-sm text-gray-300">
+      <Loader2 className="mr-2.5 h-5 w-5 animate-spin text-violet-400" aria-hidden="true" />
+      <span>Cargando vista...</span>
+    </div>
+  );
+}
 import { CatalogMangaItem, MANGA_CATALOG } from './data/mangaCatalog';
 import { MANGAS } from './data/mangas.js';
 import {
@@ -197,6 +220,13 @@ export function App() {
   const [stockAlertSyncIssue, setStockAlertSyncIssue] = useState<VaultSyncIssue | null>(null);
   const [vaultSyncing, setVaultSyncing] = useState(false);
   const [vaultOpen, setVaultOpen] = useState(false);
+  const [vaultMounted, setVaultMounted] = useState(false);
+
+  useEffect(() => {
+    if (vaultOpen) {
+      setVaultMounted(true);
+    }
+  }, [vaultOpen]);
 
   const [detailState, setDetailState] = useState<ActiveSeriesDetailState | null>(null);
   const routeSyncCounterRef = useRef(1);
@@ -950,39 +980,43 @@ export function App() {
 
   if (appRoute.kind === 'admin') {
     return (
-      <AdminPricesPage
-        allSeries={allSeriesGroups}
-        user={user}
-        authReady={authReady}
-        onAuthSuccess={handleAuthSuccess}
-        onBackToSite={() => {
-          setAppRoute({ kind: 'home' });
-          window.history.replaceState(null, '', '#');
-        }}
-        onUserSignedOut={() => {
-          setUser(null);
-          setSavedRecords([]);
-        }}
-      />
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <AdminPricesPage
+          allSeries={allSeriesGroups}
+          user={user}
+          authReady={authReady}
+          onAuthSuccess={handleAuthSuccess}
+          onBackToSite={() => {
+            setAppRoute({ kind: 'home' });
+            window.history.replaceState(null, '', '#');
+          }}
+          onUserSignedOut={() => {
+            setUser(null);
+            setSavedRecords([]);
+          }}
+        />
+      </Suspense>
     );
   }
 
   if (appRoute.kind === 'auth') {
     return (
-      <AuthPage
-        mode={appRoute.mode}
-        reasonMessage={authReasonMessage}
-        onModeChange={(nextMode) => {
-          setAppRoute({ kind: 'auth', mode: nextMode });
-          window.history.replaceState(null, '', `#/auth/${nextMode}`);
-        }}
-        onBack={() => {
-          setAppRoute({ kind: 'home' });
-          setAuthReasonMessage(null);
-          window.history.replaceState(null, '', '#');
-        }}
-        onAuthSuccess={handleAuthSuccess}
-      />
+      <Suspense fallback={<RouteLoadingFallback />}>
+        <AuthPage
+          mode={appRoute.mode}
+          reasonMessage={authReasonMessage}
+          onModeChange={(nextMode) => {
+            setAppRoute({ kind: 'auth', mode: nextMode });
+            window.history.replaceState(null, '', `#/auth/${nextMode}`);
+          }}
+          onBack={() => {
+            setAppRoute({ kind: 'home' });
+            setAuthReasonMessage(null);
+            window.history.replaceState(null, '', '#');
+          }}
+          onAuthSuccess={handleAuthSuccess}
+        />
+      </Suspense>
     );
   }
 
@@ -1027,72 +1061,76 @@ export function App() {
 
       <main>
         {detailState ? (
-          <MangaDetailView
-            series={detailState.series}
-            allSeries={allSeriesGroups}
-            initialEditionName={detailState.initialEditionName}
-            initialVolumeNumber={detailState.initialVolumeNumber}
-            requestedVolume={detailState.requestedVolume}
-            routeSyncId={detailState.routeSyncId}
-            cameFromResults={detailState.cameFromResults}
-            region={region}
-            onRegionChange={handleRegionChange}
-            liveCovers={liveCovers}
-            liveCatalogCovers={liveCatalogCovers}
-            savedIds={savedIds}
-            userId={user?.id || null}
-            userEmail={user?.email || null}
-            onVolumeOrEditionChange={(volNum) => {
-              if (volNum) {
-                const nextHash = `#/manga/${encodeURIComponent(
-                  detailState.series.seriesId
-                )}?tomo=${volNum}`;
-                window.history.replaceState(null, '', nextHash);
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <MangaDetailView
+              series={detailState.series}
+              allSeries={allSeriesGroups}
+              initialEditionName={detailState.initialEditionName}
+              initialVolumeNumber={detailState.initialVolumeNumber}
+              requestedVolume={detailState.requestedVolume}
+              routeSyncId={detailState.routeSyncId}
+              cameFromResults={detailState.cameFromResults}
+              region={region}
+              onRegionChange={handleRegionChange}
+              liveCovers={liveCovers}
+              liveCatalogCovers={liveCatalogCovers}
+              savedIds={savedIds}
+              userId={user?.id || null}
+              userEmail={user?.email || null}
+              onVolumeOrEditionChange={(volNum) => {
+                if (volNum) {
+                  const nextHash = `#/manga/${encodeURIComponent(
+                    detailState.series.seriesId
+                  )}?tomo=${volNum}`;
+                  window.history.replaceState(null, '', nextHash);
+                }
+              }}
+              onToggleSave={handleToggleSaveMangaItem}
+              onSelectRelatedSeries={(relSeries) =>
+                handleOpenSeriesDetail(relSeries, {
+                  initialVolumeNumber: 1,
+                  requestedVolume: null,
+                })
               }
-            }}
-            onToggleSave={handleToggleSaveMangaItem}
-            onSelectRelatedSeries={(relSeries) =>
-              handleOpenSeriesDetail(relSeries, {
-                initialVolumeNumber: 1,
-                requestedVolume: null,
-              })
-            }
-            onBackToCatalog={handleBackToCatalog}
-            onBackToResults={handleBackToResults}
-            onTrackOfferClick={handleTrackOfferClick}
-            onNotifyToast={showToast}
-          />
+              onBackToCatalog={handleBackToCatalog}
+              onBackToResults={handleBackToResults}
+              onTrackOfferClick={handleTrackOfferClick}
+              onNotifyToast={showToast}
+            />
+          </Suspense>
         ) : (
           <>
             {submittedSearch && (
-              <SearchResultsSection
-                query={submittedSearch}
-                externalSearchNonce={externalSearchNonce}
-                region={region}
-                catalog={catalogMangas}
-                seriesGroups={allSeriesGroups}
-                liveCovers={liveCovers}
-                liveCatalogCovers={liveCatalogCovers}
-                savedIds={savedIds}
-                onOpenSeriesDetail={(series, reqVol) =>
-                  handleOpenSeriesDetail(series, {
-                    initialVolumeNumber: reqVol ?? 1,
-                    requestedVolume: reqVol,
-                    cameFromResults: true,
-                  })
-                }
-                onOpenExternalDetail={(series, reqVol) =>
-                  handleOpenSeriesDetail(series, {
-                    initialVolumeNumber: reqVol ?? 1,
-                    requestedVolume: reqVol,
-                    cameFromResults: true,
-                  })
-                }
-                onToggleSaveExternalManga={handleToggleSaveExternalManga}
-                onCorrectSearch={() => setForceOpenSearchNonce((n) => n + 1)}
-                onBackToCatalog={handleBackToCatalog}
-                onTrackOfferClick={handleTrackOfferClick}
-              />
+              <Suspense fallback={<RouteLoadingFallback />}>
+                <SearchResultsSection
+                  query={submittedSearch}
+                  externalSearchNonce={externalSearchNonce}
+                  region={region}
+                  catalog={catalogMangas}
+                  seriesGroups={allSeriesGroups}
+                  liveCovers={liveCovers}
+                  liveCatalogCovers={liveCatalogCovers}
+                  savedIds={savedIds}
+                  onOpenSeriesDetail={(series, reqVol) =>
+                    handleOpenSeriesDetail(series, {
+                      initialVolumeNumber: reqVol ?? 1,
+                      requestedVolume: reqVol,
+                      cameFromResults: true,
+                    })
+                  }
+                  onOpenExternalDetail={(series, reqVol) =>
+                    handleOpenSeriesDetail(series, {
+                      initialVolumeNumber: reqVol ?? 1,
+                      requestedVolume: reqVol,
+                      cameFromResults: true,
+                    })
+                  }
+                  onToggleSaveExternalManga={handleToggleSaveExternalManga}
+                  onCorrectSearch={() => setForceOpenSearchNonce((n) => n + 1)}
+                  onBackToCatalog={handleBackToCatalog}
+                  onTrackOfferClick={handleTrackOfferClick}
+                />
+              </Suspense>
             )}
 
             <HeroSection
@@ -1150,73 +1188,85 @@ export function App() {
         onNotifyToast={showToast}
       />
 
-      <VaultDrawer
-        open={vaultOpen}
-        onClose={() => setVaultOpen(false)}
-        user={user}
-        onLogout={handleLogout}
-        savedRecords={savedRecords}
-        stockAlerts={stockAlerts}
-        syncIssue={vaultSyncIssue}
-        stockAlertSyncIssue={stockAlertSyncIssue}
-        isSyncing={vaultSyncing}
-        onRetrySync={() => refreshVaultForUser(user)}
-        liveCovers={liveCovers}
-        liveCatalogCovers={liveCatalogCovers}
-        region={region}
-        onSelectManga={(manga) => {
-          setVaultOpen(false);
-          handleSelectMangaItem(manga);
-        }}
-        onSelectCatalogManga={(item, volNum) => {
-          setVaultOpen(false);
-          handleSelectCatalogManga(item, volNum ?? 1);
-        }}
-        onSearchSavedTitle={(title) => {
-          setVaultOpen(false);
-          handleSubmitSearch(title);
-        }}
-        onRemoveSaved={handleRemoveSaved}
-        onRemoveStockAlert={async (alert) => {
-          await removeStockAlert({
-            mangaId: alert.manga_id,
-            region: alert.region,
-            email: alert.email,
-          });
-          setStockAlerts((prev) =>
-            prev.filter(
-              (item) => !(item.manga_id === alert.manga_id && item.region === alert.region)
-            )
-          );
-          showToast({ message: 'Alerta de stock cancelada.', tone: 'info' });
-        }}
-      />
+      {vaultMounted && (
+        <Suspense fallback={null}>
+          <VaultDrawer
+            open={vaultOpen}
+            onClose={() => setVaultOpen(false)}
+            user={user}
+            onLogout={handleLogout}
+            savedRecords={savedRecords}
+            stockAlerts={stockAlerts}
+            syncIssue={vaultSyncIssue}
+            stockAlertSyncIssue={stockAlertSyncIssue}
+            isSyncing={vaultSyncing}
+            onRetrySync={() => refreshVaultForUser(user)}
+            liveCovers={liveCovers}
+            liveCatalogCovers={liveCatalogCovers}
+            region={region}
+            onSelectManga={(manga) => {
+              setVaultOpen(false);
+              handleSelectMangaItem(manga);
+            }}
+            onSelectCatalogManga={(item, volNum) => {
+              setVaultOpen(false);
+              handleSelectCatalogManga(item, volNum ?? 1);
+            }}
+            onSearchSavedTitle={(title) => {
+              setVaultOpen(false);
+              handleSubmitSearch(title);
+            }}
+            onRemoveSaved={handleRemoveSaved}
+            onRemoveStockAlert={async (alert) => {
+              await removeStockAlert({
+                mangaId: alert.manga_id,
+                region: alert.region,
+                email: alert.email,
+              });
+              setStockAlerts((prev) =>
+                prev.filter(
+                  (item) => !(item.manga_id === alert.manga_id && item.region === alert.region)
+                )
+              );
+              showToast({ message: 'Alerta de stock cancelada.', tone: 'info' });
+            }}
+          />
+        </Suspense>
+      )}
 
-      <GuideModal
-        guide={activeGuide}
-        onClose={() => setActiveGuide(null)}
-        onExploreGenre={(genre) => {
-          const map: Record<string, CatalogFilterCategory> = {
-            Todos: 'Todos',
-            Shonen: 'Shōnen',
-            Deportes: 'Deportes',
-            'Comedia romántica': 'Comedia Romántica',
-            Seinen: 'Seinen',
-            Shōjo: 'Shōjo',
-            'Acción / Fantasía': 'Acción / Fantasía',
-          };
-          setActiveCategory(map[genre] || 'Todos');
-          setDetailState(null);
-          setSubmittedSearch('');
-          window.setTimeout(() => {
-            document
-              .getElementById('comparativas')
-              ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          }, 80);
-        }}
-      />
+      {activeGuide && (
+        <Suspense fallback={null}>
+          <GuideModal
+            guide={activeGuide}
+            onClose={() => setActiveGuide(null)}
+            onExploreGenre={(genre) => {
+              const map: Record<string, CatalogFilterCategory> = {
+                Todos: 'Todos',
+                Shonen: 'Shōnen',
+                Deportes: 'Deportes',
+                'Comedia romántica': 'Comedia Romántica',
+                Seinen: 'Seinen',
+                Shōjo: 'Shōjo',
+                'Acción / Fantasía': 'Acción / Fantasía',
+              };
+              setActiveCategory(map[genre] || 'Todos');
+              setDetailState(null);
+              setSubmittedSearch('');
+              window.setTimeout(() => {
+                document
+                  .getElementById('comparativas')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }, 80);
+            }}
+          />
+        </Suspense>
+      )}
 
-      <LegalModal topic={legalTopic} onClose={() => setLegalTopic(null)} />
+      {legalTopic && (
+        <Suspense fallback={null}>
+          <LegalModal topic={legalTopic} onClose={() => setLegalTopic(null)} />
+        </Suspense>
+      )}
 
       {toastState && (
         <div
