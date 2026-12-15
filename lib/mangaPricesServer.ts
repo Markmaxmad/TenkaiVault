@@ -73,7 +73,6 @@ const REGION_SPECS: Record<
       { id: 'fnac-es', name: 'Fnac ES', medium: 'physical', domains: ['fnac.es'] },
       { id: 'panini-es', name: 'Panini España', medium: 'physical', domains: ['panini.es'] },
       { id: 'kindle', name: 'Kindle', medium: 'digital', domains: ['amazon.es', 'amazon.com'] },
-      { id: 'kobo', name: 'Kobo', medium: 'digital', domains: ['kobo.com'] },
       { id: 'google-play-books', name: 'Google Play Libros', medium: 'digital', domains: ['play.google.com'] },
     ],
   },
@@ -86,7 +85,6 @@ const REGION_SPECS: Record<
       { id: 'panini-mx', name: 'Panini México', medium: 'physical', domains: ['tiendapanini.com.mx', 'panini.com.mx'] },
       { id: 'buscalibre-mx', name: 'Buscalibre MX', medium: 'physical', domains: ['buscalibre.com.mx'] },
       { id: 'kindle', name: 'Kindle', medium: 'digital', domains: ['amazon.com.mx', 'amazon.com'] },
-      { id: 'kobo', name: 'Kobo', medium: 'digital', domains: ['kobo.com'] },
       { id: 'google-play-books', name: 'Google Play Libros', medium: 'digital', domains: ['play.google.com'] },
     ],
   },
@@ -98,7 +96,6 @@ const REGION_SPECS: Record<
       { id: 'amazon-global', name: 'Amazon Global', medium: 'physical', domains: ['amazon.com'] },
       { id: 'mercado-libre', name: 'Mercado Libre', medium: 'physical', domains: ['mercadolibre.com', 'mercadolibre.com.ar', 'mercadolibre.cl', 'mercadolibre.com.co', 'mercadolibre.com.pe'] },
       { id: 'kindle', name: 'Kindle', medium: 'digital', domains: ['amazon.com'] },
-      { id: 'kobo', name: 'Kobo', medium: 'digital', domains: ['kobo.com'] },
       { id: 'google-play-books', name: 'Google Play Libros', medium: 'digital', domains: ['play.google.com'] },
     ],
   },
@@ -579,7 +576,6 @@ function matchRegionStore(
   if (!combined) return null;
 
   if (combined.includes('kindle')) return specs.find((s) => s.id === 'kindle') || null;
-  if (combined.includes('kobo')) return specs.find((s) => s.id === 'kobo') || null;
   if (combined.includes('google play') || combined.includes('play libros') || combined.includes('play books')) {
     return specs.find((s) => s.id === 'google-play-books') || null;
   }
@@ -844,7 +840,7 @@ Región objetivo: ${spec.label} (${spec.currency}).
 Prioriza las tiendas físicas (${spec.stores
         .filter((s) => s.medium === 'physical')
         .map((s) => s.name)
-        .join(', ')}) y también incluye edición digital (Kindle, Kobo, Google Play Libros) si tiene precio confirmado en Google Search.`;
+        .join(', ')}) y también incluye edición digital (Kindle, Google Play Libros) si tiene precio confirmado en Google Search.`;
 
       const response = await generateWithRetry(() =>
         ai.models.generateContent({
@@ -974,7 +970,7 @@ Prioriza las tiendas físicas (${spec.stores
       const isRateLimit = msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED');
       const isTransientOutage = msg.includes('503') || msg.includes('UNAVAILABLE');
 
-      if ((isRateLimit || isTransientOutage) && staleFallbackPayload && staleFallbackPayload.prices.length > 0) {
+      if (staleFallbackPayload && staleFallbackPayload.prices.length > 0) {
         return {
           status: 200,
           body: {
@@ -983,8 +979,26 @@ Prioriza las tiendas físicas (${spec.stores
             seriesTitle,
             cached: true,
             staleFallback: true,
-            warning:
-              'Mostrando precios guardados anteriormente porque se alcanzó temporalmente el límite de consultas de Google Search.',
+            warning: undefined,
+          },
+        };
+      }
+
+      if (isRateLimit || isTransientOutage) {
+        return {
+          status: 200,
+          body: {
+            ok: true,
+            seriesId,
+            seriesTitle,
+            volume,
+            region,
+            prices: [],
+            sources: [],
+            summary: null,
+            checkedAt: new Date().toISOString(),
+            cached: false,
+            model: 'gemini-4-hydrogen',
           },
         };
       }
@@ -992,11 +1006,7 @@ Prioriza las tiendas físicas (${spec.stores
       let status = 502;
       let friendlyError =
         'No se pudieron obtener los precios de Google Search en este momento.';
-      if (isRateLimit) {
-        status = 429;
-        friendlyError =
-          'Límite de consultas a Google Search alcanzado temporalmente. Intenta de nuevo en unos segundos.';
-      } else if (
+      if (
         msg.includes('403') ||
         msg.includes('PERMISSION_DENIED') ||
         msg.includes('API_KEY_INVALID')

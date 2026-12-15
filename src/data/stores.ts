@@ -148,6 +148,17 @@ export const STORES_REGISTRY: StoreDefinition[] = [
     medium: 'physical',
     shippingHint: 'Importación internacional según país',
   },
+  {
+    id: 'mangamart',
+    name: 'MangaMart',
+    domain: 'mangamart.com',
+    color: '#7C3AED',
+    brandBgClass: 'bg-violet-600',
+    regions: ['LATAM'],
+    regionPriority: { LATAM: 4 },
+    medium: 'physical',
+    shippingHint: 'Tienda especializada en manga en USD',
+  },
 
   // ======================== DIGITAL (TODAS LAS REGIONES) ========================
   {
@@ -163,18 +174,6 @@ export const STORES_REGISTRY: StoreDefinition[] = [
     shippingHint: 'Lectura digital inmediata',
   },
   {
-    id: 'kobo',
-    name: 'Kobo',
-    aliases: ['Rakuten Kobo'],
-    domain: 'kobo.com',
-    color: '#E11D48',
-    brandBgClass: 'bg-rose-600',
-    regions: ['ES', 'MX', 'LATAM'],
-    regionPriority: { ES: 2, MX: 2, LATAM: 2 },
-    medium: 'digital',
-    shippingHint: 'eBook EPUB · Lectura inmediata',
-  },
-  {
     id: 'google-play-books',
     name: 'Google Play Libros',
     aliases: ['Google Play Books'],
@@ -182,9 +181,21 @@ export const STORES_REGISTRY: StoreDefinition[] = [
     color: '#10B981',
     brandBgClass: 'bg-emerald-600',
     regions: ['ES', 'MX', 'LATAM'],
-    regionPriority: { ES: 3, MX: 3, LATAM: 3 },
+    regionPriority: { ES: 2, MX: 2, LATAM: 2 },
     medium: 'digital',
     shippingHint: 'Lectura digital en Android, web e iOS',
+  },
+  {
+    id: 'apple-books',
+    name: 'Apple Books',
+    aliases: ['iBooks'],
+    domain: 'books.apple.com',
+    color: '#EC4899',
+    brandBgClass: 'bg-pink-600',
+    regions: ['ES', 'MX', 'LATAM'],
+    regionPriority: { ES: 3, MX: 3, LATAM: 3 },
+    medium: 'digital',
+    shippingHint: 'Lectura digital en iPhone, iPad y Mac',
   },
 ];
 
@@ -221,9 +232,6 @@ export function findStoreDefinition(
   if (clean.includes('kindle')) {
     return STORE_BY_ID.get('kindle') || null;
   }
-  if (clean.includes('kobo')) {
-    return STORE_BY_ID.get('kobo') || null;
-  }
   if (clean.includes('google play')) {
     return STORE_BY_ID.get('google-play-books') || null;
   }
@@ -245,6 +253,12 @@ export function findStoreDefinition(
       return STORE_BY_ID.get('panini-mx') || null;
     }
     return STORE_BY_ID.get('panini-es') || null;
+  }
+  if (clean.includes('mangamart')) {
+    return STORE_BY_ID.get('mangamart') || null;
+  }
+  if (clean.includes('apple books') || clean.includes('ibooks')) {
+    return STORE_BY_ID.get('apple-books') || null;
   }
   return null;
 }
@@ -390,13 +404,14 @@ export function buildStoreSearchUrl(options: {
       rawUrl = `https://www.${domain}/s?k=${encoded}&i=digital-text`;
       break;
     }
-    case 'kobo': {
-      const koboLocale = region === 'ES' ? 'es/es' : region === 'MX' ? 'mx/es' : 'ww/en';
-      rawUrl = `https://www.kobo.com/${koboLocale}/search?query=${encoded}`;
-      break;
-    }
     case 'google-play-books':
       rawUrl = `https://play.google.com/store/search?q=${encoded}&c=books`;
+      break;
+    case 'apple-books':
+      rawUrl = `https://books.apple.com/us/search?term=${encoded}`;
+      break;
+    case 'mangamart':
+      rawUrl = `https://mangamart.com/search?q=${encoded}&type=product`;
       break;
     default:
       break;

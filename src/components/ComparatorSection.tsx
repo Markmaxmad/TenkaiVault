@@ -315,7 +315,7 @@ function CatalogMangaCard({
   }, [selectedVol, cleanTitle, batchCoverUrl, item.id]);
 
   useEffect(() => {
-    if (!isVisible || !isSupabaseConfigured) return;
+    if (!isVisible) return;
     const controller = new AbortController();
 
     fetchLiveMangaPrices({
@@ -328,11 +328,11 @@ function CatalogMangaCard({
       .then((res) => {
         if (!controller.signal.aborted) {
           const filtered = res.prices.filter(
-            (p) => !p.is_google_fallback && !p.store_name.toLowerCase().includes('google play')
+            (p) => !p.is_google_fallback && p.medium === 'physical'
           );
           setLivePrices({
             prices: filtered,
-            source: filtered.length > 0 ? 'supabase' : 'none',
+            source: filtered.length > 0 ? res.source : 'none',
           });
         }
       })

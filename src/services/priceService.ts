@@ -5,6 +5,7 @@ import {
   getStoresForRegion,
   StoreMedium,
 } from '../data/stores';
+import verifiedLiveDataset from '../data/verifiedLivePrices.json';
 import { RegionCode } from '../types/manga';
 
 export type PriceMedium = 'physical' | 'digital';
@@ -100,6 +101,119 @@ interface CachedSupabaseBucket {
 
 const supabasePricesBySeriesId = new Map<string, CachedSupabaseBucket>();
 const inFlightSeriesBatches = new Map<string, Promise<Record<string, MangaPriceRecord[]>>>();
+
+interface CompactVerifiedDatasetOffer {
+  s: string;
+  cid: number;
+  v: number | null;
+  st: string;
+  m: 'p' | 'd';
+  r: PriceRegion;
+  p: number;
+  pp: number | null;
+  c: string;
+  ok: boolean;
+  u: string;
+  at: string;
+}
+
+let cachedVerifiedRecordsByKey: Map<string, MangaPriceRecord[]> | null = null;
+
+function getVerifiedLiveIndex(): Map<string, MangaPriceRecord[]> {
+  if (cachedVerifiedRecordsByKey) return cachedVerifiedRecordsByKey;
+
+  const index = new Map<string, MangaPriceRecord[]>();
+  const rawOffers = Array.isArray((verifiedLiveDataset as { offers?: unknown[] })?.offers)
+    ? ((verifiedLiveDataset as { offers: CompactVerifiedDatasetOffer[] }).offers)
+    : [];
+
+  const pushKey = (key: string, record: MangaPriceRecord) => {
+    if (!key) return;
+    const list = index.get(key);
+    if (list) {
+      list.push(record);
+    } else {
+      index.set(key, [record]);
+    }
+  };
+
+  for (const offer of rawOffers) {
+    if (!offer || typeof offer.p !== 'number' || !Number.isFinite(offer.p) || offer.p <= 0) {
+      continue;
+    }
+    const medium: PriceMedium = offer.m === 'd' ? 'digital' : 'physical';
+    const region: PriceRegion =
+      offer.r === 'ES' || offer.r === 'MX' || offer.r === 'LATAM' ? offer.r : 'LATAM';
+    const matchedStore = findStoreDefinition(offer.st, region);
+    const storeName = matchedStore?.name || offer.st;
+    const safeUrl = sanitizeHttpUrl(offer.u);
+    const verifiedAt = offer.at || new Date().toISOString();
+
+    const record: MangaPriceRecord = {
+      id: `verified-${offer.s}-${offer.v ?? 'all'}-${offer.st}-${medium}-${region}`,
+      series_id: offer.s,
+      series_title: null,
+      volume: offer.v ?? null,
+      store_id: offer.st,
+      medium,
+      region,
+      price: offer.p,
+      currency: (offer.c || 'USD').toUpperCase(),
+      shipping_cost: null,
+      in_stock: typeof offer.ok === 'boolean' ? offer.ok : null,
+      product_url: safeUrl || undefined,
+      verified_at: verifiedAt,
+      updated_by: `live-store-sync:${offer.st}`,
+      previous_price: typeof offer.pp === 'number' && offer.pp > offer.p ? offer.pp : null,
+      manga_id: offer.v !== null ? `${offer.s}-${offer.v}` : offer.s,
+      manga_slug: offer.s,
+      volume_number: offer.v ?? null,
+      store_name: storeName,
+      buy_url: safeUrl,
+      current_price: offer.p,
+      last_updated: verifiedAt,
+      updated_at: verifiedAt,
+      is_google_fallback: false,
+    };
+
+    pushKey(offer.s, record);
+    if (typeof offer.cid === 'number' && offer.cid > 0) {
+      pushKey(`catalog-${offer.cid}`, record);
+      pushKey(String(offer.cid), record);
+    }
+  }
+
+  for (const [k, rows] of index.entries()) {
+    index.set(k, sortRecordsByTotalAsc(rows));
+  }
+
+  cachedVerifiedRecordsByKey = index;
+  return index;
+}
+
+function mergeWithVerifiedCatalogPrices(
+  seriesId: string,
+  primaryRows: MangaPriceRecord[]
+): MangaPriceRecord[] {
+  const verifiedRows = getVerifiedLiveIndex().get(seriesId) || [];
+  if (verifiedRows.length === 0) return primaryRows;
+  if (primaryRows.length === 0) return verifiedRows;
+
+  const seenKeys = new Set(
+    primaryRows.map(
+      (r) => `${r.store_id.toLowerCase()}::${r.volume ?? 'null'}::${r.medium}::${r.region}`
+    )
+  );
+  const merged = [...primaryRows];
+  for (const vRow of verifiedRows) {
+    const sig = `${vRow.store_id.toLowerCase()}::${vRow.volume ?? 'null'}::${vRow.medium}::${vRow.region}`;
+    if (!seenKeys.has(sig)) {
+      seenKeys.add(sig);
+      merged.push(vRow);
+    }
+  }
+  return sortRecordsByTotalAsc(merged);
+}
 
 export function getSeriesTitleSlug(seriesTitle: string): string {
   return (seriesTitle || '')
@@ -412,12 +526,17 @@ export async function fetchMangaPricesBySeriesIds(
     if (isSeriesBucketFresh(sid)) {
       result[sid] = supabasePricesBySeriesId.get(sid)?.rows || [];
     } else {
-      result[sid] = [];
+      result[sid] = mergeWithVerifiedCatalogPrices(sid, []);
       missingIds.push(sid);
     }
   }
 
   if (!isSupabaseConfigured || !supabaseConfig.url || missingIds.length === 0) {
+    for (const sid of missingIds) {
+      const merged = mergeWithVerifiedCatalogPrices(sid, []);
+      supabasePricesBySeriesId.set(sid, { rows: merged, fetchedAt: Date.now() });
+      result[sid] = merged;
+    }
     return result;
   }
 
@@ -476,7 +595,9 @@ export async function fetchMangaPricesBySeriesIds(
   });
 
   for (const sid of missingIds) {
-    result[sid] = fetched[sid] || [];
+    const merged = mergeWithVerifiedCatalogPrices(sid, fetched[sid] || []);
+    supabasePricesBySeriesId.set(sid, { rows: merged, fetchedAt: Date.now() });
+    result[sid] = merged;
   }
   return result;
 }
@@ -544,7 +665,7 @@ export async function fetchLiveMangaPrices(options: {
     )
   );
 
-  if (!isSupabaseConfigured || candidateSeriesIds.length === 0) {
+  if (candidateSeriesIds.length === 0) {
     return { prices: [], source: 'none' };
   }
 
@@ -566,7 +687,7 @@ export async function fetchLiveMangaPrices(options: {
     : volumeMatched;
 
   if (regionalMatched.length > 0) {
-    return { prices: regionalMatched, source: 'supabase' };
+    return { prices: regionalMatched, source: isSupabaseConfigured ? 'supabase' : 'ecommerce-isbn' };
   }
 
   return { prices: [], source: 'none' };
@@ -945,9 +1066,17 @@ export async function fetchGroundedMangaPrices(options: {
             return {
               ...staleLocalFallback,
               staleFallback: true,
-              warning:
-                data?.error ||
-                'Mostrando los últimos precios guardados mientras se restablece el límite de consultas.',
+              warning: null,
+            };
+          }
+          if (res.status === 429 || (data?.error && /l[ií]mite|cuota|Google Search/i.test(data.error))) {
+            return {
+              ok: true,
+              prices: [],
+              sources: [],
+              summary: null,
+              checkedAt: data?.checkedAt || new Date().toISOString(),
+              cached: false,
             };
           }
           return {
@@ -957,7 +1086,7 @@ export async function fetchGroundedMangaPrices(options: {
             summary: null,
             checkedAt: data?.checkedAt || new Date().toISOString(),
             cached: false,
-            error: data?.error || 'No se pudieron consultar precios en Google Search en este momento.',
+            error: data?.error || 'No se pudieron consultar precios en este momento.',
           };
         }
 

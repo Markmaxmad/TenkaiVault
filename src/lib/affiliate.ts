@@ -11,9 +11,21 @@ import { RegionCode } from '../types/manga';
  * - `mercadoLibreParam`: parámetro de afiliado de Mercado Libre (ej. "matt_tool=...&matt_word=...")
  */
 export const AFFILIATE_SETTINGS = {
+  /** Amazon Global / Kindle USD (Amazon Associates): ej. "mi-tag-20" */
   amazonTag: '',
+  /** Buscalibre USD (Post Affiliate Pro): ej. "a_aid=tu_id" o solo "tu_id" */
   buscalibreParam: '',
+  /** Mercado Libre: ej. "matt_tool=...&matt_word=..." */
   mercadoLibreParam: '',
+  /** Apple Books USD (Apple Services Performance Partners / Partnerize): tu token `at` */
+  appleBooksToken: '',
+  /** Campaña opcional `ct` para Apple Books (ej. "tenkaivault") */
+  appleBooksCampaign: '',
+  /** Google Play Libros USD (Partnerize): tu `camref` para enlace directo o parámetro personalizado */
+  googlePlayCamref: '',
+  googlePlayParam: '',
+  /** MangaMart USD (acuerdo directo con creador): parámetro opcional `ref=...` o código */
+  mangaMartParam: '',
 };
 
 /**
@@ -103,11 +115,18 @@ function inferStoreIdFromUrl(parsed: URL): string {
   if (host.includes('buscalibre.com.mx')) return 'buscalibre-mx';
   if (host.includes('buscalibre.')) return 'buscalibre';
   if (host.includes('casadellibro.')) return 'casa-del-libro';
-  if (host.includes('kobo.')) return 'kobo';
+  if (host.includes('books.apple.com')) return 'apple-books';
+  if (host.includes('play.google.com')) return 'google-play-books';
+  if (host.includes('mangamart.')) return 'mangamart';
   return '';
 }
 
-function resolveRawParamForStore(storeOrId: string): string {
+interface StoreAffiliateDirective {
+  rawParam: string;
+  linkTemplate: string;
+}
+
+function resolveDirectiveForStore(storeOrId: string): StoreAffiliateDirective {
   const cleanStore = (storeOrId || '').trim().toLowerCase();
   const env = getEnvSafe();
 
@@ -121,7 +140,10 @@ function resolveRawParamForStore(storeOrId: string): string {
   ) {
     const centralTag = AFFILIATE_SETTINGS.amazonTag.trim().replace(/^[?&]+/, '');
     if (centralTag) {
-      return centralTag.includes('=') ? centralTag : `tag=${centralTag}`;
+      return {
+        rawParam: centralTag.includes('=') ? centralTag : `tag=${centralTag}`,
+        linkTemplate: '',
+      };
     }
 
     const envTag =
@@ -131,7 +153,7 @@ function resolveRawParamForStore(storeOrId: string): string {
         readCleanEnvTag(env.VITE_AMAZON_GLOBAL_TAG)) ||
       readCleanEnvTag(env.VITE_AMAZON_TAG) ||
       '';
-    return envTag ? `tag=${envTag}` : '';
+    return { rawParam: envTag ? `tag=${envTag}` : '', linkTemplate: '' };
   }
 
   if (
@@ -141,10 +163,16 @@ function resolveRawParamForStore(storeOrId: string): string {
   ) {
     const centralParam = AFFILIATE_SETTINGS.buscalibreParam.trim().replace(/^[?&]+/, '');
     if (centralParam) {
-      return centralParam.includes('=') ? centralParam : `a_aid=${centralParam}`;
+      return {
+        rawParam: centralParam.includes('=') ? centralParam : `a_aid=${centralParam}`,
+        linkTemplate: '',
+      };
     }
     const envTag = readCleanEnvTag(env.VITE_BUSCALIBRE_TAG);
-    return envTag ? `a_aid=${envTag}` : '';
+    return {
+      rawParam: envTag ? (envTag.includes('=') ? envTag : `a_aid=${envTag}`) : '',
+      linkTemplate: '',
+    };
   }
 
   if (
@@ -154,26 +182,77 @@ function resolveRawParamForStore(storeOrId: string): string {
   ) {
     const centralParam = AFFILIATE_SETTINGS.mercadoLibreParam.trim().replace(/^[?&]+/, '');
     if (centralParam) {
-      return centralParam.includes('=') ? centralParam : `ref=${centralParam}`;
+      return {
+        rawParam: centralParam.includes('=') ? centralParam : `ref=${centralParam}`,
+        linkTemplate: '',
+      };
     }
     const envTag = readCleanEnvTag(env.VITE_MERCADOLIBRE_TAG);
-    return envTag ? `ref=${envTag}` : '';
+    return {
+      rawParam: envTag ? (envTag.includes('=') ? envTag : `ref=${envTag}`) : '',
+      linkTemplate: '',
+    };
+  }
+
+  if (cleanStore === 'apple-books' || cleanStore.includes('apple books') || cleanStore === 'ibooks') {
+    const token =
+      AFFILIATE_SETTINGS.appleBooksToken.trim() || readCleanEnvTag(env.VITE_APPLE_BOOKS_TOKEN);
+    const campaign =
+      AFFILIATE_SETTINGS.appleBooksCampaign.trim() || readCleanEnvTag(env.VITE_APPLE_BOOKS_CT);
+    if (!token) return { rawParam: '', linkTemplate: '' };
+    const cleanToken = token.replace(/^[?&]+/, '').replace(/^at=/i, '');
+    const params = new URLSearchParams();
+    params.set('at', cleanToken);
+    if (campaign) {
+      params.set('ct', campaign.replace(/^[?&]+/, '').replace(/^ct=/i, '').slice(0, 40));
+    }
+    return { rawParam: params.toString(), linkTemplate: '' };
+  }
+
+  if (
+    cleanStore === 'google-play-books' ||
+    cleanStore.includes('google play')
+  ) {
+    const camref =
+      AFFILIATE_SETTINGS.googlePlayCamref.trim() || readCleanEnvTag(env.VITE_GOOGLE_PLAY_CAMREF);
+    const customParam =
+      AFFILIATE_SETTINGS.googlePlayParam.trim().replace(/^[?&]+/, '') ||
+      readCleanEnvTag(env.VITE_GOOGLE_PLAY_TAG);
+    const linkTemplate = camref
+      ? `https://prf.hn/click/camref:${encodeURIComponent(camref)}/destination:{url}`
+      : '';
+    return {
+      rawParam: customParam
+        ? customParam.includes('=')
+          ? customParam
+          : `clickref=${customParam}`
+        : '',
+      linkTemplate,
+    };
+  }
+
+  if (cleanStore === 'mangamart') {
+    const param =
+      AFFILIATE_SETTINGS.mangaMartParam.trim().replace(/^[?&]+/, '') ||
+      readCleanEnvTag(env.VITE_MANGAMART_TAG);
+    return {
+      rawParam: param ? (param.includes('=') ? param : `ref=${param}`) : '',
+      linkTemplate: '',
+    };
   }
 
   if (cleanStore === 'casa-del-libro') {
     const envTag = readCleanEnvTag(env.VITE_CASA_DEL_LIBRO_TAG);
-    return envTag ? `utm_source=${envTag}` : '';
+    return { rawParam: envTag ? `utm_source=${envTag}` : '', linkTemplate: '' };
   }
 
-  if (cleanStore === 'kobo') {
-    const envTag = readCleanEnvTag(env.VITE_KOBO_TAG);
-    return envTag ? `affiliate=${envTag}` : '';
-  }
-
-  return '';
+  return { rawParam: '', linkTemplate: '' };
 }
 
-function appendAffiliateRawParam(baseUrl: string, rawParam: string): { url: string; applied: boolean } {
+function appendAffiliateDirective(
+  baseUrl: string,
+  directive: StoreAffiliateDirective
+): { url: string; applied: boolean } {
   const trimmedUrl = (baseUrl || '').trim();
   if (!trimmedUrl) return { url: '', applied: false };
 
@@ -195,57 +274,44 @@ function appendAffiliateRawParam(baseUrl: string, rawParam: string): { url: stri
     }
   }
 
-  if (!rawParam) {
-    return {
-      url: parsed ? parsed.toString() : trimmedUrl,
-      applied: false,
-    };
-  }
+  let workingUrl = parsed ? parsed.toString() : trimmedUrl;
+  let applied = false;
 
-  if (parsed) {
-    const extraParams = new URLSearchParams(rawParam);
-    let applied = false;
-    extraParams.forEach((value, key) => {
-      const cleanKey = key.trim();
-      if (cleanKey) {
-        parsed!.searchParams.set(cleanKey, value);
-        applied = true;
-      }
-    });
-    if (applied) {
-      return { url: parsed.toString(), applied: true };
+  if (directive.rawParam) {
+    if (parsed) {
+      const extraParams = new URLSearchParams(directive.rawParam);
+      extraParams.forEach((value, key) => {
+        const cleanKey = key.trim();
+        if (cleanKey) {
+          parsed!.searchParams.set(cleanKey, value);
+          applied = true;
+        }
+      });
+      workingUrl = parsed.toString();
+    } else {
+      const [beforeHash, hashPart] = workingUrl.split('#');
+      const separator = beforeHash.includes('?') ? '&' : '?';
+      const joined = `${beforeHash}${separator}${directive.rawParam}`;
+      workingUrl = hashPart !== undefined ? `${joined}#${hashPart}` : joined;
+      applied = true;
     }
   }
 
-  const [beforeHash, hashPart] = trimmedUrl.split('#');
-  const separator = beforeHash.includes('?') ? '&' : '?';
-  const joined = `${beforeHash}${separator}${rawParam}`;
-  return {
-    url: hashPart !== undefined ? `${joined}#${hashPart}` : joined,
-    applied: true,
-  };
+  if (directive.linkTemplate && directive.linkTemplate.includes('{url}')) {
+    workingUrl = directive.linkTemplate.replace('{url}', encodeURIComponent(workingUrl));
+    applied = true;
+  }
+
+  return { url: workingUrl, applied };
 }
 
 /**
  * Función auxiliar principal para construir enlaces de afiliado limpios.
- * Toma cualquier URL (directa o de búsqueda), detecta si ya tiene `?` o no,
- * y añade automáticamente el parámetro de afiliado de `AFFILIATE_SETTINGS`.
+ * Toma cualquier URL (directa o de búsqueda), detecta la tienda y añade
+ * automáticamente el parámetro o wrapper de afiliado configurado.
  */
 export function buildAffiliateUrl(baseUrl: string, store: StoreKey | string): string {
-  const trimmedUrl = (baseUrl || '').trim();
-  if (!trimmedUrl) return '';
-
-  let effectiveStore = (store || '').trim().toLowerCase();
-  if (!effectiveStore) {
-    try {
-      effectiveStore = inferStoreIdFromUrl(new URL(trimmedUrl));
-    } catch {
-      effectiveStore = '';
-    }
-  }
-
-  const rawParam = resolveRawParamForStore(effectiveStore);
-  return appendAffiliateRawParam(trimmedUrl, rawParam).url;
+  return applyAffiliateParams(baseUrl, store).url;
 }
 
 /**
@@ -286,8 +352,10 @@ export function applyAffiliateParams(
     }
   }
 
-  const rawParam = effectiveStore ? resolveRawParamForStore(effectiveStore) : '';
-  const { url, applied } = appendAffiliateRawParam(rawUrl, rawParam);
+  const directive = effectiveStore
+    ? resolveDirectiveForStore(effectiveStore)
+    : { rawParam: '', linkTemplate: '' };
+  const { url, applied } = appendAffiliateDirective(rawUrl, directive);
   return {
     url,
     isAffiliate: applied,

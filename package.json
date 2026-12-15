@@ -9,6 +9,8 @@
     "start": "node server.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
+    "sync:prices": "tsx scripts/load-current-prices.ts",
+    "sync:amazon": "tsx scripts/load-current-prices.ts --amazon-only",
     "lint": "tsc --noEmit"
   },
   "dependencies": {

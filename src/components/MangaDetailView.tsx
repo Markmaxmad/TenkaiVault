@@ -254,8 +254,6 @@ export function MangaDetailView({
   const [groundedSources, setGroundedSources] = useState<GroundedPriceSource[]>([]);
   const [groundedSummary, setGroundedSummary] = useState<string | null>(null);
   const [groundedLoading, setGroundedLoading] = useState(false);
-  const [groundedError, setGroundedError] = useState<string | null>(null);
-  const [groundedWarning, setGroundedWarning] = useState<string | null>(null);
   const [groundedRefreshNonce, setGroundedRefreshNonce] = useState(0);
   const [ecommercePrices, setEcommercePrices] = useState<MangaPriceRecord[]>([]);
   const [ecommerceLoading, setEcommerceLoading] = useState(false);
@@ -766,7 +764,7 @@ export function MangaDetailView({
 
   const hasBaselineRegionalPrices = useMemo(() => {
     const dbHasRegion = supabaseVolumePrices.some(
-      (r) => r.region === region && r.medium === 'physical' && r.price > 0
+      (r) => r.region === region && r.price > 0
     );
     const ecommerceHasRegion = ecommercePrices.some(
       (r) => r.region === region && r.medium === 'physical' && r.price > 0
@@ -824,7 +822,6 @@ export function MangaDetailView({
       setGroundedPrices([]);
       setGroundedSources([]);
       setGroundedSummary(null);
-      setGroundedError(null);
       setGroundedLoading(false);
       return;
     }
@@ -834,8 +831,6 @@ export function MangaDetailView({
     const forceRefresh = groundedRefreshNonce > 0;
 
     setGroundedLoading(true);
-    setGroundedError(null);
-    setGroundedWarning(null);
 
     fetchGroundedMangaPrices({
       seriesId: series.seriesId,
@@ -854,15 +849,11 @@ export function MangaDetailView({
           setGroundedPrices([]);
           setGroundedSources(res.sources);
           setGroundedSummary(null);
-          setGroundedWarning(null);
-          setGroundedError(res.error || 'No se pudieron consultar precios en Google Search.');
           return;
         }
         setGroundedPrices(res.prices);
         setGroundedSources(res.sources);
         setGroundedSummary(res.summary);
-        setGroundedWarning(res.warning || null);
-        setGroundedError(null);
         if (targetVolume !== null && res.prices.length > 0) {
           setGroundedByVolCache((prev) => ({
             ...prev,
@@ -872,9 +863,6 @@ export function MangaDetailView({
       })
       .catch((err) => {
         if (err instanceof DOMException && err.name === 'AbortError') return;
-        if (!controller.signal.aborted) {
-          setGroundedError('No se pudo conectar con Google Search para consultar precios.');
-        }
       })
       .finally(() => {
         if (!controller.signal.aborted) {
@@ -906,8 +894,6 @@ export function MangaDetailView({
     setGroundedPrices([]);
     setGroundedSources([]);
     setGroundedSummary(null);
-    setGroundedWarning(null);
-    setGroundedError(null);
     setEcommercePrices([]);
     setResolvedIsbn13(null);
     setEcommerceDoneKey(null);
@@ -1754,31 +1740,6 @@ export function MangaDetailView({
               )}
             </div>
           </div>
-
-          {groundedError && regionLivePrices.length === 0 && !groundedLoading && (
-            <div
-              role="status"
-              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-100"
-            >
-              <span>{groundedError}</span>
-              <button
-                type="button"
-                onClick={() => setGroundedRefreshNonce((n) => n + 1)}
-                className="rounded-lg border border-amber-300/40 px-2.5 py-1 font-semibold text-white transition-colors hover:bg-amber-500/20"
-              >
-                Reintentar
-              </button>
-            </div>
-          )}
-
-          {groundedWarning && regionLivePrices.length > 0 && !groundedLoading && (
-            <p
-              role="status"
-              className="rounded-xl border border-amber-400/25 bg-amber-500/10 px-3.5 py-2 text-xs leading-relaxed text-amber-100"
-            >
-              {groundedWarning}
-            </p>
-          )}
 
           {groundedSummary && groundedPrices.length > 0 && (
             <p className="rounded-xl border border-violet-400/25 bg-[#7C3AED]/10 px-3.5 py-2 text-xs leading-relaxed text-violet-100">

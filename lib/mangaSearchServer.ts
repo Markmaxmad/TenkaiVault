@@ -1164,11 +1164,8 @@ Busca en Google precios vigentes hoy, editorial en español y disponibilidad.`;
     return { status: 200, body: payload as unknown as Record<string, unknown> };
   } catch (err) {
     const rawMsg = err instanceof Error ? err.message : '';
-    let friendlyError = 'No se pudo consultar Google Search en este momento; mostrando tiendas directas.';
-    if (rawMsg.includes('429') || rawMsg.includes('RESOURCE_EXHAUSTED')) {
-      friendlyError =
-        'Límite de cuota de Google Gemini alcanzado temporalmente; mostrando portada exacta y enlaces directos a tiendas.';
-    } else if (rawMsg.includes('403') || rawMsg.includes('PERMISSION_DENIED') || rawMsg.includes('API_KEY_INVALID')) {
+    let friendlyError = 'Mostrando portada exacta y enlaces directos a tiendas.';
+    if (rawMsg.includes('403') || rawMsg.includes('PERMISSION_DENIED') || rawMsg.includes('API_KEY_INVALID')) {
       friendlyError =
         'La clave de Google Gemini necesita revisión en Settings > Secrets; mostrando portada y tiendas directas.';
     }

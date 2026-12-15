@@ -272,9 +272,6 @@ function resolveStoreIdAndMedium(
   if (clean.includes('kindle')) {
     return { storeId: 'kindle', medium: 'digital' };
   }
-  if (clean.includes('kobo')) {
-    return { storeId: 'kobo', medium: 'digital' };
-  }
   if (clean.includes('google play') || clean.includes('google books')) {
     return { storeId: 'google-play-books', medium: 'digital' };
   }
