@@ -31,9 +31,58 @@ export function normalizeText(raw: string): string {
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
-    .replace(/[!¡?¿.,:;'"()\-_/\\[\]]+/g, ' ')
+    .replace(/×/g, 'x')
+    .replace(/['’`]+/g, '')
+    .replace(/[!¡?¿.,:;"()\-_/\\[\]]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+const INITIALS_CONNECTORS = new Set([
+  'no',
+  'of',
+  'the',
+  'de',
+  'del',
+  'la',
+  'las',
+  'el',
+  'los',
+  'on',
+  'in',
+  'and',
+  'a',
+  'an',
+  'to',
+  'y',
+]);
+
+/**
+ * Calcula siglas/iniciales de un título o alias (ej. "One-Punch Man" -> ["opm"],
+ * "Attack on Titan (Shingeki no Kyojin)" -> ["aot", "snk"]).
+ */
+export function getInitialsVariants(raw: string): string[] {
+  const results = new Set<string>();
+  const withoutParens = raw.replace(/\s*\([^)]*\)/g, ' ').trim();
+  const parenMatches = Array.from(raw.matchAll(/\(([^)]+)\)/g)).map((m) => m[1].trim());
+  const parts = [raw, withoutParens, ...parenMatches].filter(Boolean);
+
+  for (const part of parts) {
+    const norm = normalizeText(part);
+    if (!norm) continue;
+    const words = norm.split(' ').filter(Boolean);
+    if (words.length >= 2) {
+      const fullInit = words.map((w) => w[0]).join('');
+      if (fullInit.length >= 2) results.add(fullInit);
+
+      const coreWords = words.filter((w) => !INITIALS_CONNECTORS.has(w));
+      if (coreWords.length >= 2) {
+        const coreInit = coreWords.map((w) => w[0]).join('');
+        if (coreInit.length >= 2) results.add(coreInit);
+      }
+    }
+  }
+  return Array.from(results);
 }
 
 /**
@@ -211,87 +260,251 @@ export function groupCatalogBySeries(catalog: MangaItem[]): SeriesGroup[] {
   return groups.sort((a, b) => b.popularity - a.popularity);
 }
 
+export interface KeywordMatchHit {
+  score: number;
+  matchType: 'exact' | 'alias' | 'prefix' | 'partial' | 'fuzzy';
+  matchedAlias: string | null;
+}
+
+/**
+ * Evalúa coincidencias por título exacto, alias, iniciales/siglas (ej. "op", "opm", "jjk", "snk"),
+ * prefijos de una o varias palabras (ej. "one", "one p"), palabras clave internas (ej. "punch", "titan"),
+ * compactación sin espacios ("onepunch"), metadatos y tolerancia a errores tipográficos.
+ */
+export function scoreCatalogKeywordMatch(
+  canonicalTitle: string,
+  aliases: string[],
+  metaText: string,
+  rawQuery: string
+): KeywordMatchHit | null {
+  const seriesQuery = normalizeText(rawQuery);
+  if (!seriesQuery) return null;
+
+  const queryFolded = foldRomajiVowels(seriesQuery);
+  const queryNoSpaces = queryFolded.replace(/\s+/g, '');
+  const rawTokens = seriesQuery.split(' ').filter(Boolean);
+  const queryWords = rawTokens.filter(
+    (w, idx) => (w.length >= 2 && !STOPWORDS.has(w)) || (idx === rawTokens.length - 1 && w.length >= 1)
+  );
+  const effectiveQueryWords = queryWords.length > 0 ? queryWords : rawTokens;
+
+  const canonicalNorm = normalizeText(canonicalTitle);
+  const canonicalFolded = foldRomajiVowels(canonicalNorm);
+  const canonicalNoSpaces = canonicalFolded.replace(/\s+/g, '');
+
+  const uniqueAliases = Array.from(new Set(aliases.filter(Boolean)));
+  const aliasEntries = uniqueAliases.map((alias) => {
+    const norm = normalizeText(alias);
+    const folded = foldRomajiVowels(norm);
+    return {
+      raw: alias,
+      norm,
+      folded,
+      noSpaces: folded.replace(/\s+/g, ''),
+      initials: getInitialsVariants(alias),
+    };
+  });
+
+  // 1. Coincidencia exacta con título canónico
+  if (
+    canonicalNorm === seriesQuery ||
+    canonicalFolded === queryFolded ||
+    canonicalNoSpaces === queryNoSpaces
+  ) {
+    return { score: 1000, matchType: 'exact', matchedAlias: null };
+  }
+
+  // 2. Coincidencia exacta con algún alias registrado (ej. "One Punch Man", "Haikyuu", "hunterxhunter")
+  for (const al of aliasEntries) {
+    if (al.norm === seriesQuery || al.folded === queryFolded || al.noSpaces === queryNoSpaces) {
+      return {
+        score: 980,
+        matchType: 'alias',
+        matchedAlias: al.norm !== canonicalNorm ? al.raw : null,
+      };
+    }
+  }
+
+  // 3. Coincidencia exacta por iniciales/siglas (ej. "op", "opm", "jjk", "snk", "aot", "hxh", "dbz")
+  if (!seriesQuery.includes(' ') && seriesQuery.length >= 2) {
+    const canonicalInitials = getInitialsVariants(canonicalTitle);
+    if (canonicalInitials.includes(queryNoSpaces)) {
+      return { score: 940, matchType: 'alias', matchedAlias: null };
+    }
+    for (const al of aliasEntries) {
+      if (al.initials.includes(queryNoSpaces)) {
+        return {
+          score: 920,
+          matchType: 'alias',
+          matchedAlias: al.norm !== canonicalNorm ? al.raw : null,
+        };
+      }
+    }
+  }
+
+  // 4. Coincidencia por prefijo del título o alias (ej. "one" -> One Piece & One-Punch Man, "naru", "dr")
+  if (
+    canonicalNorm.startsWith(seriesQuery) ||
+    canonicalFolded.startsWith(queryFolded) ||
+    (queryNoSpaces.length >= 2 && canonicalNoSpaces.startsWith(queryNoSpaces))
+  ) {
+    return { score: 820, matchType: 'prefix', matchedAlias: null };
+  }
+  for (const al of aliasEntries) {
+    if (
+      al.norm.startsWith(seriesQuery) ||
+      al.folded.startsWith(queryFolded) ||
+      (queryNoSpaces.length >= 2 && al.noSpaces.startsWith(queryNoSpaces))
+    ) {
+      return {
+        score: 780,
+        matchType: 'prefix',
+        matchedAlias: al.norm !== canonicalNorm ? al.raw : null,
+      };
+    }
+  }
+
+  // 5. Coincidencia por prefijo de palabras o palabras clave en título/alias
+  //    (ej. "punch" -> One-Punch Man, "one p" -> One Piece & One-Punch Man, "piece" -> One Piece)
+  const candidates = [
+    { raw: canonicalTitle, norm: canonicalNorm, folded: canonicalFolded, noSpaces: canonicalNoSpaces, isCanonical: true },
+    ...aliasEntries.map((al) => ({ raw: al.raw, norm: al.norm, folded: al.folded, noSpaces: al.noSpaces, isCanonical: al.norm === canonicalNorm })),
+  ];
+
+  if (effectiveQueryWords.length > 0) {
+    for (const cand of candidates) {
+      const candidateWords = cand.norm.split(' ').filter(Boolean);
+      const allWordsMatch = effectiveQueryWords.every((qw) => {
+        const qwFolded = foldRomajiVowels(qw);
+        return candidateWords.some((cw) => {
+          const cwFolded = foldRomajiVowels(cw);
+          return cw === qw || cwFolded === qwFolded || cw.startsWith(qw) || cwFolded.startsWith(qwFolded);
+        });
+      });
+      if (allWordsMatch) {
+        return {
+          score: cand.isCanonical ? 700 : 660,
+          matchType: 'partial',
+          matchedAlias: !cand.isCanonical ? cand.raw : null,
+        };
+      }
+    }
+  }
+
+  // 5b. Subcadena directa dentro del título/alias o sin espacios (ej. "demonslayer", "spyx", "jujutsu")
+  if (queryNoSpaces.length >= 3) {
+    for (const cand of candidates) {
+      if (cand.norm.includes(seriesQuery) || cand.noSpaces.includes(queryNoSpaces)) {
+        return {
+          score: cand.isCanonical ? 610 : 580,
+          matchType: 'partial',
+          matchedAlias: !cand.isCanonical ? cand.raw : null,
+        };
+      }
+    }
+  }
+
+  // 5c. Prefijo de iniciales/siglas (ej. "jo" o "op" en títulos largos)
+  if (!seriesQuery.includes(' ') && queryNoSpaces.length >= 2) {
+    const canonicalInitials = getInitialsVariants(canonicalTitle);
+    if (canonicalInitials.some((init) => init.startsWith(queryNoSpaces))) {
+      return { score: 520, matchType: 'prefix', matchedAlias: null };
+    }
+    for (const al of aliasEntries) {
+      if (al.initials.some((init) => init.startsWith(queryNoSpaces))) {
+        return {
+          score: 500,
+          matchType: 'prefix',
+          matchedAlias: al.norm !== canonicalNorm ? al.raw : null,
+        };
+      }
+    }
+  }
+
+  // 6. Coincidencia por palabra/prefijo en subgénero, género, autor, editorial o formato/pack
+  //    (evita falsos positivos internos como "one" dentro de "shonen")
+  const metaNorm = normalizeText(metaText);
+  if (seriesQuery.length >= 3 && effectiveQueryWords.length > 0) {
+    const metaWords = metaNorm.split(' ').filter(Boolean);
+    const allMetaWordsMatch = effectiveQueryWords.every((w) => {
+      const wFolded = foldRomajiVowels(w);
+      return (
+        w.length >= 2 &&
+        metaWords.some(
+          (mw) => mw.startsWith(w) || foldRomajiVowels(mw).startsWith(wFolded)
+        )
+      );
+    });
+    if (allMetaWordsMatch) {
+      return { score: 340, matchType: 'partial', matchedAlias: null };
+    }
+  }
+
+  // 7. Tolerancia a errores tipográficos tanto en una palabra ("nauto", "hikyu") como en varias ("slma dunk", "blue lok")
+  if (seriesQuery.length >= 4) {
+    const titleAndAliasNorms = [canonicalNorm, ...aliasEntries.map((a) => a.norm)];
+    const candidateTokens = titleAndAliasNorms.flatMap((t) =>
+      [t, ...t.split(' ')].filter((w) => w.length >= 3)
+    );
+
+    if (!seriesQuery.includes(' ')) {
+      for (const token of candidateTokens) {
+        const dist = levenshtein(queryFolded, foldRomajiVowels(token));
+        const maxAllowed = token.length >= 7 ? 2 : 1;
+        if (dist <= maxAllowed) {
+          return { score: 240 - dist * 20, matchType: 'fuzzy', matchedAlias: null };
+        }
+      }
+    } else if (effectiveQueryWords.length >= 2) {
+      for (const candidate of titleAndAliasNorms) {
+        const candidateWords = candidate.split(' ').filter((w) => w.length >= 2);
+        if (candidateWords.length === 0) continue;
+
+        let matchedCount = 0;
+        let totalDistance = 0;
+
+        for (const qw of effectiveQueryWords) {
+          const qwFolded = foldRomajiVowels(qw);
+          let bestDist = Infinity;
+          for (const cw of candidateWords) {
+            const cwFolded = foldRomajiVowels(cw);
+            if (cwFolded === qwFolded || cwFolded.startsWith(qwFolded)) {
+              bestDist = 0;
+              break;
+            }
+            const d = levenshtein(qwFolded, cwFolded);
+            if (d < bestDist) bestDist = d;
+          }
+          const maxAllowed = qw.length >= 7 ? 2 : 1;
+          if (bestDist <= maxAllowed) {
+            matchedCount += 1;
+            totalDistance += bestDist;
+          }
+        }
+
+        if (matchedCount === effectiveQueryWords.length) {
+          return {
+            score: 420 - totalDistance * 30,
+            matchType: 'fuzzy',
+            matchedAlias:
+              candidate !== canonicalNorm
+                ? aliasEntries.find((a) => a.norm === candidate)?.raw || null
+                : null,
+          };
+        }
+      }
+    }
+  }
+
+  return null;
+}
+
 function scoreSeriesMatch(
   series: SeriesGroup,
   seriesQuery: string
 ): Omit<MatchedSeriesResult, 'series'> | null {
   if (!seriesQuery) return null;
 
-  const queryFolded = foldRomajiVowels(seriesQuery);
-  const queryWords = seriesQuery
-    .split(' ')
-    .filter((w) => w.length >= 2 && !STOPWORDS.has(w));
-
-  const canonicalNorm = normalizeText(series.seriesTitle);
-  const canonicalFolded = foldRomajiVowels(canonicalNorm);
-  const queryNoSpaces = queryFolded.replace(/\s+/g, '');
-
-  // 1. Coincidencia exacta con título canónico
-  if (
-    canonicalNorm === seriesQuery ||
-    canonicalFolded === queryFolded ||
-    canonicalFolded.replace(/\s+/g, '') === queryNoSpaces
-  ) {
-    return { score: 1000, matchType: 'exact', matchedAlias: null };
-  }
-
-  // 2. Coincidencia exacta con algún alias registrado (ej. "Haikyuu" -> "Haikyu!!", "hunterxhunter" -> "Hunter x Hunter")
-  for (const alias of series.aliases) {
-    const aliasNorm = normalizeText(alias);
-    const aliasFolded = foldRomajiVowels(aliasNorm);
-    if (
-      aliasNorm === seriesQuery ||
-      aliasFolded === queryFolded ||
-      aliasFolded.replace(/\s+/g, '') === queryNoSpaces
-    ) {
-      return {
-        score: 980,
-        matchType: 'alias',
-        matchedAlias: aliasNorm !== canonicalNorm ? alias : null,
-      };
-    }
-  }
-
-  // 3. Coincidencia por prefijo (mientras escribe: "haik", "naru", "slam")
-  if (canonicalNorm.startsWith(seriesQuery) || canonicalFolded.startsWith(queryFolded)) {
-    return { score: 780, matchType: 'prefix', matchedAlias: null };
-  }
-  for (const alias of series.aliases) {
-    const aliasNorm = normalizeText(alias);
-    const aliasFolded = foldRomajiVowels(aliasNorm);
-    if (aliasNorm.startsWith(seriesQuery) || aliasFolded.startsWith(queryFolded)) {
-      return {
-        score: 740,
-        matchType: 'prefix',
-        matchedAlias: aliasNorm !== canonicalNorm ? alias : null,
-      };
-    }
-  }
-
-  // 4. Coincidencia de palabras significativas dentro del título o alias
-  const titleAndAliasNorms = [canonicalNorm, ...series.aliases.map(normalizeText)];
-  if (queryWords.length > 0) {
-    for (const candidate of titleAndAliasNorms) {
-      const candidateWords = candidate.split(' ');
-      const allWordsMatch = queryWords.every((qw) =>
-        candidateWords.some(
-          (cw) =>
-            cw === qw ||
-            foldRomajiVowels(cw) === foldRomajiVowels(qw) ||
-            (qw.length >= 3 && cw.startsWith(qw))
-        )
-      );
-      if (allWordsMatch) {
-        return {
-          score: 560,
-          matchType: 'partial',
-          matchedAlias: candidate !== canonicalNorm ? series.aliases.find((a) => normalizeText(a) === candidate) || null : null,
-        };
-      }
-    }
-  }
-
-  // 5. Coincidencia por subgénero, género, autor, editorial o formato/pack (ej. "voleibol", "deportes", "box set", "kanzenban")
   const editionTokens = series.editions
     .map((ed) => {
       const lowerEd = `${ed.editionName} ${ed.format}`.toLowerCase();
@@ -307,73 +520,11 @@ function scoreSeriesMatch(
     })
     .join(' ');
 
-  const metaNorm = normalizeText(
-    `${series.author} ${series.subgenre} ${series.genre} ${series.genre === 'Deportes' ? 'sports spokon' : ''} ${editionTokens}`
-  );
-  if (
-    seriesQuery.length >= 3 &&
-    (metaNorm.includes(seriesQuery) ||
-      (queryWords.length > 0 && queryWords.every((w) => w.length >= 3 && metaNorm.includes(w))))
-  ) {
-    return { score: 340, matchType: 'partial', matchedAlias: null };
-  }
+  const metaText = `${series.author} ${series.subgenre} ${series.genre} ${
+    series.genre === 'Deportes' ? 'sports spokon' : ''
+  } ${series.japaneseTitle || ''} ${editionTokens}`;
 
-  // 6. Tolerancia a errores tipográficos tanto en una palabra ("nauto", "hikyu") como en varias ("slma dunk", "blue lok")
-  if (seriesQuery.length >= 4) {
-    const candidateTokens = titleAndAliasNorms.flatMap((t) =>
-      [t, ...t.split(' ')].filter((w) => w.length >= 3)
-    );
-
-    if (!seriesQuery.includes(' ')) {
-      for (const token of candidateTokens) {
-        const dist = levenshtein(queryFolded, foldRomajiVowels(token));
-        const maxAllowed = token.length >= 7 ? 2 : 1;
-        if (dist <= maxAllowed) {
-          return { score: 240 - dist * 20, matchType: 'fuzzy', matchedAlias: null };
-        }
-      }
-    } else if (queryWords.length >= 2) {
-      for (const candidate of titleAndAliasNorms) {
-        const candidateWords = candidate.split(' ').filter((w) => w.length >= 2);
-        if (candidateWords.length === 0) continue;
-
-        let matchedCount = 0;
-        let totalDistance = 0;
-
-        for (const qw of queryWords) {
-          const qwFolded = foldRomajiVowels(qw);
-          let bestDist = Infinity;
-          for (const cw of candidateWords) {
-            const cwFolded = foldRomajiVowels(cw);
-            if (cwFolded === qwFolded || (qwFolded.length >= 3 && cwFolded.startsWith(qwFolded))) {
-              bestDist = 0;
-              break;
-            }
-            const d = levenshtein(qwFolded, cwFolded);
-            if (d < bestDist) bestDist = d;
-          }
-          const maxAllowed = qw.length >= 7 ? 2 : 1;
-          if (bestDist <= maxAllowed) {
-            matchedCount += 1;
-            totalDistance += bestDist;
-          }
-        }
-
-        if (matchedCount === queryWords.length) {
-          return {
-            score: 420 - totalDistance * 30,
-            matchType: 'fuzzy',
-            matchedAlias:
-              candidate !== canonicalNorm
-                ? series.aliases.find((a) => normalizeText(a) === candidate) || null
-                : null,
-          };
-        }
-      }
-    }
-  }
-
-  return null;
+  return scoreCatalogKeywordMatch(series.seriesTitle, series.aliases, metaText, seriesQuery);
 }
 
 /**
@@ -410,7 +561,7 @@ export function searchSeriesGroups(
     return b.series.popularity - a.series.popularity;
   });
 
-  const suggestions: SearchSuggestion[] = scored.slice(0, 6).map((m) => ({
+  const suggestions: SearchSuggestion[] = scored.slice(0, 10).map((m) => ({
     seriesId: m.series.seriesId,
     seriesTitle: m.series.seriesTitle,
     cover: m.series.cover,

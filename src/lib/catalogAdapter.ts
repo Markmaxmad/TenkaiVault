@@ -20,18 +20,32 @@ function mapCategoryToGenre(category: CatalogMangaItem['category']): Genre {
 }
 
 const EXTRA_CATALOG_ALIASES: Record<number, string[]> = {
-  8: ['Spy x Family', 'Spy Family', 'SpyxFamily'],
+  1: ['OP', 'Luffy'],
+  2: ['JJK'],
+  3: ['Kimetsu', 'Demon Slayer', 'KNY', 'Tanjiro'],
+  4: ['MHA', 'BNHA', 'Boku no Hero'],
+  5: ['TR'],
+  6: ['CSM', 'Denji'],
+  8: ['Spy x Family', 'Spy Family', 'SpyxFamily', 'SXF'],
+  11: ['AOT', 'SNK', 'Shingeki no Kyojin', 'Attack on Titan', 'Titans'],
+  12: ['HxH', 'Hunter x Hunter', 'HunterxHunter'],
+  16: ['Naruto Shippuden'],
+  17: ['DBS', 'Dragon Ball Super'],
+  21: ['BL'],
+  22: ['Haikyuu', 'Haikyu'],
+  51: ['Guts'],
+  56: ['TG', 'Kaneki'],
   66: ['JoJo Parte 1', 'Phantom Blood', 'JoJos Bizarre Adventure Part 1'],
   67: ['JoJo Parte 2', 'Battle Tendency', 'JoJos Bizarre Adventure Part 2'],
   68: ['JoJo Parte 3', 'Stardust Crusaders', 'JoJos Bizarre Adventure Part 3'],
   69: ['JoJo Parte 4', 'Diamond Is Unbreakable', 'JoJos Bizarre Adventure Part 4'],
   70: ['JoJo Parte 5', 'Golden Wind', 'Vento Aureo', 'JoJos Bizarre Adventure Part 5'],
   71: ['JoJo Parte 6', 'Stone Ocean', 'JoJos Bizarre Adventure Part 6'],
-  72: ['Dragon Ball Original', 'DB'],
-  73: ['DBZ'],
-  74: ['Deathnote'],
+  72: ['Dragon Ball Original', 'DB', 'Goku'],
+  73: ['DBZ', 'Goku'],
+  74: ['Deathnote', 'DN', 'Light Yagami'],
   75: ['FMA', 'Full Metal Alchemist'],
-  76: ['Yu Yu Hakusho', 'Yuyu Hakusho'],
+  76: ['Yu Yu Hakusho', 'Yuyu Hakusho', 'YYH'],
   77: ['Los Caballeros del Zodiaco', 'Caballeros del Zodiaco', 'Saint Seiya'],
   78: ['Mashle'],
   81: ['Hanako-kun', 'Hanako kun', 'Toilet-Bound Hanako-kun'],
@@ -41,11 +55,11 @@ const EXTRA_CATALOG_ALIASES: Record<number, string[]> = {
   87: ['JoJo Parte 7', 'Steel Ball Run', 'SBR'],
   88: ['JoJo Parte 8', 'JoJolion', 'Jojolion'],
   89: ['JoJo Parte 9', 'The JOJOLands', 'Jojolands'],
-  90: ['Oshi no Ko', 'Oshinoko'],
-  92: ['One Punch Man', 'OPM', 'Saitama'],
-  94: ['Record of Ragnarok', 'Shuumatsu no Valkyrie'],
+  90: ['Oshi no Ko', 'Oshinoko', 'ONK'],
+  92: ['One Punch Man', 'One Punch', 'OPM', 'Saitama'],
+  94: ['Record of Ragnarok', 'Shuumatsu no Valkyrie', 'SNV'],
   95: ['Los diarios de la boticaria', 'The Apothecary Diaries', 'Kusuriya no Hitorigoto'],
-  96: ['Solo Leveling', 'Sololeveling'],
+  96: ['Solo Leveling', 'Sololeveling', 'Jinwoo'],
   97: ['Sailor Moon', 'Bishojo Senshi Sailor Moon'],
 };
 
@@ -62,6 +76,10 @@ function buildTitleVariants(rawTitle: string, catalogId?: number): string[] {
     ...extras,
   ].filter((t) => t.length >= 2);
   return Array.from(new Set(variants));
+}
+
+export function getCatalogSearchAliases(item: CatalogMangaItem): string[] {
+  return buildTitleVariants(item.title, item.id);
 }
 
 function buildVolumeList(totalVolumes: number): number[] {
@@ -238,6 +256,9 @@ export function mergeCatalogWithSeriesGroups(
       existing.availableVolumes = Array.from(mergedVolSet).sort((a, b) => a - b);
       existing.totalVolumes = Math.max(existing.totalVolumes ?? 0, catItem.totalVolumes);
       existing.publicationStatus = catItem.status;
+      existing.aliases = Array.from(
+        new Set([...existing.aliases, ...buildTitleVariants(catItem.title, catItem.id)])
+      );
     } else {
       merged.push(buildSeriesGroupFromCatalogItem(catItem));
     }

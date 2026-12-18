@@ -1214,6 +1214,7 @@ export function App() {
           void refreshVaultForUser(user);
         }}
         mangas={catalogMangas}
+        seriesGroups={allSeriesGroups}
         liveCovers={liveCovers}
         liveCatalogCovers={liveCatalogCovers}
         searchQuery={searchQuery}

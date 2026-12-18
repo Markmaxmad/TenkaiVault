@@ -18,7 +18,11 @@ import {
   X,
 } from 'lucide-react';
 import { REGIONS, SERIES_METADATA } from '../data/mangas.js';
-import { searchMangaCatalog } from '../lib/mangaSearch';
+import {
+  searchMangaCatalog,
+  searchSeriesGroups,
+  SeriesGroup,
+} from '../lib/mangaSearch';
 import { TRENDING_SEARCHES } from '../lib/recentSearches';
 import {
   fetchVolumeCover,
@@ -54,6 +58,7 @@ interface NavbarProps {
   savedCount: number;
   onOpenVault: () => void;
   mangas: MangaItem[];
+  seriesGroups?: SeriesGroup[];
   liveCovers: Record<number, string>;
   liveCatalogCovers?: Record<number, string>;
   searchQuery: string;
@@ -99,6 +104,7 @@ export function Navbar({
   savedCount,
   onOpenVault,
   mangas,
+  seriesGroups,
   liveCovers,
   liveCatalogCovers = {},
   searchQuery,
@@ -137,8 +143,11 @@ export function Navbar({
   const menuPopoverId = useId();
 
   const catalogSearch = useMemo(
-    () => searchMangaCatalog(searchQuery, mangas),
-    [searchQuery, mangas]
+    () =>
+      seriesGroups && seriesGroups.length > 0
+        ? searchSeriesGroups(searchQuery, seriesGroups)
+        : searchMangaCatalog(searchQuery, mangas),
+    [searchQuery, seriesGroups, mangas]
   );
 
   const popularFallbackSuggestions = useMemo(() => {

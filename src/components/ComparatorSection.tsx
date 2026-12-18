@@ -57,6 +57,8 @@ import {
   SPECIAL_STORE_META,
   SPECIAL_STORE_ORDER,
 } from '../data/specialCatalog';
+import { getCatalogSearchAliases } from '../lib/catalogAdapter';
+import { scoreCatalogKeywordMatch } from '../lib/mangaSearch';
 
 export type SortOption = 'discount' | 'popularity' | 'price';
 export type CatalogFilterCategory = 'Todos' | CatalogCategory;
@@ -742,16 +744,16 @@ export function ComparatorSection({
   }, [initialShowAll, userId]);
 
   const editorialFilterOptions = useMemo(() => {
-    const q = normalizeSearchText(searchQuery);
+    const cleanQuery = searchQuery.trim();
     const baseItems = MANGA_CATALOG.filter((item) => {
       if (activeCategory !== 'Todos' && item.category !== activeCategory) {
         return false;
       }
-      if (!q) return true;
-      const haystack = normalizeSearchText(
-        `${item.title} ${item.creator} ${item.category} ${item.editorial} ${item.salesBadge}`
+      if (!cleanQuery) return true;
+      const meta = `${item.creator} ${item.category} ${item.editorial} ${item.salesBadge}`;
+      return Boolean(
+        scoreCatalogKeywordMatch(item.title, getCatalogSearchAliases(item), meta, cleanQuery)
       );
-      return haystack.includes(q);
     });
 
     const counts = baseItems.reduce<Record<string, number>>((acc, item) => {
@@ -776,35 +778,57 @@ export function ComparatorSection({
   }, [activeCategory, searchQuery]);
 
   const filteredItems = useMemo(() => {
-    const q = normalizeSearchText(searchQuery);
+    const cleanQuery = searchQuery.trim();
 
-    const matching = MANGA_CATALOG.filter((item) => {
+    const scoredEntries: Array<{ item: CatalogMangaItem; score: number }> = [];
+    for (const item of MANGA_CATALOG) {
       if (activeCategory !== 'Todos' && item.category !== activeCategory) {
-        return false;
+        continue;
       }
       if (activeEditorial !== 'Todas' && item.editorial !== activeEditorial) {
-        return false;
+        continue;
       }
 
-      if (!q) return true;
+      if (!cleanQuery) {
+        scoredEntries.push({ item, score: 0 });
+        continue;
+      }
 
-      const haystack = normalizeSearchText(
-        `${item.title} ${item.creator} ${item.category} ${item.editorial} ${item.salesBadge}`
+      const meta = `${item.creator} ${item.category} ${item.editorial} ${item.salesBadge}`;
+      const hit = scoreCatalogKeywordMatch(
+        item.title,
+        getCatalogSearchAliases(item),
+        meta,
+        cleanQuery
       );
-      return haystack.includes(q);
-    });
-
-    if (!bestDealsOnly) {
-      return matching;
+      if (hit) {
+        scoredEntries.push({ item, score: hit.score });
+      }
     }
 
-    return [...matching].sort((a, b) => {
-      const dropA = liveDropsById[a.id] ?? 0;
-      const dropB = liveDropsById[b.id] ?? 0;
-      const scoreA = dropA * 10000 + getOfferPriorityScore(a);
-      const scoreB = dropB * 10000 + getOfferPriorityScore(b);
-      return scoreB - scoreA;
-    });
+    if (bestDealsOnly) {
+      return [...scoredEntries]
+        .sort((a, b) => {
+          if (cleanQuery && b.score !== a.score) return b.score - a.score;
+          const dropA = liveDropsById[a.item.id] ?? 0;
+          const dropB = liveDropsById[b.item.id] ?? 0;
+          const scoreA = dropA * 10000 + getOfferPriorityScore(a.item);
+          const scoreB = dropB * 10000 + getOfferPriorityScore(b.item);
+          return scoreB - scoreA;
+        })
+        .map((e) => e.item);
+    }
+
+    if (cleanQuery) {
+      return [...scoredEntries]
+        .sort((a, b) => {
+          if (b.score !== a.score) return b.score - a.score;
+          return getOfferPriorityScore(b.item) - getOfferPriorityScore(a.item);
+        })
+        .map((e) => e.item);
+    }
+
+    return scoredEntries.map((e) => e.item);
   }, [activeCategory, activeEditorial, searchQuery, bestDealsOnly, liveDropsById]);
 
   const displayedItems = useMemo(
