@@ -69,6 +69,7 @@ import {
   isSupabaseConfigured,
   removeMangaFromVault,
   removeStockAlert,
+  renewMangaInVault,
   saveMangaToVault,
   signOutUser,
   subscribeToAuthStateChange,
@@ -89,6 +90,7 @@ import {
   SavedMangaRecord,
   StockAlertRecord,
   UserProfile,
+  VaultSyncIssue,
 } from './types/manga';
 
 type ToastTone = 'info' | 'success' | 'warning' | 'error';
@@ -215,6 +217,11 @@ export function App() {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [savedRecords, setSavedRecords] = useState<SavedMangaRecord[]>([]);
+  const [vaultSyncIssue, setVaultSyncIssue] = useState<VaultSyncIssue | null>(null);
+  const [expiredVaultNotice, setExpiredVaultNotice] = useState<{
+    count: number;
+    titles: string[];
+  } | null>(null);
   const [stockAlerts, setStockAlerts] = useState<StockAlertRecord[]>([]);
   const [vaultOpen, setVaultOpen] = useState(false);
   const [vaultMounted, setVaultMounted] = useState(false);
@@ -359,6 +366,8 @@ export function App() {
       if (!u) {
         setSavedRecords([]);
         setStockAlerts([]);
+        setVaultSyncIssue(null);
+        setExpiredVaultNotice(null);
         return;
       }
       console.debug('[Tenkai Vault][UI] Cargando Mi Vault para usuario:', {
@@ -371,11 +380,28 @@ export function App() {
           fetchStockAlertsWithStatus(u.id),
         ]);
         setSavedRecords(vaultRes.records as SavedMangaRecord[]);
+        setVaultSyncIssue((vaultRes.syncIssue as VaultSyncIssue | null) || null);
         setStockAlerts(alertsRes.alerts as StockAlertRecord[]);
+
+        const removedCount = Number(vaultRes.expiredRemovedCount || 0);
+        const removedTitles = Array.isArray(vaultRes.expiredRemovedTitles)
+          ? (vaultRes.expiredRemovedTitles as string[])
+          : [];
+        if (removedCount > 0) {
+          setExpiredVaultNotice({ count: removedCount, titles: removedTitles });
+          showToast({
+            message:
+              removedCount === 1
+                ? '1 manga expiró tras 30 días y se eliminó de Mi Vault.'
+                : `${removedCount} mangas expiraron tras 30 días y se eliminaron de Mi Vault.`,
+            tone: 'info',
+          });
+        }
 
         console.debug('[Tenkai Vault][UI] Carga de Mi Vault completada:', {
           savedCount: vaultRes.records.length,
           vaultSyncIssue: vaultRes.syncIssue || null,
+          expiredRemovedCount: removedCount,
           alertsCount: alertsRes.alerts.length,
           alertSyncIssue: alertsRes.syncIssue || null,
         });
@@ -383,7 +409,7 @@ export function App() {
         console.error('[Tenkai Vault][UI] Excepción inesperada en refreshVaultForUser:', err);
       }
     },
-    []
+    [showToast]
   );
 
   useEffect(() => {
@@ -446,6 +472,8 @@ export function App() {
 
         if (event === 'SIGNED_OUT' || !resolved) {
           setSavedRecords([]);
+          setVaultSyncIssue(null);
+          setExpiredVaultNotice(null);
         } else {
           void refreshVaultForUser(resolved);
         }
@@ -549,6 +577,8 @@ export function App() {
     await signOutUser();
     setUser(null);
     setSavedRecords([]);
+    setVaultSyncIssue(null);
+    setExpiredVaultNotice(null);
     setStockAlerts([]);
     setVaultOpen(false);
     showToast('Sesión cerrada.');
@@ -797,20 +827,28 @@ export function App() {
             ...prev.filter((r) => r.manga_id !== payload.mangaId),
           ]);
           if (created._localFallback && created._syncIssue) {
+            setVaultSyncIssue(created._syncIssue);
             console.warn('[Tenkai Vault][UI] Guardado en almacenamiento local tras fallo en nube:', {
               mangaId: payload.mangaId,
               syncIssue: created._syncIssue,
             });
+            showToast({
+              message: `"${payload.mangaTitle}" se guardó en este navegador; falta configurar la sincronización en Supabase.`,
+              tone: 'warning',
+              actionLabel: 'Ver Mi Vault',
+              onAction: () => setVaultOpen(true),
+            });
           } else {
+            setVaultSyncIssue(null);
             console.info('[Tenkai Vault][UI] Guardado completado en Mi Vault:', {
               id: created.id,
               mangaId: created.manga_id,
             });
+            showToast({
+              message: `"${payload.mangaTitle}" guardado en Mi Vault (30 días).`,
+              tone: 'success',
+            });
           }
-          showToast({
-            message: `"${payload.mangaTitle}" guardado en Mi Vault.`,
-            tone: 'success',
-          });
         }
       } catch (err) {
         const errCode = (err as { code?: string })?.code;
@@ -887,6 +925,8 @@ export function App() {
         if (errCode === 'session_expired') {
           setUser(null);
           setSavedRecords([]);
+          setVaultSyncIssue(null);
+          setExpiredVaultNotice(null);
           openAuthView('login', 'Tu sesión expiró. Inicia sesión otra vez para modificar Mi Vault.');
           return;
         }
@@ -898,6 +938,57 @@ export function App() {
       }
     },
     [openAuthView, showToast, user]
+  );
+
+  const handleRenewSaved = useCallback(
+    async (mangaId: string) => {
+      if (!user) return;
+      const existing = savedRecords.find((r) => r.manga_id === mangaId) || null;
+      try {
+        const renewed = (await renewMangaInVault({
+          userId: user.id,
+          mangaId,
+          fallbackRecord: existing,
+        })) as SavedMangaRecord | null;
+        if (!renewed) {
+          showToast({
+            message: 'No pudimos renovar este manga en Mi Vault.',
+            tone: 'error',
+          });
+          return;
+        }
+        setSavedRecords((prev) =>
+          prev.map((r) => (r.manga_id === mangaId ? renewed : r))
+        );
+        if (renewed._localFallback && renewed._syncIssue) {
+          setVaultSyncIssue(renewed._syncIssue);
+          showToast({
+            message: 'Guardado renovado por 30 días en este navegador.',
+            tone: 'warning',
+          });
+        } else {
+          showToast({
+            message: 'Guardado renovado por 30 días más.',
+            tone: 'success',
+          });
+        }
+      } catch (err) {
+        const errCode = (err as { code?: string })?.code;
+        if (errCode === 'session_expired') {
+          setUser(null);
+          setSavedRecords([]);
+          setVaultSyncIssue(null);
+          setExpiredVaultNotice(null);
+          openAuthView('login', 'Tu sesión expiró. Inicia sesión otra vez para renovar en Mi Vault.');
+          return;
+        }
+        showToast({
+          message: 'No se pudo renovar este guardado en este momento.',
+          tone: 'error',
+        });
+      }
+    },
+    [openAuthView, savedRecords, showToast, user]
   );
 
   const handleTrackOfferClick = useCallback(
@@ -1150,6 +1241,11 @@ export function App() {
               handleSubmitSearch(title);
             }}
             onRemoveSaved={handleRemoveSaved}
+            onRenewSaved={handleRenewSaved}
+            syncIssue={vaultSyncIssue}
+            expiredNoticeCount={expiredVaultNotice?.count || 0}
+            expiredNoticeTitles={expiredVaultNotice?.titles || []}
+            onDismissExpiredNotice={() => setExpiredVaultNotice(null)}
             onRemoveStockAlert={async (alert) => {
               await removeStockAlert({
                 mangaId: alert.manga_id,

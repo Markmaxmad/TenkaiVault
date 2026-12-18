@@ -1,20 +1,28 @@
 import { useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  AlertTriangle,
   BellRing,
   Bookmark,
+  Check,
   ChevronDown,
   ChevronRight,
+  Clock,
+  Copy,
   ExternalLink,
   Folder,
   FolderOpen,
+  Loader2,
   LogOut,
+  RefreshCw,
   Trash2,
   User,
   X,
 } from 'lucide-react';
 import { MANGAS, REGIONS, formatPrice, getBestOffer } from '../data/mangas.js';
 import { CatalogMangaItem, MANGA_CATALOG } from '../data/mangaCatalog';
+import { VAULT_SETUP_SQL } from '../lib/supabase.js';
+import { getVaultRetentionInfo, VAULT_RENEW_WARNING_DAYS, VAULT_RETENTION_DAYS } from '../lib/vaultRetention';
 import { getCachedCatalogBookCover } from '../services/coverService';
 import {
   MangaItem,
@@ -22,6 +30,7 @@ import {
   SavedMangaRecord,
   StockAlertRecord,
   UserProfile,
+  VaultSyncIssue,
 } from '../types/manga';
 import { useLockBodyScroll } from '../lib/useLockBodyScroll';
 import { ImageWithFallback } from './ImageWithFallback';
@@ -40,7 +49,12 @@ interface VaultDrawerProps {
   onSelectCatalogManga?: (item: CatalogMangaItem, volumeNumber?: number) => void;
   onSearchSavedTitle: (title: string) => void;
   onRemoveSaved: (mangaId: string) => void;
+  onRenewSaved?: (mangaId: string) => Promise<void> | void;
   onRemoveStockAlert?: (alert: StockAlertRecord) => Promise<void> | void;
+  syncIssue?: VaultSyncIssue | null;
+  expiredNoticeCount?: number;
+  expiredNoticeTitles?: string[];
+  onDismissExpiredNotice?: () => void;
 }
 
 interface NormalizedVaultEntry {
@@ -85,10 +99,51 @@ export function VaultDrawer({
   onSelectCatalogManga,
   onSearchSavedTitle,
   onRemoveSaved,
+  onRenewSaved,
   onRemoveStockAlert,
+  syncIssue = null,
+  expiredNoticeCount = 0,
+  expiredNoticeTitles = [],
+  onDismissExpiredNotice,
 }: VaultDrawerProps) {
   useLockBodyScroll(open);
   const [openFolders, setOpenFolders] = useState<Record<string, boolean>>({});
+  const [renewingIds, setRenewingIds] = useState<Record<string, boolean>>({});
+  const [copiedSql, setCopiedSql] = useState(false);
+
+  const expiringCount = useMemo(() => {
+    let count = 0;
+    for (const record of savedRecords) {
+      if (getVaultRetentionInfo(record).needsRenewal) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [savedRecords]);
+
+  const handleRenewClick = async (mangaId: string) => {
+    if (!onRenewSaved || renewingIds[mangaId]) return;
+    setRenewingIds((prev) => ({ ...prev, [mangaId]: true }));
+    try {
+      await onRenewSaved(mangaId);
+    } finally {
+      setRenewingIds((prev) => {
+        const next = { ...prev };
+        delete next[mangaId];
+        return next;
+      });
+    }
+  };
+
+  const handleCopySql = async () => {
+    try {
+      await navigator.clipboard.writeText(VAULT_SETUP_SQL);
+      setCopiedSql(true);
+      window.setTimeout(() => setCopiedSql(false), 2600);
+    } catch {
+      setCopiedSql(false);
+    }
+  };
 
   const seriesGroups = useMemo<SeriesVaultGroup[]>(() => {
     const groupsMap = new Map<string, SeriesVaultGroup>();
@@ -210,6 +265,9 @@ export function VaultDrawer({
         ? 'Ver tomo y tiendas'
         : 'Buscar ediciones y tiendas';
 
+    const retention = getVaultRetentionInfo(entry.record);
+    const isRenewing = Boolean(renewingIds[entry.record.manga_id]);
+
     return (
       <motion.div
         key={entry.record.id || entry.record.manga_id}
@@ -217,54 +275,123 @@ export function VaultDrawer({
         initial={{ opacity: 0, y: 6 }}
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, x: 32 }}
-        className={`flex items-center justify-between gap-3 rounded-xl border p-3 transition-colors ${
-          nested
-            ? 'border-white/10 bg-[#141426]/85 hover:border-violet-400/35'
-            : 'border-white/10 bg-white/5 backdrop-blur-md hover:border-violet-400/35'
+        className={`rounded-xl border p-3 transition-colors ${
+          retention.needsRenewal
+            ? 'border-amber-400/45 bg-amber-500/[0.06] hover:border-amber-400/65'
+            : nested
+              ? 'border-white/10 bg-[#141426]/85 hover:border-violet-400/35'
+              : 'border-white/10 bg-white/5 backdrop-blur-md hover:border-violet-400/35'
         }`}
       >
-        <button
-          type="button"
-          onClick={() => handleOpenEntry(entry)}
-          className="flex min-w-0 flex-1 items-center gap-3 text-left"
-        >
-          <div className="h-16 w-12 shrink-0 overflow-hidden rounded-lg border border-white/10">
-            <ImageWithFallback
-              src={entry.coverSrc}
-              fallbackUrls={entry.fallbackUrls}
-              alt={entry.displayTitle}
-              title={entry.displayTitle}
-              loading="eager"
-              minWidth={60}
-              minHeight={60}
-              compact
-            />
-          </div>
-          <div className="min-w-0">
-            <p className="truncate text-sm font-bold text-white">{entry.displayTitle}</p>
-            <p
-              className={`mt-0.5 truncate text-xs ${
-                entry.best ? 'font-mono-nums text-emerald-300' : 'text-[#9CA3AF]'
+        <div className="flex items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={() => handleOpenEntry(entry)}
+            className="flex min-w-0 flex-1 items-center gap-3 text-left"
+          >
+            <div className="h-16 w-12 shrink-0 overflow-hidden rounded-lg border border-white/10">
+              <ImageWithFallback
+                src={entry.coverSrc}
+                fallbackUrls={entry.fallbackUrls}
+                alt={entry.displayTitle}
+                title={entry.displayTitle}
+                loading="eager"
+                minWidth={60}
+                minHeight={60}
+                compact
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-sm font-bold text-white">{entry.displayTitle}</p>
+              <p
+                className={`mt-0.5 truncate text-xs ${
+                  entry.best ? 'font-mono-nums text-emerald-300' : 'text-[#9CA3AF]'
+                }`}
+              >
+                {subtitle}
+              </p>
+              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+                <span className="inline-flex items-center gap-1 text-violet-300">
+                  {actionLabel} <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                </span>
+              </div>
+            </div>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onRemoveSaved(entry.record.manga_id)}
+            aria-label={`Eliminar ${entry.displayTitle} de Mi Vault`}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-gray-400 transition-colors hover:border-rose-400/40 hover:text-rose-300"
+          >
+            <Trash2 className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Contador de retención de 30 días */}
+        <div className="mt-2.5 border-t border-white/10 pt-2">
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span
+              className={`inline-flex items-center gap-1.5 font-semibold ${
+                retention.needsRenewal ? 'text-amber-300' : 'text-gray-300'
               }`}
             >
-              {subtitle}
-            </p>
-            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
-              <span className="inline-flex items-center gap-1 text-violet-300">
-                {actionLabel} <ExternalLink className="h-3 w-3" aria-hidden="true" />
+              <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span className="font-mono-nums">{retention.label}</span>
+              <span className="font-normal text-[#9CA3AF]">
+                {retention.needsRenewal ? '· ¡Aprovecha antes de que expire!' : 'para decidir tu compra'}
               </span>
+            </span>
+            <span className="font-mono-nums shrink-0 text-[10px] text-[#9CA3AF]">
+              /{VAULT_RETENTION_DAYS}d
+            </span>
+          </div>
+          <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/10">
+            <div
+              className={`h-full rounded-full transition-all duration-300 ${
+                retention.needsRenewal
+                  ? 'bg-gradient-to-r from-amber-500 to-orange-400'
+                  : 'bg-gradient-to-r from-[#7C3AED] to-violet-400'
+              }`}
+              style={{ width: `${retention.progressPercent}%` }}
+            />
+          </div>
+        </div>
+
+        {/* Aviso y decisión cuando faltan 5 días o menos */}
+        {retention.needsRenewal && (
+          <div className="mt-2.5 rounded-lg border border-amber-400/35 bg-amber-500/10 p-2.5">
+            <p className="text-[11px] font-medium leading-snug text-amber-100">
+              Se eliminará automáticamente pronto. ¿Renovar por {VAULT_RETENTION_DAYS} días o
+              eliminar de Mi Vault?
+            </p>
+            <div className="mt-2 flex items-center gap-2">
+              {onRenewSaved && (
+                <button
+                  type="button"
+                  disabled={isRenewing}
+                  onClick={() => void handleRenewClick(entry.record.manga_id)}
+                  className="inline-flex h-8 flex-1 items-center justify-center gap-1.5 rounded-lg border border-amber-300/45 bg-amber-400/20 px-2.5 text-[11px] font-bold text-amber-100 transition-colors hover:bg-amber-400/35 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {isRenewing ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span>{isRenewing ? 'Renovando...' : `Renovar ${VAULT_RETENTION_DAYS} días`}</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => onRemoveSaved(entry.record.manga_id)}
+                className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-rose-400/35 bg-rose-500/15 px-3 text-[11px] font-semibold text-rose-200 transition-colors hover:bg-rose-500/25"
+              >
+                <Trash2 className="h-3 w-3" aria-hidden="true" />
+                <span>Eliminar</span>
+              </button>
             </div>
           </div>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => onRemoveSaved(entry.record.manga_id)}
-          aria-label={`Eliminar ${entry.displayTitle} de Mi Vault`}
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-white/10 bg-white/5 text-gray-400 transition-colors hover:border-rose-400/40 hover:text-rose-300"
-        >
-          <Trash2 className="h-4 w-4" />
-        </button>
+        )}
       </motion.div>
     );
   };
@@ -352,13 +479,101 @@ export function VaultDrawer({
 
             {/* Contenido */}
             <div className="flex-1 overflow-y-auto p-5">
+              {/* Alertas de sincronización / expiración / renovación */}
+              <div className="space-y-2.5">
+                {syncIssue && !user?.isDemo && (
+                  <div className="rounded-xl border border-amber-400/45 bg-[#221A0E]/90 p-3.5 text-amber-100">
+                    <div className="flex items-start gap-2.5">
+                      <AlertTriangle
+                        className="mt-0.5 h-4 w-4 shrink-0 text-amber-300"
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-bold text-amber-200">
+                          Sincronización en la nube pendiente
+                        </p>
+                        <p className="mt-1 text-[11px] leading-relaxed text-amber-100/90">
+                          {syncIssue.message}
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => void handleCopySql()}
+                          className="mt-2.5 inline-flex h-7 items-center gap-1.5 rounded-lg border border-amber-300/45 bg-amber-400/20 px-2.5 text-[11px] font-bold text-amber-100 transition-colors hover:bg-amber-400/35"
+                        >
+                          {copiedSql ? (
+                            <>
+                              <Check className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+                              <span>SQL copiado</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                              <span>Copiar SQL de saved_mangas</span>
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {expiredNoticeCount > 0 && (
+                  <div className="flex items-start justify-between gap-2.5 rounded-xl border border-violet-400/35 bg-violet-500/10 p-3 text-violet-100">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-white">
+                        {expiredNoticeCount === 1
+                          ? '1 manga venció tras 30 días y se eliminó automáticamente.'
+                          : `${expiredNoticeCount} mangas vencieron tras 30 días y se eliminaron automáticamente.`}
+                      </p>
+                      {expiredNoticeTitles.length > 0 && (
+                        <p className="mt-0.5 truncate text-[11px] text-violet-200/85">
+                          {expiredNoticeTitles.slice(0, 3).join(', ')}
+                          {expiredNoticeTitles.length > 3
+                            ? ` +${expiredNoticeTitles.length - 3}`
+                            : ''}
+                        </p>
+                      )}
+                    </div>
+                    {onDismissExpiredNotice && (
+                      <button
+                        type="button"
+                        onClick={onDismissExpiredNotice}
+                        aria-label="Cerrar aviso de limpieza"
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-violet-200/80 hover:bg-white/10 hover:text-white"
+                      >
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {expiringCount > 0 && (
+                  <div className="flex items-start gap-2.5 rounded-xl border border-amber-400/45 bg-amber-500/12 p-3 text-amber-100">
+                    <Clock className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" aria-hidden="true" />
+                    <p className="text-[11px] leading-snug">
+                      <strong className="font-bold text-amber-200">
+                        {expiringCount === 1
+                          ? '1 manga por vencer'
+                          : `${expiringCount} mangas por vencer`}
+                      </strong>{' '}
+                      (quedan {VAULT_RENEW_WARNING_DAYS} días o menos). Decide abajo si deseas
+                      renovar el guardado por {VAULT_RETENTION_DAYS} días más o eliminarlo.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {(syncIssue && !user?.isDemo) || expiredNoticeCount > 0 || expiringCount > 0 ? (
+                <div className="h-3" />
+              ) : null}
+
               {savedRecords.length === 0 ? (
-                <div className="flex h-full flex-col items-center justify-center rounded-2xl border border-white/10 bg-white/5 p-8 text-center">
+                <div className="flex h-[calc(100%-2rem)] flex-col items-center justify-center rounded-2xl border border-white/10 bg-white/5 p-8 text-center">
                   <Bookmark className="mb-3 h-8 w-8 text-violet-400" />
                   <h3 className="text-base font-bold text-white">Tu bóveda está vacía</h3>
                   <p className="mt-1.5 text-xs leading-relaxed text-[#9CA3AF]">
                     Pulsa &ldquo;Guardar en Mi Vault&rdquo; en cualquier manga o tomo para
-                    organizarlo aquí por series.
+                    organizarlo aquí por series. Se conserva durante {VAULT_RETENTION_DAYS} días.
                   </p>
                 </div>
               ) : (
@@ -377,10 +592,20 @@ export function VaultDrawer({
                     const extraCount =
                       group.items.length > 4 ? ` +${group.items.length - 4}` : '';
 
+                    const retentions = group.items.map((it) => getVaultRetentionInfo(it.record));
+                    const expiringInFolder = retentions.filter((r) => r.needsRenewal).length;
+                    const earliestRetention = retentions.reduce((min, cur) =>
+                      cur.msRemaining < min.msRemaining ? cur : min
+                    );
+
                     return (
                       <div
                         key={`folder-${group.seriesKey}`}
-                        className="overflow-hidden rounded-xl border border-violet-400/25 bg-white/[0.04] backdrop-blur-md"
+                        className={`overflow-hidden rounded-xl border backdrop-blur-md ${
+                          expiringInFolder > 0
+                            ? 'border-amber-400/40 bg-amber-500/[0.04]'
+                            : 'border-violet-400/25 bg-white/[0.04]'
+                        }`}
                       >
                         <button
                           type="button"
@@ -427,6 +652,23 @@ export function VaultDrawer({
                                 Tomos guardados: {volumePreview}
                                 {extraCount}
                               </p>
+                              <div className="mt-1 flex items-center gap-1.5 text-[11px]">
+                                <Clock
+                                  className={`h-3 w-3 shrink-0 ${
+                                    expiringInFolder > 0 ? 'text-amber-300' : 'text-violet-300'
+                                  }`}
+                                  aria-hidden="true"
+                                />
+                                {expiringInFolder > 0 ? (
+                                  <span className="font-semibold text-amber-300">
+                                    {expiringInFolder} por vencer · {earliestRetention.label}
+                                  </span>
+                                ) : (
+                                  <span className="font-mono-nums text-gray-300">
+                                    {earliestRetention.label}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </div>
 
@@ -493,8 +735,8 @@ export function VaultDrawer({
             <div className="flex items-center justify-between gap-2 border-t border-white/10 px-5 py-3.5 text-[11px] text-[#9CA3AF]">
               <span>
                 {user?.isDemo
-                  ? 'Modo demostración activo en este navegador.'
-                  : 'Tu colección y alertas están listas.'}
+                  ? `Guardado por ${VAULT_RETENTION_DAYS} días · modo demo local.`
+                  : `Guardado por ${VAULT_RETENTION_DAYS} días · aviso ${VAULT_RENEW_WARNING_DAYS} días antes.`}
               </span>
               {savedRecords.length > 0 && (
                 <span className="font-mono-nums shrink-0 text-[11px] text-violet-300">

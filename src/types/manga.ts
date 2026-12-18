@@ -124,6 +124,7 @@ export interface SavedMangaRecord {
   cover_url: string;
   region: RegionCode;
   created_at: string;
+  expires_at?: string | null;
   _localFallback?: boolean;
   _syncIssue?: VaultSyncIssue | null;
 }
