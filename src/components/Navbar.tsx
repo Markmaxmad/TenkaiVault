@@ -2,14 +2,19 @@ import { useState, useRef, useEffect, useId, useMemo } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Bookmark,
+  BookOpen,
   ChevronDown,
   Clock,
+  Compass,
   Flame,
+  HelpCircle,
+  Home,
   Loader2,
   Menu,
   Search,
   Sparkles,
   Trash2,
+  User,
   X,
 } from 'lucide-react';
 import { REGIONS, SERIES_METADATA } from '../data/mangas.js';
@@ -68,6 +73,21 @@ const NAV_ITEMS: { key: NavSectionKey; label: string }[] = [
   { key: 'como-funciona', label: 'Cómo funciona' },
   { key: 'guias', label: 'Guías' },
 ];
+
+function renderNavIcon(key: NavSectionKey) {
+  switch (key) {
+    case 'inicio':
+      return <Home className="h-4 w-4 shrink-0" aria-hidden="true" />;
+    case 'catalogo':
+      return <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />;
+    case 'como-funciona':
+      return <HelpCircle className="h-4 w-4 shrink-0" aria-hidden="true" />;
+    case 'guias':
+      return <Compass className="h-4 w-4 shrink-0" aria-hidden="true" />;
+    default:
+      return <BookOpen className="h-4 w-4 shrink-0" aria-hidden="true" />;
+  }
+}
 
 export function Navbar({
   region,
@@ -433,53 +453,209 @@ export function Navbar({
           type="button"
           onClick={() => {
             setDropdownOpen(false);
+            setRegionOpen(false);
             setMobileSearchOpen(false);
             setMenuOpen((prev) => !prev);
           }}
           aria-expanded={menuOpen}
           aria-controls={`${menuPopoverId}-${keySuffix}`}
           aria-label={menuOpen ? 'Cerrar menú de secciones' : 'Abrir menú de secciones'}
-          title="Secciones"
-          className={`flex items-center justify-center border border-white/10 bg-white/[0.04] text-gray-200 transition-colors hover:bg-white/10 hover:text-white shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
-            keySuffix === 'searchbar' ? 'h-11 w-11 rounded-xl' : 'h-8 w-8 rounded-lg sm:h-9 sm:w-9'
+          title="Menú"
+          className={`flex shrink-0 items-center justify-center border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+            keySuffix === 'searchbar'
+              ? 'h-11 w-11 rounded-xl border-white/10 bg-white/[0.04] text-gray-200 hover:bg-white/10 hover:text-white'
+              : menuOpen
+                ? 'h-9 w-9 rounded-xl border-violet-400/55 bg-[#7C3AED]/25 text-white shadow-[0_0_16px_rgba(124,58,237,0.35)]'
+                : 'h-9 w-9 rounded-xl border-white/[0.12] bg-white/[0.05] text-gray-100 hover:border-violet-400/40 hover:bg-white/[0.1]'
           }`}
         >
           {menuOpen ? (
-            <X className="h-4 w-4" aria-hidden="true" />
+            <X className="h-[18px] w-[18px]" aria-hidden="true" />
           ) : (
-            <Menu className="h-4 w-4" aria-hidden="true" />
+            <Menu className="h-[18px] w-[18px]" aria-hidden="true" />
           )}
         </button>
 
-        {menuOpen && (
-          <nav
-            id={`${menuPopoverId}-${keySuffix}`}
-            aria-label="Navegación principal"
-            className={`absolute top-full z-50 mt-2 w-52 rounded-xl border border-white/12 bg-[#121222]/98 p-1.5 shadow-2xl backdrop-blur-xl sm:w-56 ${
-              isMobileMenu ? 'right-0 origin-top-right' : 'left-0 origin-top-left'
-            }`}
-          >
-            {NAV_ITEMS.map((item) => {
-              const isActive = activeNav === item.key;
-              return (
-                <button
-                  key={item.key}
-                  type="button"
-                  onClick={() => {
-                    onNavSelect(item.key);
-                    setMenuOpen(false);
-                  }}
-                  className={`flex min-h-[38px] w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-semibold transition-colors ${
-                    isActive
-                      ? 'bg-[#7C3AED]/25 text-white'
-                      : 'text-gray-300 hover:bg-white/[0.06] hover:text-white'
-                  }`}
+        {isMobileMenu ? (
+          <AnimatePresence>
+            {menuOpen && (
+              <>
+                <motion.div
+                  initial={{ opacity: 0 }}
+                  animate={{ opacity: 1 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.18 }}
+                  onClick={() => setMenuOpen(false)}
+                  aria-hidden="true"
+                  className="absolute inset-x-0 top-full h-[100dvh] z-40 bg-black/55 backdrop-blur-[2px] lg:hidden"
+                />
+                <motion.nav
+                  id={`${menuPopoverId}-${keySuffix}`}
+                  aria-label="Navegación principal"
+                  initial={{ opacity: 0, y: -8, scale: 0.98 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -6, scale: 0.98 }}
+                  transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+                  className="absolute inset-x-3 top-full z-50 mt-2 overflow-hidden rounded-2xl border border-white/[0.14] bg-[#111121]/98 p-3 shadow-[0_24px_60px_rgba(0,0,0,0.8)] backdrop-blur-2xl sm:left-auto sm:right-6 sm:w-80 lg:hidden"
                 >
-                  <span>{item.label}</span>
-                </button>
-              );
-            })}
-          </nav>
+                  {/* Bloque de cuenta */}
+                  {user ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onOpenVault();
+                      }}
+                      className="mb-2.5 flex w-full items-center justify-between gap-3 rounded-xl border border-violet-400/25 bg-gradient-to-r from-[#7C3AED]/18 to-violet-500/[0.06] px-3 py-2.5 text-left transition-colors hover:border-violet-400/45"
+                    >
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-violet-400/40 bg-[#7C3AED]/25 text-violet-200">
+                          <User className="h-4 w-4" aria-hidden="true" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-bold text-white">{user.name}</p>
+                          <p className="truncate text-[11px] text-violet-200/80">{user.email}</p>
+                        </div>
+                      </div>
+                      <span className="font-mono-nums shrink-0 rounded-full border border-violet-400/35 bg-[#7C3AED]/30 px-2 py-0.5 text-[11px] font-bold text-white">
+                        {savedCount}
+                      </span>
+                    </button>
+                  ) : (
+                    <div className="mb-2.5 grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onOpenAuth('login');
+                        }}
+                        className="flex h-10 items-center justify-center rounded-xl border border-white/15 bg-white/[0.06] text-xs font-semibold text-white transition-colors hover:bg-white/12"
+                      >
+                        Entrar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          onOpenAuth('register');
+                        }}
+                        className="flex h-10 items-center justify-center rounded-xl bg-[#7C3AED] text-xs font-semibold text-white shadow-[0_6px_18px_rgba(124,58,237,0.4)] transition-colors hover:bg-[#6D28D9]"
+                      >
+                        Registrarse
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Secciones principales */}
+                  <div className="space-y-1 border-t border-white/10 pt-2.5">
+                    {NAV_ITEMS.map((item) => {
+                      const isActive = activeNav === item.key;
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => {
+                            onNavSelect(item.key);
+                            setMenuOpen(false);
+                          }}
+                          className={`flex h-11 w-full items-center gap-3 rounded-xl px-3 text-left text-sm font-semibold transition-colors ${
+                            isActive
+                              ? 'border border-violet-400/30 bg-[#7C3AED]/20 text-white'
+                              : 'border border-transparent text-gray-200 hover:bg-white/[0.06] hover:text-white'
+                          }`}
+                        >
+                          <span
+                            className={isActive ? 'text-violet-300' : 'text-gray-400'}
+                          >
+                            {renderNavIcon(item.key)}
+                          </span>
+                          <span>{item.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Región / moneda en teléfono */}
+                  <div className="mt-2.5 border-t border-white/10 pt-2.5 sm:hidden">
+                    <p className="mb-1.5 px-1 text-[10px] font-semibold uppercase tracking-wider text-gray-400">
+                      Moneda y región
+                    </p>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      {(['LATAM', 'ES'] as RegionCode[]).map((code) => {
+                        const item = REGIONS[code];
+                        const isEsDisabled = code === 'ES';
+                        const selected = code === region && !isEsDisabled;
+                        return (
+                          <button
+                            key={code}
+                            type="button"
+                            onClick={() => {
+                              if (isEsDisabled) {
+                                setEsUnavailableNotice(true);
+                                return;
+                              }
+                              setEsUnavailableNotice(false);
+                              onRegionChange(code);
+                            }}
+                            className={`flex h-9 items-center justify-center gap-1.5 rounded-lg border px-2 text-xs font-semibold transition-colors ${
+                              isEsDisabled
+                                ? 'border-white/10 bg-white/[0.02] text-gray-500'
+                                : selected
+                                  ? 'border-violet-400/45 bg-[#7C3AED]/20 text-white'
+                                  : 'border-white/10 bg-white/[0.04] text-gray-300'
+                            }`}
+                          >
+                            <span aria-hidden="true">{item.flag}</span>
+                            <span>{isEsDisabled ? 'ES' : 'USD'}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {esUnavailableNotice && (
+                      <p
+                        role="status"
+                        className="mt-2 rounded-lg border border-amber-400/25 bg-amber-500/10 px-2.5 py-1.5 text-[11px] leading-snug text-amber-200"
+                      >
+                        España (ES) no está disponible por ahora. Precios y enlaces en USD.
+                      </p>
+                    )}
+                  </div>
+                </motion.nav>
+              </>
+            )}
+          </AnimatePresence>
+        ) : (
+          menuOpen && (
+            <nav
+              id={`${menuPopoverId}-${keySuffix}`}
+              aria-label="Navegación principal"
+              className="absolute left-0 top-full z-50 mt-2 w-56 origin-top-left rounded-xl border border-white/12 bg-[#121222]/98 p-1.5 shadow-2xl backdrop-blur-xl"
+            >
+              {NAV_ITEMS.map((item) => {
+                const isActive = activeNav === item.key;
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() => {
+                      onNavSelect(item.key);
+                      setMenuOpen(false);
+                    }}
+                    className={`flex min-h-[38px] w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-xs font-semibold transition-colors ${
+                      isActive
+                        ? 'bg-[#7C3AED]/25 text-white'
+                        : 'text-gray-300 hover:bg-white/[0.06] hover:text-white'
+                    }`}
+                  >
+                    <span className={isActive ? 'text-violet-300' : 'text-gray-400'}>
+                      {renderNavIcon(item.key)}
+                    </span>
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+          )
         )}
       </div>
     );
@@ -795,15 +971,15 @@ export function Navbar({
 
   return (
     <header
-      className={`navbar sticky top-7 z-40 border-b border-white/10 bg-[#0B0B14]/95 backdrop-blur-xl transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+      className={`navbar sticky top-7 z-40 border-b border-white/[0.08] bg-[#0B0B14]/90 shadow-[0_6px_24px_rgba(0,0,0,0.35)] backdrop-blur-2xl transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
         !isDesktop && mobileHeaderHidden
-          ? '-translate-y-full opacity-0 pointer-events-none'
+          ? '-translate-y-[calc(100%+1.75rem)] opacity-0 pointer-events-none'
           : 'translate-y-0 opacity-100'
       }`}
     >
-      <div className="mx-auto flex max-w-[1440px] flex-col gap-2 px-2.5 py-2 sm:px-6 sm:py-2.5 lg:flex-row lg:items-center lg:justify-between lg:gap-4 lg:py-3 xl:gap-5">
-        {/* Fila principal: logo a la izquierda; en móvil, [☰ + Mi Vault + Región + Entrar (si no hay sesión) + 🔍] a la derecha */}
-        <div className="flex items-center justify-between gap-2 lg:shrink-0">
+      <div className="mx-auto flex max-w-[1440px] flex-col gap-2 px-3.5 py-2.5 sm:px-6 sm:py-2.5 lg:flex-row lg:items-center lg:justify-between lg:gap-4 lg:py-3 xl:gap-5">
+        {/* Fila principal: logo limpio a la izquierda; controles equilibrados a la derecha */}
+        <div className="flex items-center justify-between gap-3 lg:shrink-0">
           <button
             type="button"
             onClick={() => {
@@ -811,77 +987,83 @@ export function Navbar({
               setMenuOpen(false);
               setMobileSearchOpen(false);
             }}
-            className="flex min-w-0 items-center gap-1.5 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] sm:gap-2"
+            className="flex min-w-0 items-center gap-2 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
           >
             <img
               src="/assets/aistudio/logo_tenkai_vault_png_7c621237.png"
               alt="Logo Tenkai Vault"
-              className="h-6 w-auto shrink-0 object-contain bg-transparent min-[375px]:h-7 sm:h-9"
+              className="h-7 w-auto shrink-0 bg-transparent object-contain sm:h-8 lg:h-9"
             />
-            <span className="font-display truncate text-[15px] font-extrabold tracking-wide text-white whitespace-nowrap min-[375px]:text-[17px] sm:text-xl">
+            <span className="font-display truncate whitespace-nowrap text-[17px] font-extrabold tracking-tight text-white sm:text-xl">
               Tenkai Vault
             </span>
           </button>
 
-          {/* Controles compactos en móvil (< lg): menú, Mi Vault, acceso, buscador y región a la derecha */}
-          <div className="relative flex items-center gap-1 shrink-0 min-[375px]:gap-1.5 lg:hidden">
-            <div className="shrink-0" ref={mobileMenuRef}>
-              {renderHamburgerMenu('mobile')}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                if (user) onOpenVault();
-                else onOpenAuth('login');
-              }}
-              aria-label={user ? `Abrir Mi Vault (${savedCount})` : 'Mi Vault (iniciar sesión)'}
-              className="flex h-8 items-center gap-1 rounded-lg border border-white/10 bg-white/[0.05] px-2 text-xs font-semibold text-white transition-colors hover:bg-white/10 whitespace-nowrap shrink-0 sm:h-9 sm:gap-1.5 sm:px-2.5"
-            >
-              <Bookmark
-                className={`h-3.5 w-3.5 ${user ? 'fill-violet-300 text-violet-300' : 'text-violet-300'}`}
-                aria-hidden="true"
-              />
-              <span className="hidden sm:inline">Mi Vault</span>
-              {user && <span className="font-mono-nums text-[11px] text-violet-300">{savedCount}</span>}
-            </button>
-
-            {!user && (
-              <button
-                type="button"
-                onClick={() => onOpenAuth('login')}
-                className="flex h-8 items-center rounded-lg bg-[#7C3AED] px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-[#6D28D9] whitespace-nowrap shrink-0 sm:h-9 sm:px-3 sm:text-xs"
-              >
-                Entrar
-              </button>
-            )}
-
+          {/* Controles compactos en móvil (< lg): [🔍] [🔖 Mi Vault] ([Entrar] [USD] en tablet sm+) [☰] */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2 lg:hidden">
             <button
               ref={mobileSearchToggleRef}
               type="button"
               onClick={handleToggleMobileSearch}
               aria-expanded={mobileSearchOpen}
               aria-label={mobileSearchOpen ? 'Cerrar buscador' : 'Abrir buscador'}
-              className={`relative flex h-8 w-8 items-center justify-center rounded-lg border transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] sm:h-9 sm:w-9 ${
+              className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
                 mobileSearchOpen
-                  ? 'border-[#7C3AED] bg-[#7C3AED]/25 text-white'
-                  : 'border-white/12 bg-white/[0.06] text-gray-200 hover:border-violet-400/50 hover:bg-[#7C3AED]/20 hover:text-white'
+                  ? 'border-violet-400/55 bg-[#7C3AED]/25 text-white shadow-[0_0_16px_rgba(124,58,237,0.35)]'
+                  : 'border-white/[0.12] bg-white/[0.05] text-gray-100 hover:border-violet-400/40 hover:bg-white/[0.1]'
               }`}
             >
               {mobileSearchOpen ? (
-                <X className="h-4 w-4" aria-hidden="true" />
+                <X className="h-[18px] w-[18px]" aria-hidden="true" />
               ) : (
-                <Search className="h-4 w-4" aria-hidden="true" />
+                <Search className="h-[17px] w-[17px]" aria-hidden="true" />
               )}
               {!mobileSearchOpen && searchQuery.trim().length > 0 && (
                 <span
                   aria-hidden="true"
-                  className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-violet-400"
+                  className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-violet-400 ring-2 ring-[#0B0B14]"
                 />
               )}
             </button>
 
-            <div className="relative shrink-0" ref={mobileRegionDropdownRef}>
+            <button
+              type="button"
+              onClick={() => {
+                setMenuOpen(false);
+                if (user) onOpenVault();
+                else onOpenAuth('login');
+              }}
+              aria-label={user ? `Abrir Mi Vault (${savedCount})` : 'Mi Vault (iniciar sesión)'}
+              className="relative flex h-9 w-9 shrink-0 items-center justify-center gap-1.5 rounded-xl border border-white/[0.12] bg-white/[0.05] text-xs font-semibold text-white transition-all hover:border-violet-400/40 hover:bg-white/[0.1] sm:w-auto sm:px-3"
+            >
+              <Bookmark
+                className={`h-[17px] w-[17px] ${user ? 'fill-violet-300 text-violet-300' : 'text-violet-300'}`}
+                aria-hidden="true"
+              />
+              <span className="hidden whitespace-nowrap sm:inline">Mi Vault</span>
+              {user && savedCount > 0 && (
+                <>
+                  <span className="font-mono-nums absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[#7C3AED] px-1 text-[10px] font-bold text-white shadow ring-2 ring-[#0B0B14] sm:hidden">
+                    {savedCount > 99 ? '99+' : savedCount}
+                  </span>
+                  <span className="font-mono-nums hidden text-[11px] text-violet-300 sm:inline">
+                    {savedCount}
+                  </span>
+                </>
+              )}
+            </button>
+
+            {!user && (
+              <button
+                type="button"
+                onClick={() => onOpenAuth('login')}
+                className="hidden h-9 shrink-0 items-center whitespace-nowrap rounded-xl bg-[#7C3AED] px-3.5 text-xs font-semibold text-white shadow-[0_4px_14px_rgba(124,58,237,0.35)] transition-colors hover:bg-[#6D28D9] sm:flex"
+              >
+                Entrar
+              </button>
+            )}
+
+            <div className="relative hidden shrink-0 sm:block" ref={mobileRegionDropdownRef}>
               <button
                 type="button"
                 onClick={() => {
@@ -897,7 +1079,7 @@ export function Navbar({
                 aria-expanded={regionOpen}
                 aria-haspopup="listbox"
                 aria-label="Cambiar país o moneda"
-                className="flex h-8 items-center gap-1 rounded-lg border border-white/10 bg-white/[0.05] px-1.5 text-[11px] font-semibold text-white transition-colors hover:bg-white/10 whitespace-nowrap shrink-0 min-[375px]:px-2 sm:h-9 sm:px-2.5 sm:text-xs"
+                className="flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl border border-white/[0.12] bg-white/[0.05] px-2.5 text-xs font-semibold text-white transition-colors hover:bg-white/10"
               >
                 <span>{currentRegion.flag}</span>
                 <span>{currentRegion.code === 'LATAM' ? 'USD' : currentRegion.code}</span>
@@ -907,7 +1089,7 @@ export function Navbar({
                 <div
                   role="listbox"
                   aria-label="Seleccionar país o moneda"
-                  className="absolute right-0 top-full mt-2 w-64 origin-top-right rounded-xl border border-white/10 bg-[#121222]/98 p-1.5 shadow-2xl backdrop-blur-xl z-50"
+                  className="absolute right-0 top-full z-50 mt-2 w-64 origin-top-right rounded-xl border border-white/10 bg-[#121222]/98 p-1.5 shadow-2xl backdrop-blur-xl"
                 >
                   {(['ES', 'LATAM'] as RegionCode[]).map((code) => {
                     const item = REGIONS[code];
@@ -933,7 +1115,7 @@ export function Navbar({
                           isEsDisabled
                             ? 'cursor-not-allowed text-gray-500 opacity-75 hover:bg-white/[0.03]'
                             : selected
-                            ? 'bg-[#7C3AED]/25 text-white font-semibold'
+                            ? 'bg-[#7C3AED]/25 font-semibold text-white'
                             : 'text-gray-300 hover:bg-white/[0.06] hover:text-white'
                         }`}
                       >
@@ -962,6 +1144,10 @@ export function Navbar({
                   )}
                 </div>
               )}
+            </div>
+
+            <div className="shrink-0" ref={mobileMenuRef}>
+              {renderHamburgerMenu('mobile')}
             </div>
           </div>
         </div>

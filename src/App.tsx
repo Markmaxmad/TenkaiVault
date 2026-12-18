@@ -182,6 +182,32 @@ function parseHashRoute(): {
   return { view: 'home' };
 }
 
+function normalizeHashTarget(nextHash: string): string {
+  if (!nextHash || nextHash === '#' || nextHash === '#/') {
+    return `${window.location.pathname}${window.location.search}`;
+  }
+  return nextHash;
+}
+
+function getCurrentHistoryDepth(): number {
+  const depth = Number((window.history.state as { depth?: number } | null)?.depth);
+  return Number.isFinite(depth) && depth >= 0 ? depth : 0;
+}
+
+function navigateHash(nextHash: string, mode: 'push' | 'replace' = 'push') {
+  const currentHash = window.location.hash || '';
+  const targetHash = !nextHash || nextHash === '#' || nextHash === '#/' ? '' : nextHash;
+  const targetUrl = normalizeHashTarget(nextHash);
+  const currentDepth = getCurrentHistoryDepth();
+
+  if (currentHash === targetHash || mode === 'replace') {
+    window.history.replaceState({ tenkai: true, depth: currentDepth }, '', targetUrl);
+    return;
+  }
+
+  window.history.pushState({ tenkai: true, depth: currentDepth + 1 }, '', targetUrl);
+}
+
 export function App() {
   const catalogMangas = MANGAS as MangaItem[];
   const curatedSeriesGroups = useMemo(
@@ -237,6 +263,82 @@ export function App() {
 
   const [activeGuide, setActiveGuide] = useState<BuyingGuide | null>(null);
   const [legalTopic, setLegalTopic] = useState<LegalTopic | null>(null);
+  const submittedSearchRef = useRef(submittedSearch);
+  useEffect(() => {
+    submittedSearchRef.current = submittedSearch;
+  }, [submittedSearch]);
+
+  const activeOverlayRef = useRef<'vault' | 'guide' | 'legal' | null>(null);
+  const overlayTokenRef = useRef<string | null>(null);
+
+  const pushOverlayHistory = useCallback((kind: 'vault' | 'guide' | 'legal') => {
+    if (activeOverlayRef.current === kind) return;
+    const token = `${kind}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    activeOverlayRef.current = kind;
+    overlayTokenRef.current = token;
+    window.history.pushState(
+      {
+        ...(window.history.state && typeof window.history.state === 'object'
+          ? window.history.state
+          : {}),
+        tenkai: true,
+        depth: getCurrentHistoryDepth() + 1,
+        overlay: kind,
+        overlayToken: token,
+      },
+      '',
+      window.location.href
+    );
+  }, []);
+
+  const closeOverlay = useCallback(
+    (kind: 'vault' | 'guide' | 'legal', viaNavigation = false) => {
+      if (kind === 'vault') setVaultOpen(false);
+      if (kind === 'guide') setActiveGuide(null);
+      if (kind === 'legal') setLegalTopic(null);
+
+      if (activeOverlayRef.current === kind) {
+        const currentToken = (window.history.state as { overlayToken?: string } | null)
+          ?.overlayToken;
+        const matchesTop = currentToken && currentToken === overlayTokenRef.current;
+        activeOverlayRef.current = null;
+        overlayTokenRef.current = null;
+        if (matchesTop) {
+          if (viaNavigation) {
+            window.history.replaceState(
+              { tenkai: true, depth: getCurrentHistoryDepth() },
+              '',
+              window.location.href
+            );
+          } else {
+            window.history.back();
+          }
+        }
+      }
+    },
+    []
+  );
+
+  const openVaultOverlay = useCallback(() => {
+    pushOverlayHistory('vault');
+    setVaultOpen(true);
+  }, [pushOverlayHistory]);
+
+  const openGuideOverlay = useCallback(
+    (guide: BuyingGuide) => {
+      pushOverlayHistory('guide');
+      setActiveGuide(guide);
+    },
+    [pushOverlayHistory]
+  );
+
+  const openLegalOverlay = useCallback(
+    (topic: LegalTopic) => {
+      pushOverlayHistory('legal');
+      setLegalTopic(topic);
+    },
+    [pushOverlayHistory]
+  );
   const [toastState, setToastState] = useState<{
     message: string;
     tone: ToastTone;
@@ -534,18 +636,42 @@ export function App() {
             initialVolumeNumber: parsed.vol ?? 1,
             requestedVolume: parsed.vol ?? null,
             routeSyncId: routeSyncCounterRef.current,
-            cameFromResults: Boolean(submittedSearch),
+            cameFromResults: Boolean(submittedSearchRef.current),
           });
         }
-      } else {
-        setDetailState(null);
+        return;
       }
+
+      setDetailState(null);
+      setSubmittedSearch('');
+      setSearchQuery('');
+    };
+
+    const handlePopState = () => {
+      if (activeOverlayRef.current) {
+        const stateToken = (window.history.state as { overlayToken?: string } | null)
+          ?.overlayToken;
+        if (stateToken !== overlayTokenRef.current) {
+          const closing = activeOverlayRef.current;
+          activeOverlayRef.current = null;
+          overlayTokenRef.current = null;
+          if (closing === 'vault') setVaultOpen(false);
+          if (closing === 'guide') setActiveGuide(null);
+          if (closing === 'legal') setLegalTopic(null);
+          return;
+        }
+      }
+      syncFromHash();
     };
 
     syncFromHash();
+    window.addEventListener('popstate', handlePopState);
     window.addEventListener('hashchange', syncFromHash);
-    return () => window.removeEventListener('hashchange', syncFromHash);
-  }, [findSeriesBySlugOrId, submittedSearch]);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+      window.removeEventListener('hashchange', syncFromHash);
+    };
+  }, [findSeriesBySlugOrId]);
 
   const savedIds = useMemo(
     () => savedRecords.map((rec) => rec.manga_id),
@@ -555,7 +681,7 @@ export function App() {
   const openAuthView = useCallback((mode: 'login' | 'register', reason?: string) => {
     setAuthReasonMessage(reason || null);
     setAppRoute({ kind: 'auth', mode });
-    window.history.replaceState(null, '', `#/auth/${mode}`);
+    navigateHash(`#/auth/${mode}`, 'push');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, []);
 
@@ -566,7 +692,7 @@ export function App() {
       await refreshVaultForUser(loggedUser);
       if (appRoute.kind === 'auth') {
         setAppRoute({ kind: 'home' });
-        window.history.replaceState(null, '', '#');
+        navigateHash('#', 'replace');
       }
       showToast(`Bienvenido a Tenkai Vault, ${loggedUser.name}`);
     },
@@ -580,9 +706,9 @@ export function App() {
     setVaultSyncIssue(null);
     setExpiredVaultNotice(null);
     setStockAlerts([]);
-    setVaultOpen(false);
+    closeOverlay('vault', true);
     showToast('Sesión cerrada.');
-  }, [showToast]);
+  }, [closeOverlay, showToast]);
 
   const handleOpenSeriesDetail = useCallback(
     (
@@ -615,7 +741,7 @@ export function App() {
       const nextHash = `#/manga/${encodeURIComponent(series.seriesId)}${
         volNum ? `?tomo=${volNum}` : ''
       }`;
-      window.history.replaceState(null, '', nextHash);
+      navigateHash(nextHash, 'push');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
     []
@@ -661,7 +787,7 @@ export function App() {
     setSearchQuery(clean);
     setSubmittedSearch(clean);
     setRecentSearches(addRecentSearch(clean));
-    window.history.replaceState(null, '', `#/buscar/${encodeURIComponent(clean)}`);
+    navigateHash(`#/buscar/${encodeURIComponent(clean)}`, 'push');
     window.setTimeout(() => {
       document
         .getElementById('resultados-busqueda')
@@ -701,27 +827,25 @@ export function App() {
     setSubmittedSearch('');
     setDetailState(null);
     if (window.location.hash.startsWith('#/buscar/') || window.location.hash.startsWith('#/manga/')) {
-      window.history.replaceState(null, '', '#');
+      navigateHash('#', 'replace');
     }
   }, []);
 
   const handleBackToCatalog = useCallback(() => {
+    const wasSubRoute =
+      Boolean(detailState) || Boolean(submittedSearch) || Boolean(window.location.hash);
     setDetailState(null);
     setSubmittedSearch('');
     setSearchQuery('');
     setAppRoute({ kind: 'home' });
-    window.history.replaceState(null, '', '#');
+    navigateHash('#', wasSubRoute ? 'push' : 'replace');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, []);
+  }, [detailState, submittedSearch]);
 
   const handleBackToResults = useCallback(() => {
     setDetailState(null);
     if (submittedSearch) {
-      window.history.replaceState(
-        null,
-        '',
-        `#/buscar/${encodeURIComponent(submittedSearch)}`
-      );
+      navigateHash(`#/buscar/${encodeURIComponent(submittedSearch)}`, 'replace');
       window.setTimeout(() => {
         document
           .getElementById('resultados-busqueda')
@@ -732,11 +856,13 @@ export function App() {
 
   const handleNavSelect = useCallback(
     (section: NavSectionKey) => {
+      const wasSubRoute =
+        appRoute.kind !== 'home' || Boolean(detailState) || Boolean(submittedSearch);
       setActiveNav(section);
       setAppRoute({ kind: 'home' });
       setDetailState(null);
       setSubmittedSearch('');
-      window.history.replaceState(null, '', '#');
+      navigateHash('#', wasSubRoute ? 'push' : 'replace');
 
       const categoryMap: Partial<Record<NavSectionKey, CatalogFilterCategory>> = {
         shonen: 'Shōnen',
@@ -1009,8 +1135,15 @@ export function App() {
             authReady={authReady}
             onAuthSuccess={handleAuthSuccess}
             onBackToSite={() => {
+              if (
+                (window.history.state as { tenkai?: boolean } | null)?.tenkai &&
+                getCurrentHistoryDepth() > 0
+              ) {
+                window.history.back();
+                return;
+              }
               setAppRoute({ kind: 'home' });
-              window.history.replaceState(null, '', '#');
+              navigateHash('#', 'replace');
             }}
             onUserSignedOut={() => {
               setUser(null);
@@ -1032,12 +1165,20 @@ export function App() {
             reasonMessage={authReasonMessage}
             onModeChange={(nextMode) => {
               setAppRoute({ kind: 'auth', mode: nextMode });
-              window.history.replaceState(null, '', `#/auth/${nextMode}`);
+              navigateHash(`#/auth/${nextMode}`, 'replace');
             }}
             onBack={() => {
+              if (
+                (window.history.state as { tenkai?: boolean } | null)?.tenkai &&
+                getCurrentHistoryDepth() > 0
+              ) {
+                setAuthReasonMessage(null);
+                window.history.back();
+                return;
+              }
               setAppRoute({ kind: 'home' });
               setAuthReasonMessage(null);
-              window.history.replaceState(null, '', '#');
+              navigateHash('#', 'replace');
             }}
             onAuthSuccess={handleAuthSuccess}
           />
@@ -1069,7 +1210,7 @@ export function App() {
             openAuthView('login', 'Inicia sesión para consultar tu colección en Mi Vault.');
             return;
           }
-          setVaultOpen(true);
+          openVaultOverlay();
           void refreshVaultForUser(user);
         }}
         mangas={catalogMangas}
@@ -1109,7 +1250,7 @@ export function App() {
                   const nextHash = `#/manga/${encodeURIComponent(
                     detailState.series.seriesId
                   )}?tomo=${volNum}`;
-                  window.history.replaceState(null, '', nextHash);
+                  navigateHash(nextHash, 'replace');
                 }
               }}
               onToggleSave={handleToggleSaveMangaItem}
@@ -1202,14 +1343,14 @@ export function App() {
               }
             />
 
-            <GuidesSection onSelectGuide={setActiveGuide} />
+            <GuidesSection onSelectGuide={openGuideOverlay} />
           </>
         )}
       </main>
 
       <Footer
         onNavSelect={handleNavSelect}
-        onOpenLegal={setLegalTopic}
+        onOpenLegal={openLegalOverlay}
         user={user}
         onOpenAuth={(mode) => openAuthView(mode)}
         onAuthSuccess={handleAuthSuccess}
@@ -1220,7 +1361,7 @@ export function App() {
         <Suspense fallback={null}>
           <VaultDrawer
             open={vaultOpen}
-            onClose={() => setVaultOpen(false)}
+            onClose={() => closeOverlay('vault')}
             user={user}
             onLogout={handleLogout}
             savedRecords={savedRecords}
@@ -1229,15 +1370,15 @@ export function App() {
             liveCatalogCovers={liveCatalogCovers}
             region={region}
             onSelectManga={(manga) => {
-              setVaultOpen(false);
+              closeOverlay('vault', true);
               handleSelectMangaItem(manga);
             }}
             onSelectCatalogManga={(item, volNum) => {
-              setVaultOpen(false);
+              closeOverlay('vault', true);
               handleSelectCatalogManga(item, volNum ?? 1);
             }}
             onSearchSavedTitle={(title) => {
-              setVaultOpen(false);
+              closeOverlay('vault', true);
               handleSubmitSearch(title);
             }}
             onRemoveSaved={handleRemoveSaved}
@@ -1267,8 +1408,9 @@ export function App() {
         <Suspense fallback={null}>
           <GuideModal
             guide={activeGuide}
-            onClose={() => setActiveGuide(null)}
+            onClose={() => closeOverlay('guide')}
             onExploreGenre={(genre) => {
+              closeOverlay('guide', true);
               const map: Record<string, CatalogFilterCategory> = {
                 Todos: 'Todos',
                 Shonen: 'Shōnen',
@@ -1293,7 +1435,7 @@ export function App() {
 
       {legalTopic && (
         <Suspense fallback={null}>
-          <LegalModal topic={legalTopic} onClose={() => setLegalTopic(null)} />
+          <LegalModal topic={legalTopic} onClose={() => closeOverlay('legal')} />
         </Suspense>
       )}
 
