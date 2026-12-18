@@ -397,6 +397,9 @@ export function Navbar({
   const closeSearchAfterPick = () => {
     setDropdownOpen(false);
     inputRef.current?.blur();
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
     if (!isDesktop) {
       setMobileSearchOpen(false);
     }
@@ -687,6 +690,7 @@ export function Navbar({
             id="tenkai-header-search"
             ref={inputRef}
             type="search"
+            enterKeyHint="search"
             role="combobox"
             aria-autocomplete="list"
             aria-expanded={dropdownOpen && totalOptions > 0}

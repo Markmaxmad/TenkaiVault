@@ -94,6 +94,7 @@ interface MangaDetailViewProps {
   onVolumeOrEditionChange?: (volumeNumber: number | null, editionName: string) => void;
   onToggleSave: (manga: MangaItem) => void;
   onSelectRelatedSeries: (series: SeriesGroup) => void;
+  onExploreSimilarInCatalog?: (genre: string) => void;
   onBackToCatalog: () => void;
   onBackToResults?: () => void;
   onTrackOfferClick: (mangaTitle: string, store: string) => void;
@@ -135,13 +136,13 @@ function RelatedMangaCard({
         onSelect(relSeries);
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }}
-      className="group flex flex-col justify-between rounded-2xl border border-white/10 bg-[#0B0B14]/85 p-3.5 text-left transition-[border-color,background-color,box-shadow] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:border-violet-400/50 hover:bg-[#16142A] hover:shadow-[0_14px_32px_-10px_rgba(124,58,237,0.35),0_0_0_1px_rgba(167,139,250,0.16)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+      className="group flex flex-col justify-between rounded-xl border border-white/10 bg-[#0B0B14]/85 p-2.5 text-left transition-[border-color,background-color,box-shadow] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:border-violet-400/50 hover:bg-[#16142A] hover:shadow-[0_14px_32px_-10px_rgba(124,58,237,0.35),0_0_0_1px_rgba(167,139,250,0.16)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] sm:rounded-2xl sm:p-3.5"
     >
       <div className="w-full">
         <div
           ref={surfaceRef}
           {...tiltHandlers}
-          className="relative w-full overflow-hidden rounded-xl transition-shadow duration-300 group-hover:shadow-[0_12px_24px_rgba(124,58,237,0.24)]"
+          className="relative w-full overflow-hidden rounded-lg transition-shadow duration-300 group-hover:shadow-[0_12px_24px_rgba(124,58,237,0.24)] sm:rounded-xl"
         >
           <MangaCoverArt
             manga={primaryItem}
@@ -155,28 +156,28 @@ function RelatedMangaCard({
           <div
             ref={glareRef}
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 z-20 rounded-xl opacity-0 transition-opacity duration-200"
+            className="pointer-events-none absolute inset-0 z-20 rounded-lg opacity-0 transition-opacity duration-200 sm:rounded-xl"
           />
         </div>
 
-        <p className="mt-3 text-[11px] font-semibold leading-snug text-violet-300">
+        <p className="mt-2 line-clamp-2 text-[10px] font-semibold leading-snug text-violet-300 sm:mt-3 sm:text-[11px]">
           {reason}
         </p>
-        <h3 className="mt-1 line-clamp-1 text-base font-bold text-white transition-colors group-hover:text-violet-200">
+        <h3 className="mt-1 line-clamp-2 text-[13px] font-bold leading-snug text-white transition-colors group-hover:text-violet-200 sm:line-clamp-1 sm:text-base">
           {relSeries.seriesTitle}
         </h3>
-        <p className="mt-0.5 line-clamp-1 text-xs text-[#B4B9C7]">
+        <p className="mt-0.5 line-clamp-1 text-[11px] text-[#B4B9C7] sm:text-xs">
           {relSeries.author}
         </p>
       </div>
 
-      <div className="mt-3 flex w-full items-center justify-between border-t border-white/10 pt-2.5">
-        <span className="font-mono-nums text-xs font-semibold text-gray-300">
+      <div className="mt-2.5 flex w-full items-center justify-between border-t border-white/10 pt-2 sm:mt-3 sm:pt-2.5">
+        <span className="font-mono-nums hidden text-xs font-semibold text-gray-300 sm:inline">
           Ver tomos a la venta
         </span>
-        <span className="inline-flex items-center gap-1 text-xs font-semibold text-violet-300 transition-colors group-hover:text-white">
+        <span className="inline-flex w-full items-center justify-between gap-1 text-[11px] font-semibold text-violet-300 transition-colors group-hover:text-white sm:w-auto sm:justify-start sm:text-xs">
           <span>Ver ficha</span>
-          <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+          <ArrowUpRight className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
         </span>
       </div>
     </button>
@@ -201,6 +202,7 @@ export function MangaDetailView({
   onVolumeOrEditionChange,
   onToggleSave,
   onSelectRelatedSeries,
+  onExploreSimilarInCatalog,
   onBackToCatalog,
   onBackToResults,
   onTrackOfferClick,
@@ -1946,23 +1948,23 @@ export function MangaDetailView({
       {relatedRecommendations.length > 0 && (
         <section
           aria-labelledby="related-mangas-heading"
-          className="mt-8 rounded-2xl border border-white/12 bg-[#111120] p-5 shadow-[0_24px_60px_rgba(0,0,0,0.55)] sm:p-7"
+          className="mt-8 rounded-2xl border border-white/12 bg-[#111120] p-3.5 shadow-[0_24px_60px_rgba(0,0,0,0.55)] sm:p-7"
         >
-          <div className="mb-5 flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+          <div className="mb-4 flex flex-col gap-1 sm:mb-5 sm:flex-row sm:items-end sm:justify-between">
             <div>
               <p className="text-xs font-semibold uppercase tracking-wider text-violet-300">
                 Recomendados
               </p>
               <h2
                 id="related-mangas-heading"
-                className="font-display mt-1 text-2xl font-extrabold uppercase tracking-tight text-white sm:text-3xl"
+                className="font-display mt-1 text-xl font-extrabold uppercase tracking-tight text-white sm:text-3xl"
               >
                 Si te gusta {series.seriesTitle}
               </h2>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-4 lg:grid-cols-4">
             {relatedRecommendations.map(({ series: relSeries, reason }) => {
               const primaryItem = relSeries.items[0];
               const relCatId = relSeries.seriesId.startsWith('catalog-')
@@ -1986,6 +1988,23 @@ export function MangaDetailView({
                 />
               );
             })}
+          </div>
+
+          <div className="mt-5 flex justify-center sm:mt-6">
+            <button
+              type="button"
+              onClick={() => {
+                if (onExploreSimilarInCatalog) {
+                  onExploreSimilarInCatalog(series.genre);
+                } else {
+                  onBackToCatalog();
+                }
+              }}
+              className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-xl border border-violet-400/45 bg-gradient-to-r from-[#7C3AED] to-indigo-600 px-5 py-2.5 text-xs font-bold text-white shadow-[0_0_20px_rgba(124,58,237,0.35)] transition-all hover:from-violet-500 hover:to-indigo-500 hover:shadow-[0_0_26px_rgba(124,58,237,0.55)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-400 sm:w-auto sm:px-6 sm:text-sm"
+            >
+              <span>Buscar más</span>
+              <ArrowUpRight className="h-4 w-4 shrink-0" aria-hidden="true" />
+            </button>
           </div>
         </section>
       )}

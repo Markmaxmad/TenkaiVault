@@ -842,6 +842,31 @@ export function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [detailState, submittedSearch]);
 
+  const handleExploreSimilarInCatalog = useCallback((genre: string) => {
+    const map: Record<string, CatalogFilterCategory> = {
+      Shonen: 'Shōnen',
+      'Shōnen': 'Shōnen',
+      Deportes: 'Deportes',
+      'Comedia romántica': 'Comedia Romántica',
+      'Comedia Romántica': 'Comedia Romántica',
+      Seinen: 'Seinen',
+      'Shōjo': 'Shōjo',
+      'Acción / Fantasía': 'Acción / Fantasía',
+    };
+    setActiveCategory(map[genre] || 'Todos');
+    setCatalogFilterQuery('');
+    setDetailState(null);
+    setSubmittedSearch('');
+    setSearchQuery('');
+    setAppRoute({ kind: 'home' });
+    navigateHash('#', 'push');
+    window.setTimeout(() => {
+      document
+        .getElementById('comparativas')
+        ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 80);
+  }, []);
+
   const handleBackToResults = useCallback(() => {
     setDetailState(null);
     if (submittedSearch) {
@@ -1261,6 +1286,7 @@ export function App() {
                   requestedVolume: null,
                 })
               }
+              onExploreSimilarInCatalog={handleExploreSimilarInCatalog}
               onBackToCatalog={handleBackToCatalog}
               onBackToResults={handleBackToResults}
               onTrackOfferClick={handleTrackOfferClick}

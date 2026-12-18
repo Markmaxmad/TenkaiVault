@@ -6,12 +6,9 @@ import {
   Building2,
   Check,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   ChevronUp,
   Flame,
   Layers,
-  Loader2,
   RotateCcw,
   Search,
   ShoppingBag,
@@ -28,9 +25,7 @@ import {
 import { Editorial, RegionCode } from '../types/manga';
 import {
   fetchCatalogBookCover,
-  fetchGoogleBooksVolumeCardCover,
   getCachedCatalogBookCover,
-  getCachedGoogleBooksCardCover,
 } from '../services/coverService';
 import { ImageWithFallback } from './ImageWithFallback';
 import {
@@ -192,7 +187,6 @@ function CatalogMangaCard({
     perspectivePx: 900,
   });
   const cleanTitle = useMemo(() => item.title.replace(/\s*\([^)]*\)/g, '').trim(), [item.title]);
-  const [selectedVol, setSelectedVol] = useState<number>(1);
   const initialCachedCover = batchCoverUrl || getCachedCatalogBookCover(item.id) || null;
   const [coverUrl, setCoverUrl] = useState<string | null>(initialCachedCover);
   const [hasRequestedCover, setHasRequestedCover] = useState<boolean>(() =>
@@ -206,18 +200,13 @@ function CatalogMangaCard({
     source: 'none',
   });
 
-  const volumeOptions = useMemo(
-    () => Array.from({ length: Math.max(1, item.totalVolumes) }, (_, idx) => idx + 1),
-    [item.totalVolumes]
-  );
-
   useEffect(() => {
-    if (selectedVol === 1 && batchCoverUrl && !batchCoverUrl.startsWith('data:')) {
+    if (batchCoverUrl && !batchCoverUrl.startsWith('data:')) {
       setCoverUrl(batchCoverUrl);
       setHasRequestedCover(true);
       setIsLoadingCover(false);
     }
-  }, [batchCoverUrl, selectedVol]);
+  }, [batchCoverUrl]);
 
   useEffect(() => {
     const el = cardRef.current;
@@ -244,7 +233,7 @@ function CatalogMangaCard({
 
   // Carga de portada inicial del Tomo 1
   useEffect(() => {
-    if (!isVisible || selectedVol !== 1 || hasRequestedCover) return;
+    if (!isVisible || hasRequestedCover) return;
 
     const controller = new AbortController();
     setIsLoadingCover(true);
@@ -269,52 +258,7 @@ function CatalogMangaCard({
       });
 
     return () => controller.abort();
-  }, [isVisible, selectedVol, hasRequestedCover, item]);
-
-  // Actualización dinámica de portada al cambiar de tomo usando Google Books API + localStorage
-  useEffect(() => {
-    if (selectedVol === 1) {
-      const vol1Cached = batchCoverUrl || getCachedCatalogBookCover(item.id) || null;
-      if (vol1Cached) {
-        setCoverUrl(vol1Cached);
-        setIsLoadingCover(false);
-        setHasRequestedCover(true);
-      } else {
-        setHasRequestedCover(false);
-      }
-      return;
-    }
-
-    const cachedVol = getCachedGoogleBooksCardCover(cleanTitle, selectedVol);
-    if (cachedVol) {
-      setCoverUrl(cachedVol);
-      setIsLoadingCover(false);
-      return;
-    }
-
-    const controller = new AbortController();
-    setCoverUrl(null);
-    setIsLoadingCover(true);
-
-    fetchGoogleBooksVolumeCardCover(cleanTitle, selectedVol, controller.signal)
-      .then((resolved) => {
-        if (!controller.signal.aborted) {
-          setCoverUrl(resolved && !resolved.startsWith('data:') ? resolved : null);
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setCoverUrl(null);
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setIsLoadingCover(false);
-        }
-      });
-
-    return () => controller.abort();
-  }, [selectedVol, cleanTitle, batchCoverUrl, item.id]);
+  }, [isVisible, hasRequestedCover, item]);
 
   useEffect(() => {
     if (!isVisible) return;
@@ -322,7 +266,6 @@ function CatalogMangaCard({
 
     fetchLiveMangaPrices({
       keys: getCatalogSeriesLookupKeys(item.id),
-      volumeNumber: selectedVol === 1 ? undefined : selectedVol,
       region,
       skipGoogleFallback: true,
       signal: controller.signal,
@@ -343,12 +286,12 @@ function CatalogMangaCard({
       });
 
     return () => controller.abort();
-  }, [isVisible, item.id, region, selectedVol]);
+  }, [isVisible, item.id, region]);
 
   const handleAllFailed = () => {
     setCoverUrl(null);
     setIsLoadingCover(false);
-    if (selectedVol === 1 && !healingAttempted) {
+    if (!healingAttempted) {
       setHealingAttempted(true);
       setHasRequestedCover(false);
     }
@@ -371,10 +314,10 @@ function CatalogMangaCard({
         ? findSpecialCatalogEntry({
             catalogId: item.id,
             title: cleanTitle,
-            volumeNumber: selectedVol,
+            volumeNumber: 1,
           })
         : null,
-    [region, item.id, cleanTitle, selectedVol]
+    [region, item.id, cleanTitle]
   );
 
   const cheapestSpecialStore = useMemo(
@@ -388,10 +331,10 @@ function CatalogMangaCard({
         catalogId: item.id,
         seriesTitle: cleanTitle,
         editorial: item.editorial,
-        volumeNumber: selectedVol,
+        volumeNumber: 1,
         region,
       }),
-    [item.id, cleanTitle, item.editorial, selectedVol, region]
+    [item.id, cleanTitle, item.editorial, region]
   );
 
   const effectiveBuyUrl =
@@ -416,39 +359,37 @@ function CatalogMangaCard({
       initial={index >= 5 ? { opacity: 0, y: 10 } : false}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.2, delay: animateStaggerDelay, ease: [0.16, 1, 0.3, 1] }}
-      className="group flex flex-col justify-between rounded-2xl border border-white/10 bg-[#121222]/85 p-2.5 backdrop-blur-md transition-[border-color,background-color,box-shadow] duration-200 hover:border-[#7C3AED]/60 hover:bg-[#16162A] hover:shadow-[0_14px_34px_rgba(124,58,237,0.18)]"
+      className="group flex flex-col justify-between rounded-xl border border-white/10 bg-[#121222]/85 p-2 backdrop-blur-md transition-[border-color,background-color,box-shadow] duration-200 hover:border-[#7C3AED]/60 hover:bg-[#16162A] hover:shadow-[0_14px_34px_rgba(124,58,237,0.18)] sm:rounded-2xl sm:p-2.5"
     >
       <div>
-        {/* Portada completa (3:4) con guardado en esquina y sección/ventas abajo */}
+        {/* Portada limpia (más compacta en móvil) con guardado en esquina y categoría/editorial abajo */}
         <div
           ref={surfaceRef}
           {...tiltHandlers}
-          onClick={() => onSelectCatalogManga?.(item, selectedVol)}
+          onClick={() => onSelectCatalogManga?.(item, 1)}
           role={onSelectCatalogManga ? 'button' : undefined}
           tabIndex={onSelectCatalogManga ? 0 : undefined}
           onKeyDown={(e) => {
             if (onSelectCatalogManga && (e.key === 'Enter' || e.key === ' ')) {
               e.preventDefault();
-              onSelectCatalogManga(item, selectedVol);
+              onSelectCatalogManga(item, 1);
             }
           }}
           aria-label={onSelectCatalogManga ? `Ver todos los tomos de ${item.title}` : undefined}
-          className={`relative aspect-[3/4] w-full overflow-hidden rounded-xl border border-white/10 bg-[#0B0B14] shadow-inner transition-shadow duration-300 group-hover:border-violet-400/45 group-hover:shadow-[0_14px_30px_rgba(124,58,237,0.28)] ${
+          className={`relative aspect-[4/5] w-full overflow-hidden rounded-lg border border-white/10 bg-[#0B0B14] shadow-inner transition-shadow duration-300 group-hover:border-violet-400/45 group-hover:shadow-[0_14px_30px_rgba(124,58,237,0.28)] sm:aspect-[3/4] sm:rounded-xl ${
             onSelectCatalogManga ? 'cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]' : ''
           }`}
         >
           <ImageWithFallback
-            key={`${item.id}-card-vol-${selectedVol}`}
+            key={`${item.id}-card-vol-1`}
             src={coverUrl}
-            fallbackUrls={
-              selectedVol === 1
-                ? [getCachedCatalogBookCover(item.id)].filter((u): u is string => Boolean(u && u !== coverUrl))
-                : []
-            }
-            alt={`Portada de ${item.title} Tomo ${selectedVol}`}
-            title={`${cleanTitle} · Tomo #${selectedVol}`}
+            fallbackUrls={[getCachedCatalogBookCover(item.id)].filter(
+              (u): u is string => Boolean(u && u !== coverUrl)
+            )}
+            alt={`Portada de ${item.title}`}
+            title={cleanTitle}
             subtitle={item.category}
-            volumeNumber={selectedVol}
+            volumeNumber={1}
             externalLoading={isLoadingCover}
             loading={index < 12 ? 'eager' : 'lazy'}
             fetchPriority={index < 6 ? 'high' : 'auto'}
@@ -457,12 +398,6 @@ function CatalogMangaCard({
             onAllFailed={handleAllFailed}
           />
 
-          {isLoadingCover && selectedVol > 1 && (
-            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-[#0B0B14]/45">
-              <Loader2 className="h-5 w-5 animate-spin text-violet-300" aria-hidden="true" />
-            </div>
-          )}
-
           <div
             ref={glareRef}
             aria-hidden="true"
@@ -470,9 +405,11 @@ function CatalogMangaCard({
           />
 
           {bestOffer && bestOfferDrop.hasDrop && (
-            <span className="absolute left-2 top-2 z-20 inline-flex items-center gap-1 rounded-md border border-emerald-400/70 bg-gradient-to-r from-[#7C3AED]/95 to-emerald-500/90 px-1.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wide text-white shadow-[0_0_16px_rgba(16,185,129,0.45)] backdrop-blur-md">
-              <TrendingDown className="h-3 w-3 shrink-0 text-emerald-200" aria-hidden="true" />
-              <span>¡Bajó! -{bestOfferDrop.discountPct}%</span>
+            <span className="absolute left-1.5 top-1.5 z-20 inline-flex items-center gap-0.5 rounded-md border border-emerald-400/70 bg-gradient-to-r from-[#7C3AED]/95 to-emerald-500/90 px-1 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-white shadow-[0_0_16px_rgba(16,185,129,0.45)] backdrop-blur-md sm:left-2 sm:top-2 sm:gap-1 sm:px-1.5 sm:text-[10px]">
+              <TrendingDown className="h-2.5 w-2.5 shrink-0 text-emerald-200 sm:h-3 sm:w-3" aria-hidden="true" />
+              <span>
+                <span className="hidden sm:inline">¡Bajó! </span>-{bestOfferDrop.discountPct}%
+              </span>
             </span>
           )}
 
@@ -489,148 +426,99 @@ function CatalogMangaCard({
                 : `Guardar ${item.title} en Mi Vault`
             }
             aria-pressed={isSaved}
-            className={`absolute right-2 top-2 z-20 flex h-8 w-8 items-center justify-center rounded-lg border backdrop-blur-md transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+            className={`absolute right-1.5 top-1.5 z-20 flex h-7 w-7 items-center justify-center rounded-lg border backdrop-blur-md transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] sm:right-2 sm:top-2 sm:h-8 sm:w-8 ${
               isSaved
                 ? 'border-[#7C3AED] bg-[#7C3AED] text-white shadow-[0_0_14px_rgba(124,58,237,0.65)]'
                 : 'border-white/15 bg-[#0B0B14]/80 text-gray-200 hover:border-[#7C3AED]/70 hover:bg-[#7C3AED]/30 hover:text-white'
             }`}
           >
-            <Bookmark className={`h-3.5 w-3.5 ${isSaved ? 'fill-white' : ''}`} aria-hidden="true" />
+            <Bookmark className={`h-3 w-3 sm:h-3.5 sm:w-3.5 ${isSaved ? 'fill-white' : ''}`} aria-hidden="true" />
           </button>
 
-          {/* Sección, editorial oficial y ventas dentro de la imagen en la parte inferior */}
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col justify-end bg-gradient-to-t from-[#070610]/95 via-[#070610]/85 to-transparent px-2.5 pb-2 pt-9">
-            <div className="flex items-center justify-between gap-1.5">
-              <p className="truncate text-[10px] font-extrabold uppercase tracking-wider text-violet-300 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
+          {/* Categoría y editorial dentro de la portada */}
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 flex flex-col justify-end bg-gradient-to-t from-[#070610]/95 via-[#070610]/70 to-transparent px-2 pb-1.5 pt-6 sm:px-2.5 sm:pb-2 sm:pt-8">
+            <div className="flex items-center justify-between gap-1 sm:gap-1.5">
+              <p className="truncate text-[9px] font-extrabold uppercase tracking-wider text-violet-300 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] sm:text-[10px]">
                 {item.category}
               </p>
-              <span className="shrink-0 text-[10px] font-bold uppercase tracking-wide text-sky-300 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
+              <span className="shrink-0 text-[9px] font-bold uppercase tracking-wide text-sky-300 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] sm:text-[10px]">
                 {item.editorial}
               </span>
             </div>
-            <p className="mt-0.5 truncate text-[10px] font-semibold text-emerald-300 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)]">
+            <p className="mt-0.5 hidden truncate text-[10px] font-semibold text-emerald-300 drop-shadow-[0_1px_3px_rgba(0,0,0,0.95)] sm:block">
               {item.salesBadge}
             </p>
           </div>
         </div>
 
-        {/* Título, creador e insignia real de tomos y estado */}
-        <div className="mt-2">
+        {/* Título y autor */}
+        <div className="mt-1.5 sm:mt-2">
           {onSelectCatalogManga ? (
             <button
               type="button"
-              onClick={() => onSelectCatalogManga(item, selectedVol)}
+              onClick={() => onSelectCatalogManga(item, 1)}
               className="w-full rounded text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
             >
-              <h3 className="font-display line-clamp-2 min-h-[2.15rem] text-[13px] font-extrabold uppercase leading-tight tracking-wide text-white transition-colors group-hover:text-violet-200">
+              <h3 className="font-display line-clamp-1 text-[12px] font-extrabold uppercase leading-tight tracking-wide text-white transition-colors group-hover:text-violet-200 sm:line-clamp-2 sm:min-h-[2.15rem] sm:text-[13px]">
                 {item.title}
               </h3>
             </button>
           ) : (
-            <h3 className="font-display line-clamp-2 min-h-[2.15rem] text-[13px] font-extrabold uppercase leading-tight tracking-wide text-white transition-colors group-hover:text-violet-200">
+            <h3 className="font-display line-clamp-1 text-[12px] font-extrabold uppercase leading-tight tracking-wide text-white transition-colors group-hover:text-violet-200 sm:line-clamp-2 sm:min-h-[2.15rem] sm:text-[13px]">
               {item.title}
             </h3>
           )}
-          <p className="mt-0.5 line-clamp-1 text-[11px] text-[#9CA3AF]">{item.creator}</p>
-          <div className="mt-1.5 flex items-center">
-            <span
-              className={`inline-flex max-w-full items-center gap-1 truncate rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${
-                item.status === 'En publicación'
-                  ? 'border-violet-400/35 bg-[#7C3AED]/15 text-violet-200'
-                  : 'border-white/12 bg-white/[0.04] text-gray-300'
-              }`}
-            >
-              <span className="font-mono-nums font-bold text-white">
-                {item.totalVolumes} {item.totalVolumes === 1 ? 'tomo' : 'tomos'}
-              </span>
-              <span aria-hidden="true">·</span>
-              <span className="truncate">{item.status}</span>
-            </span>
-          </div>
+          <p className="mt-0.5 line-clamp-1 text-[10px] text-[#9CA3AF] sm:text-[11px]">{item.creator}</p>
         </div>
       </div>
 
-      {/* Precio verificado o referencia oficial + Selector de volumen + Acciones */}
-      <div className="mt-2.5 flex flex-col gap-1.5 border-t border-white/10 pt-2">
-        <div className="flex items-center justify-between gap-1.5 px-0.5 text-[11px]">
+      {/* Precio y acciones compactas */}
+      <div className="mt-2 flex flex-col gap-1.5 border-t border-white/10 pt-2">
+        <div className="flex items-center justify-between gap-1 px-0.5 text-[10.5px] sm:gap-1.5 sm:text-[11px]">
           {bestOffer ? (
             <>
-              <span className="font-mono-nums font-extrabold text-emerald-300">
+              <span className="font-mono-nums shrink-0 font-extrabold text-emerald-300">
                 {formatCurrencyPrice(bestOffer.current_price, bestOffer.currency)}
               </span>
-              <span className="truncate text-[10px] font-medium text-[#9CA3AF]">
+              <span className="truncate text-[9.5px] font-medium text-[#9CA3AF] sm:text-[10px]">
                 {bestOffer.store_name}
               </span>
             </>
           ) : specialFixedEntry && cheapestSpecialStore ? (
             <>
-              <span className="font-mono-nums font-extrabold text-emerald-300">
+              <span className="font-mono-nums shrink-0 font-extrabold text-emerald-300">
                 {formatCurrencyPrice(
                   specialFixedEntry.tiendas[cheapestSpecialStore].precio,
                   'MXN'
                 )}
               </span>
-              <span className="truncate text-[10px] font-medium text-[#9CA3AF]">
+              <span className="truncate text-[9.5px] font-medium text-[#9CA3AF] sm:text-[10px]">
                 {SPECIAL_STORE_META[cheapestSpecialStore].label}
               </span>
             </>
           ) : (
             <>
-              <span className="font-mono-nums font-bold text-violet-200">
-                Ref. {formatCurrencyPrice(editorialRef.price, editorialRef.currency)}
+              <span className="font-mono-nums shrink-0 font-bold text-violet-200">
+                {formatCurrencyPrice(editorialRef.price, editorialRef.currency)}
               </span>
-              <span className="truncate text-[10px] font-medium text-[#9CA3AF]">
+              <span className="truncate text-[9.5px] font-medium text-[#9CA3AF] sm:text-[10px]">
                 PVP {item.editorial}
               </span>
             </>
           )}
         </div>
 
-        {/* Selector de tomo (Tomo 1 hasta Tomo N) */}
-        <div className="flex items-center justify-between gap-1 rounded-lg border border-white/12 bg-[#0B0B14]/85 px-1 py-0.5">
-          <button
-            type="button"
-            onClick={() => setSelectedVol((v) => Math.max(1, v - 1))}
-            disabled={selectedVol <= 1}
-            aria-label={`Tomo anterior de ${cleanTitle}`}
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-gray-300 transition-colors hover:bg-[#7C3AED]/25 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent"
-          >
-            <ChevronLeft className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-
-          <select
-            aria-label={`Seleccionar tomo de ${item.title}`}
-            value={selectedVol}
-            onChange={(e) => setSelectedVol(Number(e.target.value))}
-            className="min-w-0 flex-1 cursor-pointer bg-transparent py-1 text-center text-[11px] font-bold text-violet-100 focus:outline-none"
-          >
-            {volumeOptions.map((vol) => (
-              <option key={vol} value={vol} className="bg-[#121224] text-white">
-                Tomo {vol} de {item.totalVolumes}
-              </option>
-            ))}
-          </select>
-
-          <button
-            type="button"
-            onClick={() => setSelectedVol((v) => Math.min(item.totalVolumes, v + 1))}
-            disabled={selectedVol >= item.totalVolumes}
-            aria-label={`Tomo siguiente de ${cleanTitle}`}
-            className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-gray-300 transition-colors hover:bg-[#7C3AED]/25 hover:text-white disabled:opacity-30 disabled:hover:bg-transparent"
-          >
-            <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
-        </div>
-
-        <div className="grid grid-cols-2 gap-1.5">
+        <div className={`grid gap-1.5 ${onSelectCatalogManga ? 'grid-cols-[auto_1fr] sm:grid-cols-2' : 'grid-cols-1'}`}>
           {onSelectCatalogManga && (
             <button
               type="button"
-              onClick={() => onSelectCatalogManga(item, selectedVol)}
-              className="inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg border border-violet-400/40 bg-[#7C3AED]/15 px-2 py-1.5 text-[11px] font-bold text-violet-100 transition-colors hover:border-violet-400 hover:bg-[#7C3AED]/30 hover:text-white whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+              onClick={() => onSelectCatalogManga(item, 1)}
+              aria-label={`Ver tomos de ${item.title}`}
+              title="Ver tomos"
+              className="inline-flex h-8 w-8 items-center justify-center gap-1 rounded-lg border border-violet-400/40 bg-[#7C3AED]/15 text-[11px] font-bold text-violet-100 transition-colors hover:border-violet-400 hover:bg-[#7C3AED]/30 hover:text-white whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] sm:h-[34px] sm:w-auto sm:px-2"
             >
               <Layers className="h-3.5 w-3.5 shrink-0 text-violet-300" aria-hidden="true" />
-              <span>Ver tomos</span>
+              <span className="hidden sm:inline">Ver tomos</span>
             </button>
           )}
 
@@ -638,16 +526,9 @@ function CatalogMangaCard({
             href={effectiveBuyUrl}
             target="_blank"
             rel="nofollow sponsored noopener noreferrer"
-            onClick={() =>
-              onTrackBuyClick(
-                `${item.title} Tomo ${selectedVol}`,
-                effectiveBuyStoreLabel
-              )
-            }
-            aria-label={`Comprar ${item.title} Tomo ${selectedVol}`}
-            className={`inline-flex min-h-[34px] items-center justify-center gap-1 rounded-lg bg-[#7C3AED] px-2 py-1.5 text-[11px] font-bold text-white shadow-[0_0_16px_rgba(124,58,237,0.35)] transition-colors hover:bg-[#6D28D9] whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white ${
-              onSelectCatalogManga ? '' : 'col-span-2'
-            }`}
+            onClick={() => onTrackBuyClick(item.title, effectiveBuyStoreLabel)}
+            aria-label={`Comprar ${item.title}`}
+            className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-[#7C3AED] px-2 text-[11px] font-bold text-white shadow-[0_0_16px_rgba(124,58,237,0.35)] transition-colors hover:bg-[#6D28D9] whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white sm:h-[34px]"
           >
             <ShoppingBag className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>Comprar</span>
@@ -683,8 +564,11 @@ export function ComparatorSection({
   const [genreMenuOpen, setGenreMenuOpen] = useState(false);
   const [editorialMenuOpen, setEditorialMenuOpen] = useState(false);
   const genreDropdownRef = useRef<HTMLDivElement>(null);
+  const desktopGenreDropdownRef = useRef<HTMLDivElement>(null);
   const desktopEditorialDropdownRef = useRef<HTMLDivElement>(null);
   const mobileEditorialDropdownRef = useRef<HTMLDivElement>(null);
+  const catalogSearchInputRef = useRef<HTMLInputElement>(null);
+  const catalogResultsRef = useRef<HTMLDivElement>(null);
   const prevFilterRef = useRef(
     `${activeCategory}|${activeEditorial}|${searchQuery}|${bestDealsOnly}`
   );
@@ -693,12 +577,12 @@ export function ComparatorSection({
     if (!genreMenuOpen && !editorialMenuOpen) return;
     function handleOutside(e: MouseEvent) {
       const target = e.target as Node;
-      if (
-        genreMenuOpen &&
-        genreDropdownRef.current &&
-        !genreDropdownRef.current.contains(target)
-      ) {
-        setGenreMenuOpen(false);
+      if (genreMenuOpen) {
+        const insideDesktopGenre = desktopGenreDropdownRef.current?.contains(target);
+        const insideMobileGenre = genreDropdownRef.current?.contains(target);
+        if (!insideDesktopGenre && !insideMobileGenre) {
+          setGenreMenuOpen(false);
+        }
       }
       if (editorialMenuOpen) {
         const insideDesktop = desktopEditorialDropdownRef.current?.contains(target);
@@ -861,6 +745,22 @@ export function ComparatorSection({
     onResetFilters();
   };
 
+  const handleCatalogSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    catalogSearchInputRef.current?.blur();
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    setGenreMenuOpen(false);
+    setEditorialMenuOpen(false);
+    window.setTimeout(() => {
+      catalogResultsRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }, 120);
+  };
+
   return (
     <section
       id="comparativas"
@@ -895,17 +795,27 @@ export function ComparatorSection({
         </div>
 
         {/* Buscador instantáneo local */}
-        <div className="relative w-full md:w-80 lg:w-96">
+        <form
+          onSubmit={handleCatalogSearchSubmit}
+          role="search"
+          aria-label="Filtrar catálogo de mangas"
+          className="relative w-full md:w-80 lg:w-96"
+        >
           <label htmlFor="catalog-instant-search" className="sr-only">
             Filtrar catálogo por título, autor, categoría o editorial
           </label>
-          <Search
-            className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-violet-300"
-            aria-hidden="true"
-          />
+          <button
+            type="submit"
+            aria-label="Buscar en el catálogo"
+            className="absolute left-2.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-violet-300 transition-colors hover:bg-[#7C3AED]/20 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
+          >
+            <Search className="h-4 w-4" aria-hidden="true" />
+          </button>
           <input
+            ref={catalogSearchInputRef}
             id="catalog-instant-search"
             type="search"
+            enterKeyHint="search"
             value={searchQuery}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Filtrar por título, autor o editorial..."
@@ -921,7 +831,7 @@ export function ComparatorSection({
               <X className="h-4 w-4" aria-hidden="true" />
             </button>
           )}
-        </div>
+        </form>
       </div>
 
       {/* Filtros por categoría y editorial oficial */}
@@ -1110,39 +1020,85 @@ export function ComparatorSection({
           </div>
         </div>
 
-        {/* Vista escritorio (md+): pestañas horizontales + selector editorial oficial */}
+        {/* Vista escritorio (md+): botón Géneros a la izquierda con ventana animada + editorial y ofertas a la derecha */}
         <div className="hidden md:flex md:flex-row md:items-center md:justify-between md:gap-3">
-          <div
-            className="flex flex-wrap items-center gap-2"
-            role="tablist"
-            aria-label="Filtrar catálogo por categoría"
-          >
-            {CATEGORY_FILTERS.map((cat) => {
-              const active = activeCategory === cat.value;
-              return (
-                <button
-                  key={cat.value}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => onCategoryChange(cat.value)}
-                  className={`min-h-[38px] rounded-xl border px-3.5 py-2 text-xs font-bold transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
-                    active
-                      ? 'border-[#7C3AED] bg-[#7C3AED]/25 text-white shadow-[0_0_18px_rgba(124,58,237,0.35)]'
-                      : 'border-white/10 bg-[#0B0B14]/70 text-[#9CA3AF] hover:border-violet-400/40 hover:text-white'
-                  }`}
+          <div ref={desktopGenreDropdownRef} className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                setEditorialMenuOpen(false);
+                setGenreMenuOpen((prev) => !prev);
+              }}
+              aria-expanded={genreMenuOpen}
+              aria-haspopup="listbox"
+              aria-label="Filtrar catálogo por género"
+              className={`inline-flex min-h-[38px] items-center justify-between gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold transition-all whitespace-nowrap focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] ${
+                activeCategory !== 'Todos' || genreMenuOpen
+                  ? 'border-[#7C3AED] bg-[#7C3AED]/25 text-white shadow-[0_0_18px_rgba(124,58,237,0.35)]'
+                  : 'border-white/10 bg-[#0B0B14]/70 text-gray-200 hover:border-violet-400/40 hover:text-white'
+              }`}
+            >
+              <Tags className="h-3.5 w-3.5 shrink-0 text-violet-300" aria-hidden="true" />
+              <span>
+                {activeCategory === 'Todos' ? 'Géneros' : `Género: ${activeCategory}`}
+              </span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 shrink-0 text-gray-300 transition-transform duration-200 ${
+                  genreMenuOpen ? 'rotate-180' : ''
+                }`}
+                aria-hidden="true"
+              />
+            </button>
+
+            <AnimatePresence>
+              {genreMenuOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: -8, scale: 0.97 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: -6, scale: 0.97 }}
+                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                  role="listbox"
+                  aria-label="Seleccionar género del catálogo"
+                  className="absolute left-0 top-full z-50 mt-2 w-64 origin-top-left rounded-xl border border-white/15 bg-[#121224]/98 p-1.5 shadow-[0_20px_48px_rgba(0,0,0,0.85)] backdrop-blur-xl"
                 >
-                  {cat.label}
-                </button>
-              );
-            })}
+                  {CATEGORY_FILTERS.map((cat) => {
+                    const active = activeCategory === cat.value;
+                    return (
+                      <button
+                        key={`desktop-cat-${cat.value}`}
+                        type="button"
+                        role="option"
+                        aria-selected={active}
+                        onClick={() => {
+                          onCategoryChange(cat.value);
+                          setGenreMenuOpen(false);
+                        }}
+                        className={`flex min-h-[38px] w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold transition-colors ${
+                          active
+                            ? 'bg-[#7C3AED]/25 text-white'
+                            : 'text-gray-300 hover:bg-white/[0.06] hover:text-white'
+                        }`}
+                      >
+                        <span className="truncate">{cat.label}</span>
+                        {active && (
+                          <Check className="h-3.5 w-3.5 shrink-0 text-violet-300" aria-hidden="true" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 md:ml-auto shrink-0">
             <div ref={desktopEditorialDropdownRef} className="relative">
               <button
                 type="button"
-                onClick={() => setEditorialMenuOpen((prev) => !prev)}
+                onClick={() => {
+                  setGenreMenuOpen(false);
+                  setEditorialMenuOpen((prev) => !prev);
+                }}
                 aria-expanded={editorialMenuOpen}
                 aria-haspopup="listbox"
                 aria-label="Filtrar catálogo por editorial oficial"
@@ -1251,7 +1207,8 @@ export function ComparatorSection({
       </div>
 
       {/* Cuadrícula del catálogo */}
-      {filteredItems.length === 0 ? (
+      <div ref={catalogResultsRef} className="scroll-mt-24">
+        {filteredItems.length === 0 ? (
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
@@ -1318,7 +1275,7 @@ export function ComparatorSection({
         </motion.div>
       ) : (
         <>
-          <div className="relative z-0 grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
+          <div className="relative z-0 grid grid-cols-2 gap-2.5 sm:gap-4 md:grid-cols-3 lg:grid-cols-5">
             {displayedItems.map((item, idx) => (
               <CatalogMangaCard
                 key={item.id}
@@ -1382,7 +1339,8 @@ export function ComparatorSection({
             </div>
           )}
         </>
-      )}
+        )}
+      </div>
     </section>
   );
 }
