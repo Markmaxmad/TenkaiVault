@@ -501,7 +501,7 @@ export function AuthPage({
           {/* Logo PNG 100% transparente centrado + Titular */}
           <div className="flex flex-col items-center text-center">
             <img
-              src="./assets/aistudio/logo_tenkai_vault_png_7c621237.png"
+              src="/assets/aistudio/logo_tenkai_vault_png_7c621237.png"
               alt="Logo Tenkai Vault"
               className="h-12 w-auto object-contain bg-transparent"
             />

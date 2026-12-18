@@ -135,7 +135,7 @@ export function Footer({
           <div className="max-w-md">
             <div className="flex items-center gap-3">
               <img
-                src="./assets/aistudio/logo_tenkai_vault_png_7c621237.png"
+                src="/assets/aistudio/logo_tenkai_vault_png_7c621237.png"
                 alt="Logo Tenkai Vault"
                 className="h-10 w-auto shrink-0 object-contain bg-transparent"
               />

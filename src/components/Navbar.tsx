@@ -814,7 +814,7 @@ export function Navbar({
             className="flex min-w-0 items-center gap-1.5 rounded-lg text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED] sm:gap-2"
           >
             <img
-              src="./assets/aistudio/logo_tenkai_vault_png_7c621237.png"
+              src="/assets/aistudio/logo_tenkai_vault_png_7c621237.png"
               alt="Logo Tenkai Vault"
               className="h-6 w-auto shrink-0 object-contain bg-transparent min-[375px]:h-7 sm:h-9"
             />

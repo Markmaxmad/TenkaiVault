@@ -294,7 +294,7 @@ export function VaultDrawer({
             <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
               <div className="flex items-center gap-2.5">
                 <img
-                  src="./assets/aistudio/logo_tenkai_vault_png_7c621237.png"
+                  src="/assets/aistudio/logo_tenkai_vault_png_7c621237.png"
                   alt="Tenkai Vault"
                   className="h-8 w-auto bg-transparent object-contain"
                 />

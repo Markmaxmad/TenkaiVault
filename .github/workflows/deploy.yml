@@ -26,11 +26,23 @@ jobs:
           node-version: '22'
       - name: Install dependencies
         run: npm install --legacy-peer-deps
+      - name: Setup Pages
+        uses: actions/configure-pages@v5
       - name: Build with Vite
         env:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || secrets.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY || secrets.VITE_SUPABASE_ANON_KEY }}
+          VITE_GOOGLE_CLIENT_ID: ${{ vars.VITE_GOOGLE_CLIENT_ID || secrets.VITE_GOOGLE_CLIENT_ID }}
           VITE_GOOGLE_BOOKS_API_KEY: ${{ vars.VITE_GOOGLE_BOOKS_API_KEY || secrets.VITE_GOOGLE_BOOKS_API_KEY }}
+          VITE_AMAZON_TAG: ${{ vars.VITE_AMAZON_TAG || secrets.VITE_AMAZON_TAG }}
+          VITE_AMAZON_GLOBAL_TAG: ${{ vars.VITE_AMAZON_GLOBAL_TAG || secrets.VITE_AMAZON_GLOBAL_TAG }}
+          VITE_BUSCALIBRE_TAG: ${{ vars.VITE_BUSCALIBRE_TAG || secrets.VITE_BUSCALIBRE_TAG }}
+          VITE_MERCADOLIBRE_TAG: ${{ vars.VITE_MERCADOLIBRE_TAG || secrets.VITE_MERCADOLIBRE_TAG }}
+          VITE_APPLE_BOOKS_TOKEN: ${{ vars.VITE_APPLE_BOOKS_TOKEN || secrets.VITE_APPLE_BOOKS_TOKEN }}
+          VITE_APPLE_BOOKS_CT: ${{ vars.VITE_APPLE_BOOKS_CT || secrets.VITE_APPLE_BOOKS_CT }}
+          VITE_GOOGLE_PLAY_CAMREF: ${{ vars.VITE_GOOGLE_PLAY_CAMREF || secrets.VITE_GOOGLE_PLAY_CAMREF }}
+          VITE_GOOGLE_PLAY_TAG: ${{ vars.VITE_GOOGLE_PLAY_TAG || secrets.VITE_GOOGLE_PLAY_TAG }}
+          VITE_MANGAMART_TAG: ${{ vars.VITE_MANGAMART_TAG || secrets.VITE_MANGAMART_TAG }}
         run: npm run build
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
