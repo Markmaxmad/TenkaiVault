@@ -264,6 +264,7 @@ function ExternalMangaResultCard({
     fetchVolumeCover(item.seriesTitle, selectedVol, {
       signal: controller.signal,
       alternateTitles: liveVolumes?.alternateTitles || [],
+      skipAiVerification: true,
     })
       .then((res) => {
         if (!controller.signal.aborted) {
@@ -484,7 +485,8 @@ function ExternalMangaResultCard({
             title={displayTitle}
             volumeNumber={selectedVol}
             externalLoading={loadingCover}
-            loading="lazy"
+            loading="eager"
+            fetchPriority="high"
             minWidth={100}
             minHeight={100}
             onStatusChange={handleCoverStatusChange}
@@ -706,6 +708,7 @@ function ResultSeriesCover({
     fetchVolumeCover(series.seriesTitle, requestedVolume, {
       signal: controller.signal,
       alternateTitles: [series.japaneseTitle, ...series.aliases].filter(Boolean),
+      skipAiVerification: true,
     })
       .then((res) => {
         if (!controller.signal.aborted) {
@@ -750,7 +753,7 @@ function ResultSeriesCover({
         title={series.seriesTitle}
         volumeNumber={requestedVolume}
         externalLoading={loading}
-        loading="lazy"
+        loading="eager"
         minWidth={100}
         minHeight={100}
         compact

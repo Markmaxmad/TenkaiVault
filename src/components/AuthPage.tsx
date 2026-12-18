@@ -468,7 +468,7 @@ export function AuthPage({
       ref={scrollContainerRef}
       className="fixed inset-0 z-50 overflow-y-auto overflow-x-hidden overscroll-y-contain bg-[#09090F] text-white"
     >
-      <div className="relative flex min-h-full w-full flex-col justify-between px-4 py-6 sm:px-8">
+      <div className="relative flex min-h-full w-full flex-col justify-between px-4 pb-6 pt-12 sm:px-8">
         {/* Cuadrículas geométricas de esquina */}
         <CornerGridPattern position="top-left" />
         <CornerGridPattern position="bottom-right" />

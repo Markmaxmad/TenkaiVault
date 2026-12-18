@@ -4,7 +4,7 @@ import fsPromises from 'fs/promises';
 import path from 'path';
 import axios from 'axios';
 import * as cheerio from 'cheerio';
-import { resolveMangaIsbn13 } from './isbnResolverServer';
+import { resolveMangaIsbn13 } from './isbnResolverServer.ts';
 
 export type EcommerceRegionCode = 'ES' | 'MX' | 'LATAM';
 
@@ -25,7 +25,7 @@ export interface EcommercePriceRecord {
   product_url: string;
   verified_at: string;
   updated_by: string;
-  previous_price: null;
+  previous_price: number | null;
   is_google_fallback: false;
 }
 
@@ -33,7 +33,7 @@ export interface StoreFetchStatus {
   storeId: string;
   storeName: string;
   status: 'ok' | 'not_found' | 'credentials_required' | 'not_applicable' | 'error';
-  source: 'mercadolibre-api' | 'buscalibre-scraper' | 'amazon-paapi5';
+  source: 'mercadolibre-api' | 'buscalibre-scraper' | 'amazon-paapi5' | 'amazon-creators-api';
   message?: string;
 }
 
@@ -817,9 +817,177 @@ function signAwsV4PaApiRequest(params: {
   };
 }
 
+let cachedServerCreatorsToken: { token: string; expiresAt: number; endpoint: string } | null =
+  null;
+
+function resolveServerCreatorsTokenEndpoint(region: EcommerceRegionCode): string {
+  const versionOverride = sanitizeEnvSecret(process.env.AMAZON_CREATORS_CREDENTIAL_VERSION).toLowerCase();
+  if (versionOverride === 'v3.2' || versionOverride === 'eu') {
+    return 'https://api.amazon.co.uk/auth/o2/token';
+  }
+  if (versionOverride === 'v3.3' || versionOverride === 'fe' || versionOverride === 'jp') {
+    return 'https://api.amazon.co.jp/auth/o2/token';
+  }
+  if (region === 'ES') {
+    return 'https://api.amazon.co.uk/auth/o2/token';
+  }
+  return 'https://api.amazon.com/auth/o2/token';
+}
+
+async function fetchAmazonCreatorsByIsbn(options: {
+  isbn13: string;
+  region: EcommerceRegionCode;
+  seriesId: string;
+  seriesTitle: string;
+  volume: number | null;
+  credentialId: string;
+  credentialSecret: string;
+  partnerTag: string;
+}): Promise<{ record: EcommercePriceRecord | null; status: StoreFetchStatus }> {
+  const cfg = AMAZON_MARKETPLACE_BY_REGION[options.region];
+  const tokenEndpoint = resolveServerCreatorsTokenEndpoint(options.region);
+
+  try {
+    let token =
+      cachedServerCreatorsToken &&
+      cachedServerCreatorsToken.endpoint === tokenEndpoint &&
+      Date.now() < cachedServerCreatorsToken.expiresAt - 60_000
+        ? cachedServerCreatorsToken.token
+        : '';
+
+    if (!token) {
+      const tokenRes = await axios.post<{ access_token?: string; expires_in?: number }>(
+        tokenEndpoint,
+        {
+          grant_type: 'client_credentials',
+          client_id: options.credentialId,
+          client_secret: options.credentialSecret,
+          scope: 'creatorsapi::default',
+        },
+        {
+          headers: { 'Content-Type': 'application/json' },
+          timeout: 6500,
+        }
+      );
+      token = String(tokenRes.data?.access_token || '').trim();
+      if (!token) throw new Error('Token vacío de Amazon Creators API');
+      const ttlMs = (Number(tokenRes.data?.expires_in) || 3600) * 1000;
+      cachedServerCreatorsToken = { token, expiresAt: Date.now() + ttlMs, endpoint: tokenEndpoint };
+    }
+
+    const res = await axios.post(
+      'https://creatorsapi.amazon/catalog/v1/searchitems',
+      {
+        keywords: options.isbn13,
+        searchIndex: 'Books',
+        itemCount: 3,
+        partnerTag: options.partnerTag,
+        partnerType: 'Associates',
+        resources: [
+          'itemInfo.title',
+          'itemInfo.externalIds',
+          'offersV2.listings.price',
+          'offersV2.listings.availability',
+        ],
+      },
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+          'x-marketplace': cfg.marketplace,
+        },
+        timeout: 6500,
+      }
+    );
+
+    const items = Array.isArray(res.data?.itemsResult?.items) ? res.data.itemsResult.items : [];
+    for (const item of items) {
+      const extIds = item?.itemInfo?.externalIds;
+      const isbnVals: string[] = [
+        ...(Array.isArray(extIds?.isbns?.displayValues) ? extIds.isbns.displayValues : []),
+        ...(Array.isArray(extIds?.eans?.displayValues) ? extIds.eans.displayValues : []),
+      ].map((v) => String(v).replace(/[^0-9]/g, ''));
+
+      if (isbnVals.length > 0 && !isbnVals.includes(options.isbn13)) {
+        continue;
+      }
+
+      const listing = Array.isArray(item?.offersV2?.listings) ? item.offersV2.listings[0] : null;
+      const money = listing?.price?.money;
+      const amount = Number(money?.amount);
+      const detailUrl = sanitizeAllowedStoreUrl(item?.detailPageURL, cfg.allowedDomains);
+      if (!Number.isFinite(amount) || amount <= 0 || !detailUrl) continue;
+
+      const currency =
+        typeof money?.currency === 'string' && money.currency.trim()
+          ? money.currency.trim().toUpperCase()
+          : cfg.defaultCurrency;
+      const availabilityType = String(listing?.availability?.type || '').toUpperCase();
+      const inStock = availabilityType ? availabilityType !== 'OUT_OF_STOCK' : true;
+      const basis = Number(listing?.price?.savingBasis?.money?.amount);
+      const previousPrice =
+        Number.isFinite(basis) && basis > amount ? Number(basis.toFixed(2)) : null;
+
+      return {
+        record: {
+          id: `amz-${options.seriesId}-${options.volume ?? 'serie'}-${options.region}`,
+          series_id: options.seriesId,
+          series_title: options.seriesTitle,
+          volume: options.volume,
+          isbn13: options.isbn13,
+          store_id: cfg.storeId,
+          store_name: cfg.storeName,
+          medium: 'physical',
+          region: options.region,
+          price: Number(amount.toFixed(2)),
+          currency,
+          shipping_cost: null,
+          in_stock: inStock,
+          product_url: detailUrl,
+          verified_at: new Date().toISOString(),
+          updated_by: 'amazon-creators-api',
+          previous_price: previousPrice,
+          is_google_fallback: false,
+        },
+        status: {
+          storeId: cfg.storeId,
+          storeName: cfg.storeName,
+          status: 'ok',
+          source: 'amazon-creators-api',
+        },
+      };
+    }
+
+    return {
+      record: null,
+      status: {
+        storeId: cfg.storeId,
+        storeName: cfg.storeName,
+        status: 'not_found',
+        source: 'amazon-creators-api',
+        message: `Amazon Creators API no devolvió ofertas activas para ISBN ${options.isbn13}.`,
+      },
+    };
+  } catch (err) {
+    const statusCode = axios.isAxiosError(err) ? err.response?.status : undefined;
+    if (statusCode === 401) cachedServerCreatorsToken = null;
+    return {
+      record: null,
+      status: {
+        storeId: cfg.storeId,
+        storeName: cfg.storeName,
+        status: 'error',
+        source: 'amazon-creators-api',
+        message: statusCode
+          ? `Amazon Creators API devolvió HTTP ${statusCode}.`
+          : 'No se pudo conectar con Amazon Creators API.',
+      },
+    };
+  }
+}
+
 /**
- * Consulta Amazon Product Advertising API 5.0 (PA-API 5.0) usando credenciales
- * en `process.env`: AMAZON_PAAPI_ACCESS_KEY, AMAZON_PAAPI_SECRET_KEY y AMAZON_PAAPI_PARTNER_TAG.
+ * Consulta Amazon Creators API (OAuth 2.0) o PA-API 5.0 usando credenciales en `process.env`.
  */
 export async function fetchAmazonPaApiByIsbn(options: {
   isbn13: string;
@@ -830,11 +998,27 @@ export async function fetchAmazonPaApiByIsbn(options: {
 }): Promise<{ record: EcommercePriceRecord | null; status: StoreFetchStatus }> {
   const cfg = AMAZON_MARKETPLACE_BY_REGION[options.region];
 
+  const partnerTag = sanitizeEnvSecret(
+    process.env.AMAZON_PARTNER_TAG ||
+      process.env.AMAZON_PAAPI_PARTNER_TAG ||
+      process.env.VITE_AMAZON_GLOBAL_TAG ||
+      process.env.VITE_AMAZON_TAG
+  );
+
+  const creatorsId = sanitizeEnvSecret(process.env.AMAZON_CREATORS_CREDENTIAL_ID);
+  const creatorsSecret = sanitizeEnvSecret(process.env.AMAZON_CREATORS_CREDENTIAL_SECRET);
+
+  if (creatorsId && creatorsSecret && partnerTag) {
+    return fetchAmazonCreatorsByIsbn({
+      ...options,
+      credentialId: creatorsId,
+      credentialSecret: creatorsSecret,
+      partnerTag,
+    });
+  }
+
   const accessKey = sanitizeEnvSecret(process.env.AMAZON_PAAPI_ACCESS_KEY);
   const secretKey = sanitizeEnvSecret(process.env.AMAZON_PAAPI_SECRET_KEY);
-  const partnerTag = sanitizeEnvSecret(
-    process.env.AMAZON_PAAPI_PARTNER_TAG || process.env.VITE_AMAZON_TAG
-  );
 
   if (!accessKey || !secretKey || !partnerTag) {
     return {
@@ -843,9 +1027,9 @@ export async function fetchAmazonPaApiByIsbn(options: {
         storeId: cfg.storeId,
         storeName: cfg.storeName,
         status: 'credentials_required',
-        source: 'amazon-paapi5',
+        source: 'amazon-creators-api',
         message:
-          'Configura AMAZON_PAAPI_ACCESS_KEY, AMAZON_PAAPI_SECRET_KEY y AMAZON_PAAPI_PARTNER_TAG en Settings > Secrets para activar Amazon PA-API 5.0.',
+          'Configura AMAZON_CREATORS_CREDENTIAL_ID, AMAZON_CREATORS_CREDENTIAL_SECRET y AMAZON_PARTNER_TAG en Settings > Secrets.',
       },
     };
   }

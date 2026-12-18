@@ -634,6 +634,157 @@ async function queryAmazonPaApiVol1(
   return null;
 }
 
+let cachedCreatorsToken: { token: string; expiresAt: number } | null = null;
+
+function resolveCreatorsTokenEndpoint(versionRaw?: string): string {
+  const v = (versionRaw || '').trim().toLowerCase();
+  if (v === 'v3.2' || v === 'eu') return 'https://api.amazon.co.uk/auth/o2/token';
+  if (v === 'v3.3' || v === 'fe' || v === 'jp') return 'https://api.amazon.co.jp/auth/o2/token';
+  return 'https://api.amazon.com/auth/o2/token';
+}
+
+async function getAmazonCreatorsAccessToken(creds: {
+  credentialId: string;
+  credentialSecret: string;
+  version?: string;
+}): Promise<string> {
+  if (cachedCreatorsToken && Date.now() < cachedCreatorsToken.expiresAt - 60_000) {
+    return cachedCreatorsToken.token;
+  }
+
+  const tokenUrl = resolveCreatorsTokenEndpoint(creds.version);
+  const res = await axios.post<{ access_token?: string; expires_in?: number }>(
+    tokenUrl,
+    {
+      grant_type: 'client_credentials',
+      client_id: creds.credentialId,
+      client_secret: creds.credentialSecret,
+      scope: 'creatorsapi::default',
+    },
+    {
+      headers: { 'Content-Type': 'application/json' },
+      timeout: 8000,
+    }
+  );
+
+  const token = String(res.data?.access_token || '').trim();
+  if (!token) {
+    throw new Error('No se recibió access_token de Amazon Creators API.');
+  }
+  const ttlMs = (Number(res.data?.expires_in) || 3600) * 1000;
+  cachedCreatorsToken = { token, expiresAt: Date.now() + ttlMs };
+  return token;
+}
+
+async function queryAmazonCreatorsApiVol1(
+  spec: SeriesMatchSpec,
+  creds: {
+    credentialId: string;
+    credentialSecret: string;
+    partnerTag: string;
+    version?: string;
+  }
+): Promise<CompactVerifiedOffer | null> {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const token = await getAmazonCreatorsAccessToken(creds);
+      const res = await axios.post(
+        'https://creatorsapi.amazon/catalog/v1/searchitems',
+        {
+          keywords: `${spec.searchQueries[0] || spec.cleanTitle} Vol. 1 manga`,
+          searchIndex: 'Books',
+          itemCount: 6,
+          partnerTag: creds.partnerTag,
+          partnerType: 'Associates',
+          resources: [
+            'itemInfo.title',
+            'offersV2.listings.price',
+            'offersV2.listings.availability',
+          ],
+        },
+        {
+          headers: {
+            Authorization: `Bearer ${token}`,
+            'Content-Type': 'application/json',
+            'x-marketplace': 'www.amazon.com',
+          },
+          timeout: 8000,
+        }
+      );
+
+      const items = Array.isArray(res.data?.itemsResult?.items)
+        ? res.data.itemsResult.items
+        : [];
+      const candidates: Array<{
+        price: number;
+        previousPrice: number | null;
+        url: string;
+        inStock: boolean;
+        priority: number;
+      }> = [];
+
+      for (const item of items) {
+        const title = String(item?.itemInfo?.title?.displayValue || '').trim();
+        const url = String(item?.detailPageURL || '').trim();
+        if (!title || !url) continue;
+
+        const m = matchesSeriesTitle(title, spec);
+        if (!m.matched) continue;
+        const volInfo = extractVolumeOrEditionOne(title);
+        if (!volInfo || volInfo.vol !== 1) continue;
+
+        const listing = Array.isArray(item?.offersV2?.listings) ? item.offersV2.listings[0] : null;
+        const money = listing?.price?.money;
+        const amount = Number(money?.amount);
+        const currency = String(money?.currency || 'USD').toUpperCase();
+        if (!Number.isFinite(amount) || amount <= 2 || amount > 200 || currency !== 'USD') continue;
+
+        const basis = Number(listing?.price?.savingBasis?.money?.amount);
+        const previousPrice =
+          Number.isFinite(basis) && basis > amount ? Number(basis.toFixed(2)) : null;
+        const avail = String(listing?.availability?.type || '').toUpperCase();
+
+        candidates.push({
+          price: Number(amount.toFixed(2)),
+          previousPrice,
+          url,
+          inStock: avail ? avail !== 'OUT_OF_STOCK' : true,
+          priority: volInfo.priority,
+        });
+      }
+
+      if (candidates.length > 0) {
+        candidates.sort((a, b) => a.priority - b.priority || a.price - b.price);
+        const best = candidates[0];
+        return {
+          s: spec.canonicalId,
+          cid: spec.item.id,
+          v: 1,
+          st: 'amazon-global',
+          m: 'p',
+          r: 'LATAM',
+          p: best.price,
+          pp: best.previousPrice,
+          c: 'USD',
+          ok: best.inStock,
+          u: best.url,
+          at: new Date().toISOString(),
+        };
+      }
+      return null;
+    } catch (err: unknown) {
+      const status = (err as { response?: { status?: number } })?.response?.status;
+      if (status === 401) cachedCreatorsToken = null;
+      if ((status === 429 || status === 503 || status === 401) && attempt === 0) {
+        await sleep(1300);
+        continue;
+      }
+      return null;
+    }
+  }
+  return null;
+}
+
 async function runPool<T, R>(
   items: T[],
   concurrency: number,
@@ -749,15 +900,36 @@ async function main() {
     ]);
   }
 
+  const creatorsId = (process.env.AMAZON_CREATORS_CREDENTIAL_ID || '').trim();
+  const creatorsSecret = (process.env.AMAZON_CREATORS_CREDENTIAL_SECRET || '').trim();
+  const creatorsVersion = (process.env.AMAZON_CREATORS_CREDENTIAL_VERSION || 'v3.1').trim();
   const amzAccessKey = (process.env.AMAZON_PAAPI_ACCESS_KEY || '').trim();
   const amzSecretKey = (process.env.AMAZON_PAAPI_SECRET_KEY || '').trim();
   const amzPartnerTag = (
+    process.env.AMAZON_PARTNER_TAG ||
     process.env.AMAZON_PAAPI_PARTNER_TAG ||
+    process.env.VITE_AMAZON_GLOBAL_TAG ||
     process.env.VITE_AMAZON_TAG ||
     ''
   ).trim();
 
-  if (amzAccessKey && amzSecretKey && amzPartnerTag) {
+  if (creatorsId && creatorsSecret && amzPartnerTag) {
+    console.log(`Amazon Creators API: consultando ${specs.length} series (Amazon Global USD)...`);
+    let amzCount = 0;
+    await runPool(specs, 1, 1150, async (spec) => {
+      const offer = await queryAmazonCreatorsApiVol1(spec, {
+        credentialId: creatorsId,
+        credentialSecret: creatorsSecret,
+        partnerTag: amzPartnerTag,
+        version: creatorsVersion,
+      });
+      if (offer) {
+        amzCount += 1;
+        addOffer(offer);
+      }
+    });
+    console.log(`    -> Amazon Creators API devolvió ${amzCount} ofertas reales.`);
+  } else if (amzAccessKey && amzSecretKey && amzPartnerTag) {
     console.log(`Amazon PA-API 5.0: consultando ${specs.length} series (Amazon Global USD)...`);
     let amzCount = 0;
     await runPool(specs, 1, 1150, async (spec) => {
@@ -774,7 +946,7 @@ async function main() {
     console.log(`    -> Amazon PA-API 5.0 devolvió ${amzCount} ofertas reales.`);
   } else if (amazonOnly) {
     console.error(
-      'Faltan AMAZON_PAAPI_ACCESS_KEY, AMAZON_PAAPI_SECRET_KEY y AMAZON_PAAPI_PARTNER_TAG en el entorno.'
+      'Faltan credenciales de Amazon (AMAZON_CREATORS_CREDENTIAL_ID + AMAZON_CREATORS_CREDENTIAL_SECRET + AMAZON_PARTNER_TAG, o PA-API 5.0) en el entorno.'
     );
     process.exit(1);
   }

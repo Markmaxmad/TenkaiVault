@@ -1,9 +1,9 @@
-import { MANGA_CATALOG } from '../src/data/mangaCatalog';
+import { MANGA_CATALOG } from '../src/data/mangaCatalog.ts';
 import { MANGAS } from '../src/data/mangas.js';
 import {
   STATIC_CATALOG_COVERS,
   STATIC_MAL_COVERS,
-} from '../src/data/verifiedSeriesCovers';
+} from '../src/data/verifiedSeriesCovers.ts';
 
 export interface ServerResolvedVolumeCover {
   coverUrl: string;

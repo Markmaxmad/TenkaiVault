@@ -1,4 +1,4 @@
-import { Editorial } from '../types/manga';
+import type { Editorial } from '../types/manga.ts';
 
 export type CatalogCategory =
   | 'Shōnen'

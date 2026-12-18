@@ -18,6 +18,7 @@ interface MangaCoverArtProps {
   showTitleOverlay?: boolean;
   sizes?: 'sm' | 'md' | 'lg';
   loading?: 'lazy' | 'eager';
+  fetchPriority?: 'high' | 'low' | 'auto';
 }
 
 export function MangaCoverArt({
@@ -33,6 +34,7 @@ export function MangaCoverArt({
   showTitleOverlay = false,
   sizes = 'md',
   loading = 'eager',
+  fetchPriority = 'auto',
 }: MangaCoverArtProps) {
   const [imageStatus, setImageStatus] = useState<{
     phase: CoverLoadPhase;
@@ -88,6 +90,7 @@ export function MangaCoverArt({
         accentColor={manga.accentColor}
         externalLoading={isLoading}
         loading={loading}
+        fetchPriority={fetchPriority}
         minWidth={100}
         minHeight={100}
         imgClassName="group-hover:scale-[1.04]"

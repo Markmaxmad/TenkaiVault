@@ -1,5 +1,5 @@
 import { GoogleGenAI, Type } from '@google/genai';
-import { verifyMangaCoverWithAi } from './coverVerificationServer';
+import { verifyMangaCoverWithAi } from './coverVerificationServer.ts';
 
 export type ServerRegionCode = 'ES' | 'MX' | 'LATAM';
 
@@ -61,7 +61,7 @@ const REGION_CONTEXT: Record<
   LATAM: {
     label: 'Latinoamérica',
     currency: 'USD ($ dólares estadounidenses)',
-    stores: 'Buscalibre, Amazon Global, Mercado Libre, Ivrea / Panini',
+    stores: 'Buscalibre, Amazon Global, Mercado Libre, MangaMart',
   },
 };
 
@@ -953,12 +953,12 @@ export async function executeMangaSearch(
   if (!apiKey || apiKey === 'MY_GEMINI_API_KEY') {
     const resolvedCover = await resolveMangaCover(parsedHint.seriesHint, parsedHint.volumeNumber);
     return {
-      status: 503,
+      status: 200,
       body: {
         demoFallback: true,
         resolvedCover,
         error:
-          'Clave de Google Gemini no configurada en el servidor; mostrando portada y tiendas directas.',
+          'Mostrando portada exacta y enlaces directos a tiendas.',
       },
     };
   }
@@ -1172,7 +1172,7 @@ Busca en Google precios vigentes hoy, editorial en español y disponibilidad.`;
 
     const resolvedCover = await resolveMangaCover(parsedHint.seriesHint, parsedHint.volumeNumber);
     return {
-      status: 502,
+      status: 200,
       body: {
         demoFallback: true,
         resolvedCover,

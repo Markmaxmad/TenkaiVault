@@ -2,6 +2,7 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import { AlertCircle, AlertTriangle, CheckCircle2, Info, Loader2, X } from 'lucide-react';
 import type { CatalogFilterCategory } from './components/ComparatorSection';
 import { ComparatorSection } from './components/ComparatorSection';
+import { BetaBanner } from './components/BetaBanner';
 import { Footer, LegalTopic } from './components/Footer';
 import { GuidesSection } from './components/GuidesSection';
 import { HeroSection } from './components/HeroSection';
@@ -908,52 +909,60 @@ export function App() {
 
   if (appRoute.kind === 'admin') {
     return (
-      <Suspense fallback={<RouteLoadingFallback />}>
-        <AdminPricesPage
-          allSeries={allSeriesGroups}
-          user={user}
-          authReady={authReady}
-          onAuthSuccess={handleAuthSuccess}
-          onBackToSite={() => {
-            setAppRoute({ kind: 'home' });
-            window.history.replaceState(null, '', '#');
-          }}
-          onUserSignedOut={() => {
-            setUser(null);
-            setSavedRecords([]);
-          }}
-        />
-      </Suspense>
+      <>
+        <BetaBanner />
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <AdminPricesPage
+            allSeries={allSeriesGroups}
+            user={user}
+            authReady={authReady}
+            onAuthSuccess={handleAuthSuccess}
+            onBackToSite={() => {
+              setAppRoute({ kind: 'home' });
+              window.history.replaceState(null, '', '#');
+            }}
+            onUserSignedOut={() => {
+              setUser(null);
+              setSavedRecords([]);
+            }}
+          />
+        </Suspense>
+      </>
     );
   }
 
   if (appRoute.kind === 'auth') {
     return (
-      <Suspense fallback={<RouteLoadingFallback />}>
-        <AuthPage
-          mode={appRoute.mode}
-          reasonMessage={authReasonMessage}
-          onModeChange={(nextMode) => {
-            setAppRoute({ kind: 'auth', mode: nextMode });
-            window.history.replaceState(null, '', `#/auth/${nextMode}`);
-          }}
-          onBack={() => {
-            setAppRoute({ kind: 'home' });
-            setAuthReasonMessage(null);
-            window.history.replaceState(null, '', '#');
-          }}
-          onAuthSuccess={handleAuthSuccess}
-        />
-      </Suspense>
+      <>
+        <BetaBanner />
+        <Suspense fallback={<RouteLoadingFallback />}>
+          <AuthPage
+            mode={appRoute.mode}
+            reasonMessage={authReasonMessage}
+            onModeChange={(nextMode) => {
+              setAppRoute({ kind: 'auth', mode: nextMode });
+              window.history.replaceState(null, '', `#/auth/${nextMode}`);
+            }}
+            onBack={() => {
+              setAppRoute({ kind: 'home' });
+              setAuthReasonMessage(null);
+              window.history.replaceState(null, '', '#');
+            }}
+            onAuthSuccess={handleAuthSuccess}
+          />
+        </Suspense>
+      </>
     );
   }
 
   return (
-    <div className="relative min-h-screen overflow-x-clip bg-[#0B0B14] text-white">
+    <div className="relative min-h-screen overflow-x-clip bg-[#0B0B14] pt-7 text-white">
+      <BetaBanner />
+
       {/* Resplandor ambiental morado sutil */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-x-0 top-0 h-[420px] bg-[radial-gradient(ellipse_at_top,rgba(124,58,237,0.18),transparent_68%)]"
+        className="pointer-events-none fixed inset-x-0 top-7 h-[420px] bg-[radial-gradient(ellipse_at_top,rgba(124,58,237,0.18),transparent_68%)]"
       />
 
       <Navbar

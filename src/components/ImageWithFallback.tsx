@@ -18,6 +18,7 @@ export interface ImageWithFallbackProps {
   className?: string;
   imgClassName?: string;
   loading?: 'lazy' | 'eager';
+  fetchPriority?: 'high' | 'low' | 'auto';
   onStatusChange?: (status: {
     phase: CoverLoadPhase;
     activeSrc: string | null;
@@ -40,6 +41,7 @@ export function ImageWithFallback({
   className = '',
   imgClassName = '',
   loading = 'lazy',
+  fetchPriority = 'auto',
   onStatusChange,
   onAllFailed,
 }: ImageWithFallbackProps) {
@@ -76,11 +78,7 @@ export function ImageWithFallback({
 
   const showStillWaiting = phase === 'placeholder';
   const imageVisibilityClasses =
-    phase === 'loaded'
-      ? 'opacity-100 blur-0 scale-100'
-      : phase === 'blur'
-        ? 'opacity-90 blur-md scale-[1.03]'
-        : 'opacity-0 blur-md scale-[1.04]';
+    phase === 'loaded' ? 'opacity-100' : 'opacity-0';
 
   const displayTitle = (title || alt || 'Tenkai Vault').replace(/^Portada de\s+/i, '').trim();
 
@@ -234,10 +232,11 @@ export function ImageWithFallback({
           alt={alt}
           referrerPolicy="no-referrer"
           loading={loading}
+          fetchPriority={fetchPriority}
           decoding="async"
           onLoad={handleLoad}
           onError={handleError}
-          className={`relative z-10 h-full w-full object-cover transition-[opacity,filter,transform] duration-300 ease-out motion-reduce:transition-none ${imageVisibilityClasses} ${imgClassName}`}
+          className={`relative z-10 h-full w-full object-cover transition-opacity duration-150 ease-out motion-reduce:transition-none ${imageVisibilityClasses} ${imgClassName}`}
         />
       )}
     </div>

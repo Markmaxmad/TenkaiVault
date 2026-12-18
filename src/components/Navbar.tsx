@@ -218,6 +218,7 @@ export function Navbar({
         const targetTitle = catalogSearch.suggestions[0]?.seriesTitle || clean;
         const res = await fetchVolumeCover(targetTitle, reqVol, {
           signal: controller.signal,
+          skipAiVerification: true,
         });
         if (!controller.signal.aborted) {
           setPreviewCover(res);
@@ -794,7 +795,7 @@ export function Navbar({
 
   return (
     <header
-      className={`navbar sticky top-0 z-40 border-b border-white/10 bg-[#0B0B14]/95 backdrop-blur-xl transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+      className={`navbar sticky top-7 z-40 border-b border-white/10 bg-[#0B0B14]/95 backdrop-blur-xl transition-[transform,opacity] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] ${
         !isDesktop && mobileHeaderHidden
           ? '-translate-y-full opacity-0 pointer-events-none'
           : 'translate-y-0 opacity-100'

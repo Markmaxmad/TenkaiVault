@@ -761,7 +761,7 @@ export async function lookupGroundedMangaPrices(input: {
       };
     }
     return {
-      status: 503,
+      status: 200,
       body: {
         ok: false,
         seriesId,
@@ -1003,7 +1003,6 @@ Prioriza las tiendas físicas (${spec.stores
         };
       }
 
-      let status = 502;
       let friendlyError =
         'No se pudieron obtener los precios de Google Search en este momento.';
       if (
@@ -1011,13 +1010,12 @@ Prioriza las tiendas físicas (${spec.stores
         msg.includes('PERMISSION_DENIED') ||
         msg.includes('API_KEY_INVALID')
       ) {
-        status = 403;
         friendlyError =
           'La clave de Google Gemini requiere revisión en Settings > Secrets.';
       }
 
       return {
-        status,
+        status: 200,
         body: {
           ok: false,
           seriesId,

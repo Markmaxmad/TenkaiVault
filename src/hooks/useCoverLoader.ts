@@ -40,7 +40,7 @@ export function useCoverLoader({
   externalLoading = false,
   minWidth = 80,
   minHeight = 80,
-  blurDurationMs = 150,
+  blurDurationMs = 0,
   disableProxyFallback = false,
   stallTimeoutMs = 0,
 }: UseCoverLoaderOptions): UseCoverLoaderResult {

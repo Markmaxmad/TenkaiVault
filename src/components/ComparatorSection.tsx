@@ -198,7 +198,7 @@ function CatalogMangaCard({
   );
   const [isLoadingCover, setIsLoadingCover] = useState<boolean>(() => !initialCachedCover);
   const [healingAttempted, setHealingAttempted] = useState(false);
-  const [isVisible, setIsVisible] = useState<boolean>(false);
+  const [isVisible, setIsVisible] = useState<boolean>(() => index < 12);
   const [livePrices, setLivePrices] = useState<LivePricesResult>({
     prices: [],
     source: 'none',
@@ -233,7 +233,7 @@ function CatalogMangaCard({
           observer.disconnect();
         }
       },
-      { rootMargin: '260px 0px' }
+      { rootMargin: '750px 0px' }
     );
 
     observer.observe(el);
@@ -438,18 +438,25 @@ function CatalogMangaCard({
           <ImageWithFallback
             key={`${item.id}-card-vol-${selectedVol}`}
             src={coverUrl}
+            fallbackUrls={
+              selectedVol === 1
+                ? [getCachedCatalogBookCover(item.id)].filter((u): u is string => Boolean(u && u !== coverUrl))
+                : []
+            }
             alt={`Portada de ${item.title} Tomo ${selectedVol}`}
             title={`${cleanTitle} · Tomo #${selectedVol}`}
             subtitle={item.category}
             volumeNumber={selectedVol}
             externalLoading={isLoadingCover}
+            loading={index < 12 ? 'eager' : 'lazy'}
+            fetchPriority={index < 6 ? 'high' : 'auto'}
             minWidth={100}
             minHeight={100}
             onAllFailed={handleAllFailed}
           />
 
-          {isLoadingCover && (
-            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-[#0B0B14]/45 backdrop-blur-[1px]">
+          {isLoadingCover && selectedVol > 1 && (
+            <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center bg-[#0B0B14]/45">
               <Loader2 className="h-5 w-5 animate-spin text-violet-300" aria-hidden="true" />
             </div>
           )}

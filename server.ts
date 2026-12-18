@@ -4,15 +4,15 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import type { Request, Response } from 'express';
 import { GoogleGenAI } from '@google/genai';
-import { executeMangaSearch } from './lib/mangaSearchServer';
-import { lookupGroundedMangaPrices } from './lib/mangaPricesServer';
-import { lookupEcommercePricesByIsbn } from './lib/ecommercePricesServer';
-import { verifyMangaCoverWithAi } from './lib/coverVerificationServer';
+import { executeMangaSearch } from './lib/mangaSearchServer.ts';
+import { lookupGroundedMangaPrices } from './lib/mangaPricesServer.ts';
+import { lookupEcommercePricesByIsbn } from './lib/ecommercePricesServer.ts';
+import { verifyMangaCoverWithAi } from './lib/coverVerificationServer.ts';
 import {
   getCatalogCoversPayload,
   proxySafeCoverImage,
   resolveVolumeCoverServer,
-} from './lib/coverCatalogServer';
+} from './lib/coverCatalogServer.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -86,15 +86,21 @@ async function createServer() {
         const ai = new GoogleGenAI({
           apiKey,
           httpOptions: {
+            timeout: 3500,
             headers: {
               'User-Agent': 'aistudio-build',
             },
           },
         });
-        const response = await ai.models.generateContent({
-          model: 'gemini-4-hydrogen',
-          contents: `Traduce la siguiente sinopsis de manga al español natural y fluido. Devuelve ÚNICAMENTE el texto traducido sin comillas, encabezados ni explicaciones:\n\n${rawText}`,
-        });
+        const response = await Promise.race([
+          ai.models.generateContent({
+            model: 'gemini-4-hydrogen',
+            contents: `Traduce la siguiente sinopsis de manga al español natural y fluido. Devuelve ÚNICAMENTE el texto traducido sin comillas, encabezados ni explicaciones:\n\n${rawText}`,
+          }),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('translate_timeout')), 3500)
+          ),
+        ]);
         const translated = (response.text || '').trim();
         if (translated) {
           res.json({ translatedText: translated, source: 'gemini' });
@@ -105,11 +111,13 @@ async function createServer() {
       }
     }
 
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 5000);
     try {
       const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=es&dt=t&q=${encodeURIComponent(
         rawText.slice(0, 1800)
       )}`;
-      const upstream = await fetch(url);
+      const upstream = await fetch(url, { signal: controller.signal });
       if (upstream.ok) {
         const data = (await upstream.json()) as [Array<[string, string]>];
         const joined = Array.isArray(data?.[0])
@@ -121,7 +129,9 @@ async function createServer() {
         }
       }
     } catch {
-      // Ignorar fallo de red
+      // Ignorar fallo de red o timeout
+    } finally {
+      clearTimeout(timer);
     }
 
     res.json({ translatedText: rawText, source: 'original' });

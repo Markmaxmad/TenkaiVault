@@ -68,7 +68,10 @@ const AI_CHECK_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 días
 const FETCH_TIMEOUT_MS = 3400; // Timeout rápido por fuente para evitar bloqueos largos
 
 type BackendApiStatus = 'unknown' | 'available' | 'unavailable';
-let backendCoverApiStatus: BackendApiStatus = 'unknown';
+let backendCoverApiStatus: BackendApiStatus =
+  typeof window !== 'undefined' && window.location.hostname.endsWith('.github.io')
+    ? 'unavailable'
+    : 'available';
 
 export function isBackendCoverApiAvailable(): boolean {
   return backendCoverApiStatus !== 'unavailable';
@@ -2443,7 +2446,7 @@ export async function fetchMangaCover(
   return res.coverUrl;
 }
 
-const CATALOG50_CACHE_PREFIX = 'tenkai_catalog50_cover_v2:';
+const CATALOG50_CACHE_PREFIX = 'tenkai_catalog_cover_v3:';
 const inFlightCatalogCovers = new Map<number, Promise<string>>();
 const failedCatalogCovers = new Map<number, number>();
 const CATALOG_FAIL_RETRY_MS = 2 * 60 * 1000; // Reintentar tras 2 minutos si hubo fallo temporal
@@ -2474,6 +2477,10 @@ function runWithCatalogQueue<T>(task: () => Promise<T>): Promise<T> {
 }
 
 export function getCachedCatalogBookCover(catalogId: number): string | null {
+  const staticHit = STATIC_CATALOG_COVERS[catalogId];
+  if (staticHit) {
+    return staticHit;
+  }
   try {
     const raw = localStorage.getItem(`${CATALOG50_CACHE_PREFIX}${catalogId}`);
     if (raw) {
@@ -2490,7 +2497,7 @@ export function getCachedCatalogBookCover(catalogId: number): string | null {
   } catch {
     // Ignorar errores de localStorage
   }
-  return STATIC_CATALOG_COVERS[catalogId] || null;
+  return null;
 }
 
 export function getCachedCatalog50Covers(catalogIds: number[]): Record<number, string> {
@@ -2865,7 +2872,8 @@ export async function fetchGoogleBooksVolumeCardCover(
       new Set([cleanTitle, ...getLocalizedSeriesAliases(cleanTitle)].filter(Boolean))
     );
 
-    if (!isGoogleBooksRateLimited()) {
+    const tryGoogleBooksLoose = async (): Promise<string | null> => {
+      if (isGoogleBooksRateLimited()) return null;
       try {
         const gbUrl = buildGoogleBooksVolumesUrl({
           q: `${cleanTitle} Vol. ${volumeNumber} manga`,
@@ -2874,79 +2882,95 @@ export async function fetchGoogleBooksVolumeCardCover(
         const res = await fetchWithTimeoutAndSignal(gbUrl, {}, signal);
         if (res.status === 429 || res.status === 403) {
           markGoogleBooksRateLimited();
-        } else if (res.ok) {
-          const json = (await res.json()) as { items?: Array<any> };
-          const items = json?.items || [];
+          return null;
+        }
+        if (!res.ok) return null;
+        const json = (await res.json()) as { items?: Array<any> };
+        const items = json?.items || [];
 
-          const exactMatch = items.find((entry) => {
+        const exactMatch = items.find((entry) => {
+          const info = entry?.volumeInfo;
+          return (
+            info?.imageLinks &&
+            matchesSeriesAndExactVolume(
+              info.title || '',
+              info.subtitle,
+              candidates,
+              volumeNumber
+            )
+          );
+        });
+
+        const volTokenRe = new RegExp(`(?:^|\\D)0*${volumeNumber}(?:\\D|$)`);
+        const titleWords = normalizeText(cleanTitle)
+          .split(' ')
+          .filter((w) => w.length >= 3);
+
+        const looseMatch =
+          exactMatch ||
+          items.find((entry) => {
             const info = entry?.volumeInfo;
-            return (
-              info?.imageLinks &&
-              matchesSeriesAndExactVolume(
-                info.title || '',
-                info.subtitle,
-                candidates,
-                volumeNumber
-              )
-            );
+            if (!info?.imageLinks) return false;
+            const combined = normalizeText(`${info.title || ''} ${info.subtitle || ''}`);
+            if (EXCLUDED_BUNDLE_REGEX.test(combined)) return false;
+            const hasWord =
+              titleWords.length === 0 || titleWords.some((w) => combined.includes(w));
+            return hasWord && volTokenRe.test(combined);
           });
 
-          const volTokenRe = new RegExp(`(?:^|\\D)0*${volumeNumber}(?:\\D|$)`);
-          const titleWords = normalizeText(cleanTitle)
-            .split(' ')
-            .filter((w) => w.length >= 3);
-
-          const looseMatch =
-            exactMatch ||
-            items.find((entry) => {
-              const info = entry?.volumeInfo;
-              if (!info?.imageLinks) return false;
-              const combined = normalizeText(`${info.title || ''} ${info.subtitle || ''}`);
-              if (EXCLUDED_BUNDLE_REGEX.test(combined)) return false;
-              const hasWord =
-                titleWords.length === 0 || titleWords.some((w) => combined.includes(w));
-              return hasWord && volTokenRe.test(combined);
+        if (looseMatch) {
+          const { zoom2, standard } = extractCleanGoogleUrls(looseMatch);
+          for (const cand of [zoom2, standard].filter((u): u is string => Boolean(u))) {
+            const check = await validateCoverImage(cand, {
+              seriesTitle: cleanTitle,
+              requestedVolume: volumeNumber,
+              signal,
             });
-
-          if (looseMatch) {
-            const { zoom2, standard } = extractCleanGoogleUrls(looseMatch);
-            for (const cand of [zoom2, standard].filter((u): u is string => Boolean(u))) {
-              const check = await validateCoverImage(cand, {
-                seriesTitle: cleanTitle,
-                requestedVolume: volumeNumber,
-                signal,
-              });
-              if (check.isValid) {
-                const finalUrl = check.coverUrl || cand;
-                writeCardVolCache(cacheKey, finalUrl);
-                return finalUrl;
-              }
+            if (check.isValid) {
+              return check.coverUrl || cand;
             }
           }
         }
       } catch (err) {
         if (isExternalAbort(err, signal)) throw err;
       }
-    }
+      return null;
+    };
 
-    // Respaldo secundario por si Google Books estuvo limitado o no devolvió imagen para ese tomo
-    try {
-      const volRes = await fetchVolumeCover(cleanTitle, volumeNumber, {
-        signal,
-        alternateTitles: candidates,
-        skipAiVerification: true,
-      });
-      if (
-        volRes.isExactVolume &&
-        volRes.source !== 'fallback' &&
-        volRes.coverUrl &&
-        !volRes.coverUrl.startsWith('data:')
-      ) {
-        writeCardVolCache(cacheKey, volRes.coverUrl);
-        return volRes.coverUrl;
+    const tryVolumeCoverLookup = async (): Promise<string | null> => {
+      try {
+        const volRes = await fetchVolumeCover(cleanTitle, volumeNumber, {
+          signal,
+          alternateTitles: candidates,
+          skipAiVerification: true,
+        });
+        if (
+          volRes.isExactVolume &&
+          volRes.source !== 'fallback' &&
+          volRes.coverUrl &&
+          !volRes.coverUrl.startsWith('data:')
+        ) {
+          return volRes.coverUrl;
+        }
+      } catch (err) {
+        if (isExternalAbort(err, signal)) throw err;
       }
-    } catch (err) {
-      if (isExternalAbort(err, signal)) throw err;
+      return null;
+    };
+
+    // Lanzar ambas resoluciones en paralelo en lugar de esperar en cascada serial
+    const [volSettled, gbSettled] = await Promise.allSettled([
+      tryVolumeCoverLookup(),
+      tryGoogleBooksLoose(),
+    ]);
+
+    const volHit = volSettled.status === 'fulfilled' ? volSettled.value : null;
+    const gbHit = gbSettled.status === 'fulfilled' ? gbSettled.value : null;
+    const resolved = volHit || gbHit || null;
+
+    if (resolved) {
+      writeCardVolCache(cacheKey, resolved);
+      return resolved;
     }
 
     if (!signal?.aborted) {

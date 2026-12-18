@@ -1084,7 +1084,7 @@ export function AdminPricesPage({
   }).length;
 
   return (
-    <div className="min-h-[100dvh] bg-[#0B0B14] text-white">
+    <div className="min-h-[100dvh] bg-[#0B0B14] pt-7 text-white">
       {/* Cabecera propia del panel de administración (aislada de Navbar.tsx) */}
       <header className="border-b border-white/10 bg-[#111120]/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-3.5 sm:px-6">

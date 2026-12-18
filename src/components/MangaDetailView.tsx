@@ -247,7 +247,6 @@ export function MangaDetailView({
   const [liveVolumesInfo, setLiveVolumesInfo] = useState<LiveSeriesVolumesInfo | null>(null);
   const [liveVolumesLoading, setLiveVolumesLoading] = useState(false);
   const [refreshVolumesNonce, setRefreshVolumesNonce] = useState(0);
-  const [detailFadeTimeoutPassed, setDetailFadeTimeoutPassed] = useState(false);
   const shouldReduceMotion = useReducedMotion();
 
   const [groundedPrices, setGroundedPrices] = useState<MangaPriceRecord[]>([]);
@@ -263,14 +262,6 @@ export function MangaDetailView({
   const [groundedByVolCache, setGroundedByVolCache] = useState<
     Record<string, MangaPriceRecord[]>
   >({});
-
-  useEffect(() => {
-    setDetailFadeTimeoutPassed(false);
-    const timer = window.setTimeout(() => {
-      setDetailFadeTimeoutPassed(true);
-    }, 260);
-    return () => window.clearTimeout(timer);
-  }, [series.seriesId, routeSyncId]);
 
   useEffect(() => {
     setSelectedEditionName(() => {
@@ -347,6 +338,22 @@ export function MangaDetailView({
 
   useEffect(() => {
     if (!activeItem) return;
+    const immediateVol1Cover =
+      (targetCoverVolume === 1 || targetCoverVolume === null) &&
+      Boolean(
+        liveCovers[activeItem.malId] ||
+          (series.seriesId.startsWith('catalog-')
+            ? liveCatalogCovers[Number(series.seriesId.replace('catalog-', ''))]
+            : '') ||
+          activeItem.cover
+      );
+
+    if (immediateVol1Cover) {
+      setVolumeCoverResult(null);
+      setCoverLoading(false);
+      return;
+    }
+
     const controller = new AbortController();
     setVolumeCoverResult(null);
     setCoverLoading(true);
@@ -365,6 +372,7 @@ export function MangaDetailView({
         const res = await fetchVolumeCover(series.seriesTitle, targetCoverVolume, {
           signal: controller.signal,
           alternateTitles: altPool,
+          skipAiVerification: true,
         });
         if (!controller.signal.aborted) {
           setVolumeCoverResult(res.source !== 'fallback' ? res : null);
@@ -654,10 +662,7 @@ export function MangaDetailView({
 
   const regionCfg = REGION_MAP[region];
   const isPackActive = isPackEditionName(activeEdition.editionName, activeEdition.format);
-  const isMainContentReady =
-    Boolean(shouldReduceMotion) ||
-    detailFadeTimeoutPassed ||
-    (seriesBatchDoneKey === series.seriesId && !liveVolumesLoading);
+  const isMainContentReady = true;
   const supabaseVolumePrices = resolveVolumePricesFromSeriesRows(
     seriesSupabasePrices,
     [],
@@ -1297,14 +1302,17 @@ export function MangaDetailView({
                           ? []
                           : [
                               ...(volumeCoverResult?.fallbackUrls || []),
+                              ...(baseSeriesCover ? [baseSeriesCover] : []),
                               ...(catalogBatchCover ? [catalogBatchCover] : []),
                               ...(liveVolumesInfo?.coverUrl ? [liveVolumesInfo.coverUrl] : []),
                             ]
                       }
-                      isLoading={coverLoading}
+                      isLoading={coverLoading && targetCoverVolume !== 1}
                       isSeriesFallback={showingCoverFallback}
                       fallbackMessage={coverFallbackNotice}
                       displayVolumeNumber={targetCoverVolume}
+                      loading="eager"
+                      fetchPriority="high"
                       sizes="lg"
                       showBadge={false}
                       className="border border-white/15 shadow-[0_18px_40px_rgba(0,0,0,0.7)]"

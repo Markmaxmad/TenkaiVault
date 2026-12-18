@@ -11,7 +11,7 @@ import {
 import { STATIC_MAL_COVERS } from '../data/verifiedSeriesCovers';
 
 const TENRAI_BASE_URL = 'https://api.tenrai.org/v1';
-const CACHE_KEY = 'tenkai_tenrai_covers_v2';
+const CACHE_KEY = 'tenkai_tenrai_covers_v3';
 const CACHE_TTL_MS = 1000 * 60 * 60 * 24; // 24 horas
 
 interface CachedCoverEntry {
@@ -51,7 +51,7 @@ export function getCachedTenraiCovers(malIds: number[]): Record<number, string> 
   const cache = readCache();
   const result: Record<number, string> = {};
   for (const id of malIds) {
-    const resolved = cache[id]?.coverUrl || STATIC_MAL_COVERS[id];
+    const resolved = STATIC_MAL_COVERS[id] || cache[id]?.coverUrl;
     if (resolved) {
       result[id] = resolved;
     }

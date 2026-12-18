@@ -205,6 +205,7 @@ interface HeroMarqueeCardProps {
   liveCovers: Record<number, string>;
   liveCatalogCovers?: Record<number, string>;
   tiltDirection: 'left' | 'right';
+  priority?: boolean;
   onSelectManga: (manga: MangaItem) => void;
   onSelectCatalogItem?: (item: CatalogMangaItem) => void;
   onQuickSearch: (queryText: string) => void;
@@ -215,6 +216,7 @@ function HeroMarqueeCard({
   liveCovers,
   liveCatalogCovers = {},
   tiltDirection,
+  priority = false,
   onSelectManga,
   onSelectCatalogItem,
   onQuickSearch,
@@ -333,6 +335,7 @@ function HeroMarqueeCard({
           hideErrorTitle
           externalLoading={fetchingCatalogCover && !resolvedCover}
           loading="eager"
+          fetchPriority={priority ? 'high' : 'auto'}
           minWidth={100}
           minHeight={100}
         />
@@ -409,6 +412,7 @@ export function HeroSection({
                   liveCovers={liveCovers}
                   liveCatalogCovers={liveCatalogCovers}
                   tiltDirection="left"
+                  priority={idx < 6}
                   onSelectManga={onSelectManga}
                   onSelectCatalogItem={onSelectCatalogItem}
                   onQuickSearch={onQuickSearch}
@@ -426,6 +430,7 @@ export function HeroSection({
                   liveCovers={liveCovers}
                   liveCatalogCovers={liveCatalogCovers}
                   tiltDirection="right"
+                  priority={idx < 6}
                   onSelectManga={onSelectManga}
                   onSelectCatalogItem={onSelectCatalogItem}
                   onQuickSearch={onQuickSearch}
