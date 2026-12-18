@@ -97,7 +97,6 @@ export function GuideModal({ guide, onClose, onExploreGenre }: GuideModalProps) 
             type="button"
             onClick={() => {
               onExploreGenre(guide.recommendedGenre);
-              onClose();
             }}
             className="min-h-[40px] rounded-full bg-[#7C3AED] px-5 py-2 text-xs font-semibold text-white shadow-[0_0_18px_rgba(124,58,237,0.4)] hover:bg-[#6D28D9]"
           >

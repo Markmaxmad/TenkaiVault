@@ -17,10 +17,18 @@ import {
   RefreshCw,
   Trash2,
   User,
+  Wallet,
   X,
 } from 'lucide-react';
-import { MANGAS, REGIONS, formatPrice, getBestOffer } from '../data/mangas.js';
+import { MANGAS, REGIONS, getBestOffer } from '../data/mangas.js';
 import { CatalogMangaItem, MANGA_CATALOG } from '../data/mangaCatalog';
+import { getEditorialReferenceSummary } from '../data/editorialBaselinePrices';
+import {
+  findSpecialCatalogEntry,
+  getSpecialCheapestStore,
+  SPECIAL_STORE_META,
+} from '../data/specialCatalog';
+import { formatCurrencyPrice, PriceCurrency } from '../services/priceService';
 import { VAULT_SETUP_SQL } from '../lib/supabase.js';
 import { getVaultRetentionInfo, VAULT_RENEW_WARNING_DAYS, VAULT_RETENTION_DAYS } from '../lib/vaultRetention';
 import { getCachedCatalogBookCover } from '../services/coverService';
@@ -48,6 +56,7 @@ interface VaultDrawerProps {
   onSelectManga: (manga: MangaItem) => void;
   onSelectCatalogManga?: (item: CatalogMangaItem, volumeNumber?: number) => void;
   onSearchSavedTitle: (title: string) => void;
+  onExploreCatalog?: () => void;
   onRemoveSaved: (mangaId: string) => void;
   onRenewSaved?: (mangaId: string) => Promise<void> | void;
   onRemoveStockAlert?: (alert: StockAlertRecord) => Promise<void> | void;
@@ -55,6 +64,13 @@ interface VaultDrawerProps {
   expiredNoticeCount?: number;
   expiredNoticeTitles?: string[];
   onDismissExpiredNotice?: () => void;
+}
+
+interface VaultPriceEstimate {
+  amount: number;
+  currency: PriceCurrency;
+  store: string;
+  isVerified: boolean;
 }
 
 interface NormalizedVaultEntry {
@@ -69,6 +85,7 @@ interface NormalizedVaultEntry {
   coverSrc: string | null;
   fallbackUrls: Array<string | null | undefined>;
   best: ReturnType<typeof getBestOffer>['bestOffer'];
+  priceEstimate: VaultPriceEstimate | null;
 }
 
 interface SeriesVaultGroup {
@@ -98,6 +115,7 @@ export function VaultDrawer({
   onSelectManga,
   onSelectCatalogManga,
   onSearchSavedTitle,
+  onExploreCatalog,
   onRemoveSaved,
   onRenewSaved,
   onRemoveStockAlert,
@@ -194,6 +212,67 @@ export function VaultDrawer({
 
       const coverSrc = savedCover || seriesFallbackCover;
       const best = catalogMatch ? getBestOffer(catalogMatch, region).bestOffer : null;
+      const regionCurrency: PriceCurrency =
+        region === 'ES' ? 'EUR' : region === 'MX' ? 'MXN' : 'USD';
+
+      let priceEstimate: VaultPriceEstimate | null = null;
+      if (best && typeof best.price === 'number' && best.price > 0) {
+        priceEstimate = {
+          amount: best.price,
+          currency: regionCurrency,
+          store: best.store,
+          isVerified: true,
+        };
+      } else if (catalog50Match) {
+        const cleanCatTitle = catalog50Match.title.replace(/\s*\([^)]*\)/g, '').trim();
+        const specialEntry =
+          region === 'MX'
+            ? findSpecialCatalogEntry({
+                catalogId: catalog50Match.id,
+                title: cleanCatTitle,
+                volumeNumber: volumeNumber ?? 1,
+              })
+            : null;
+        const cheapestSpecial = specialEntry
+          ? getSpecialCheapestStore(specialEntry.tiendas)
+          : null;
+
+        if (specialEntry && cheapestSpecial) {
+          priceEstimate = {
+            amount: specialEntry.tiendas[cheapestSpecial].precio,
+            currency: 'MXN',
+            store: SPECIAL_STORE_META[cheapestSpecial].label,
+            isVerified: true,
+          };
+        } else {
+          const ref = getEditorialReferenceSummary({
+            catalogId: catalog50Match.id,
+            seriesTitle: cleanCatTitle,
+            editorial: catalog50Match.editorial,
+            volumeNumber: volumeNumber ?? 1,
+            region,
+          });
+          if (ref.price > 0) {
+            priceEstimate = {
+              amount: ref.price,
+              currency: ref.currency,
+              store: ref.storeName,
+              isVerified: false,
+            };
+          }
+        }
+      } else if (fallbackSeriesMangaMatch) {
+        const fallbackBest = getBestOffer(fallbackSeriesMangaMatch, region).bestOffer;
+        if (fallbackBest && typeof fallbackBest.price === 'number' && fallbackBest.price > 0) {
+          priceEstimate = {
+            amount: fallbackBest.price,
+            currency: regionCurrency,
+            store: fallbackBest.store,
+            isVerified: true,
+          };
+        }
+      }
+
       const seriesKey = normalizeSeriesKey(seriesName);
 
       const entry: NormalizedVaultEntry = {
@@ -212,6 +291,7 @@ export function VaultDrawer({
           fallbackSeriesMangaMatch?.cover,
         ],
         best,
+        priceEstimate,
       };
 
       const existingGroup = groupsMap.get(seriesKey);
@@ -233,8 +313,37 @@ export function VaultDrawer({
     return result;
   }, [savedRecords, liveCovers, liveCatalogCovers, region]);
 
+  const vaultSummary = useMemo(() => {
+    const totalsByCurrency = new Map<PriceCurrency, number>();
+    let pricedCount = 0;
+    let verifiedCount = 0;
+    let referenceCount = 0;
+
+    for (const group of seriesGroups) {
+      for (const entry of group.items) {
+        const est = entry.priceEstimate;
+        if (!est) continue;
+        pricedCount += 1;
+        if (est.isVerified) verifiedCount += 1;
+        else referenceCount += 1;
+
+        totalsByCurrency.set(
+          est.currency,
+          (totalsByCurrency.get(est.currency) || 0) + est.amount
+        );
+      }
+    }
+
+    return {
+      totals: Array.from(totalsByCurrency.entries()),
+      pricedCount,
+      verifiedCount,
+      referenceCount,
+      missingCount: Math.max(0, savedRecords.length - pricedCount),
+    };
+  }, [seriesGroups, savedRecords.length]);
+
   const handleOpenEntry = (entry: NormalizedVaultEntry) => {
-    onClose();
     if (entry.catalog50Match && onSelectCatalogManga) {
       onSelectCatalogManga(entry.catalog50Match, entry.volumeNumber ?? 1);
       return;
@@ -254,8 +363,9 @@ export function VaultDrawer({
   };
 
   const renderVolumeRow = (entry: NormalizedVaultEntry, nested = false) => {
-    const subtitle = entry.best
-      ? `${formatPrice(entry.best.price, region)} · ${entry.best.store}`
+    const est = entry.priceEstimate;
+    const subtitle = est
+      ? `${est.isVerified ? '' : 'Ref. '}${formatCurrencyPrice(est.amount, est.currency)} · ${est.store}`
       : entry.catalog50Match
         ? `${entry.catalog50Match.category} · ${entry.catalog50Match.creator}`
         : `Guardado en ${REGIONS[entry.record.region as RegionCode]?.label || region}`;
@@ -303,14 +413,38 @@ export function VaultDrawer({
             </div>
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm font-bold text-white">{entry.displayTitle}</p>
-              <p
-                className={`mt-0.5 truncate text-xs ${
-                  entry.best ? 'font-mono-nums text-emerald-300' : 'text-[#9CA3AF]'
-                }`}
-              >
-                {subtitle}
-              </p>
-              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]">
+              <div className="mt-0.5 flex items-center gap-1.5">
+                {est && (
+                  <span
+                    aria-hidden="true"
+                    title={est.isVerified ? 'Precio verificado' : 'Precio de referencia PVP'}
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      est.isVerified ? 'bg-emerald-400' : 'bg-violet-400'
+                    }`}
+                  />
+                )}
+                <p
+                  className={`truncate text-xs ${
+                    est?.isVerified
+                      ? 'font-mono-nums font-semibold text-emerald-300'
+                      : est
+                        ? 'font-mono-nums text-violet-200'
+                        : 'text-[#9CA3AF]'
+                  }`}
+                >
+                  {subtitle}
+                </p>
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px]">
+                {est && (
+                  <span
+                    className={`text-[10px] font-semibold uppercase tracking-wide ${
+                      est.isVerified ? 'text-emerald-300/90' : 'text-violet-300/85'
+                    }`}
+                  >
+                    {est.isVerified ? 'Verificado' : 'Ref. PVP'}
+                  </span>
+                )}
                 <span className="inline-flex items-center gap-1 text-violet-300">
                   {actionLabel} <ExternalLink className="h-3 w-3" aria-hidden="true" />
                 </span>
@@ -465,7 +599,6 @@ export function VaultDrawer({
                   <button
                     type="button"
                     onClick={() => {
-                      onClose();
                       onLogout();
                     }}
                     className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-white/12 bg-white/[0.06] px-2.5 text-[11px] font-semibold text-gray-200 transition-colors hover:border-rose-400/45 hover:bg-rose-500/15 hover:text-rose-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7C3AED]"
@@ -568,16 +701,77 @@ export function VaultDrawer({
               ) : null}
 
               {savedRecords.length === 0 ? (
-                <div className="flex h-[calc(100%-2rem)] flex-col items-center justify-center rounded-2xl border border-white/10 bg-white/5 p-8 text-center">
-                  <Bookmark className="mb-3 h-8 w-8 text-violet-400" />
+                <div className="flex min-h-[280px] flex-col items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] px-6 py-10 text-center">
+                  <div className="mb-3.5 flex h-12 w-12 items-center justify-center rounded-2xl border border-violet-400/35 bg-[#7C3AED]/15 shadow-[0_0_24px_rgba(124,58,237,0.22)]">
+                    <Bookmark className="h-6 w-6 text-violet-300" aria-hidden="true" />
+                  </div>
                   <h3 className="text-base font-bold text-white">Tu bóveda está vacía</h3>
-                  <p className="mt-1.5 text-xs leading-relaxed text-[#9CA3AF]">
-                    Pulsa &ldquo;Guardar en Mi Vault&rdquo; en cualquier manga o tomo para
-                    organizarlo aquí por series. Se conserva durante {VAULT_RETENTION_DAYS} días.
+                  <p className="mt-1.5 max-w-[260px] text-xs leading-relaxed text-[#9CA3AF]">
+                    Guarda tus mangas favoritos para comparar precios, ver tu presupuesto estimado y conservarlos durante {VAULT_RETENTION_DAYS} días.
                   </p>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (onExploreCatalog) onExploreCatalog();
+                      else onClose();
+                    }}
+                    className="mt-5 inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[#7C3AED] px-5 text-xs font-bold text-white shadow-[0_0_18px_rgba(124,58,237,0.38)] transition-colors hover:bg-[#6D28D9]"
+                  >
+                    <span>Explorar catálogo</span>
+                  </button>
                 </div>
               ) : (
                 <div className="space-y-3">
+                  {/* Resumen de presupuesto estimado */}
+                  {vaultSummary.pricedCount > 0 && (
+                    <div className="rounded-xl border border-violet-400/25 bg-gradient-to-br from-[#7C3AED]/15 via-[#141428] to-[#0E1A18]/90 p-3.5">
+                      <div className="min-w-0">
+                        <p className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-violet-200">
+                          <Wallet className="h-3.5 w-3.5 shrink-0 text-violet-300" aria-hidden="true" />
+                          <span>Presupuesto estimado</span>
+                        </p>
+                        <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                          {vaultSummary.totals.map(([currency, amount]) => (
+                            <span
+                              key={currency}
+                              className="font-mono-nums text-lg font-extrabold tracking-tight text-white"
+                            >
+                              {formatCurrencyPrice(amount, currency)}
+                            </span>
+                          ))}
+                          <span className="text-[11px] text-[#9CA3AF]">
+                            ({vaultSummary.pricedCount}{' '}
+                            {vaultSummary.pricedCount === 1 ? 'tomo' : 'tomos'})
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-white/10 pt-2 text-[10.5px] text-gray-300">
+                        {vaultSummary.verifiedCount > 0 && (
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
+                            <span>
+                              {vaultSummary.verifiedCount}{' '}
+                              {vaultSummary.verifiedCount === 1 ? 'verificado' : 'verificados'}
+                            </span>
+                          </span>
+                        )}
+                        {vaultSummary.referenceCount > 0 && (
+                          <span className="inline-flex items-center gap-1.5">
+                            <span className="h-1.5 w-1.5 rounded-full bg-violet-400" aria-hidden="true" />
+                            <span>
+                              {vaultSummary.referenceCount} ref. PVP
+                            </span>
+                          </span>
+                        )}
+                        {vaultSummary.missingCount > 0 && (
+                          <span className="text-[#9CA3AF]">
+                            · {vaultSummary.missingCount} sin precio
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  )}
                   {seriesGroups.map((group) => {
                     if (group.items.length === 1) {
                       return renderVolumeRow(group.items[0], false);

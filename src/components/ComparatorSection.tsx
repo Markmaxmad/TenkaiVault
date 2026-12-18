@@ -477,29 +477,43 @@ function CatalogMangaCard({
         <div className="flex items-center justify-between gap-1 px-0.5 text-[10.5px] sm:gap-1.5 sm:text-[11px]">
           {bestOffer ? (
             <>
-              <span className="font-mono-nums shrink-0 font-extrabold text-emerald-300">
-                {formatCurrencyPrice(bestOffer.current_price, bestOffer.currency)}
+              <span
+                title={`Precio verificado en ${bestOffer.store_name}`}
+                className="font-mono-nums inline-flex shrink-0 items-center gap-1 font-extrabold text-emerald-300"
+              >
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" aria-hidden="true" />
+                <span>{formatCurrencyPrice(bestOffer.current_price, bestOffer.currency)}</span>
               </span>
-              <span className="truncate text-[9.5px] font-medium text-[#9CA3AF] sm:text-[10px]">
+              <span className="truncate text-[9.5px] font-medium text-emerald-200/80 sm:text-[10px]">
                 {bestOffer.store_name}
               </span>
             </>
           ) : specialFixedEntry && cheapestSpecialStore ? (
             <>
-              <span className="font-mono-nums shrink-0 font-extrabold text-emerald-300">
-                {formatCurrencyPrice(
-                  specialFixedEntry.tiendas[cheapestSpecialStore].precio,
-                  'MXN'
-                )}
+              <span
+                title={`Precio verificado en ${SPECIAL_STORE_META[cheapestSpecialStore].label}`}
+                className="font-mono-nums inline-flex shrink-0 items-center gap-1 font-extrabold text-emerald-300"
+              >
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-400" aria-hidden="true" />
+                <span>
+                  {formatCurrencyPrice(
+                    specialFixedEntry.tiendas[cheapestSpecialStore].precio,
+                    'MXN'
+                  )}
+                </span>
               </span>
-              <span className="truncate text-[9.5px] font-medium text-[#9CA3AF] sm:text-[10px]">
+              <span className="truncate text-[9.5px] font-medium text-emerald-200/80 sm:text-[10px]">
                 {SPECIAL_STORE_META[cheapestSpecialStore].label}
               </span>
             </>
           ) : (
             <>
-              <span className="font-mono-nums shrink-0 font-bold text-violet-200">
-                {formatCurrencyPrice(editorialRef.price, editorialRef.currency)}
+              <span
+                title={`Precio de referencia PVP (${item.editorial})`}
+                className="font-mono-nums inline-flex shrink-0 items-center gap-1 font-bold text-violet-200"
+              >
+                <span className="text-[9px] font-semibold uppercase text-violet-300/85">Ref.</span>
+                <span>{formatCurrencyPrice(editorialRef.price, editorialRef.currency)}</span>
               </span>
               <span className="truncate text-[9.5px] font-medium text-[#9CA3AF] sm:text-[10px]">
                 PVP {item.editorial}
@@ -792,6 +806,16 @@ export function ComparatorSection({
               </span>
             )}
           </p>
+          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-[#9CA3AF] sm:text-[11px]">
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" aria-hidden="true" />
+              <span>Verificado en tienda</span>
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <span className="h-1.5 w-1.5 rounded-full bg-violet-400" aria-hidden="true" />
+              <span>Ref. PVP editorial</span>
+            </span>
+          </div>
         </div>
 
         {/* Buscador instantáneo local */}
@@ -1212,24 +1236,28 @@ export function ComparatorSection({
         <motion.div
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          className="flex flex-col items-center justify-center rounded-2xl border border-white/10 bg-white/5 px-6 py-14 text-center backdrop-blur-md sm:py-16"
+          className="flex flex-col items-center justify-center rounded-2xl border border-white/10 bg-white/[0.04] px-4 py-10 text-center backdrop-blur-md sm:px-6 sm:py-16"
         >
-          <Sparkles className="mb-3 h-8 w-8 text-violet-400" aria-hidden="true" />
-          <h3 className="text-lg font-bold text-white">
+          <div className="mb-3.5 flex h-12 w-12 items-center justify-center rounded-2xl border border-violet-400/35 bg-[#7C3AED]/15 shadow-[0_0_24px_rgba(124,58,237,0.22)]">
+            <Sparkles className="h-6 w-6 text-violet-300" aria-hidden="true" />
+          </div>
+          <h3 className="text-base font-bold text-white sm:text-lg">
             {activeEditorial !== 'Todas' && !searchQuery.trim()
-              ? `No hay títulos de ${EDITORIAL_DISPLAY_LABELS[activeEditorial]} en esta selección`
-              : `No encontramos ese manga en los ${MANGA_CATALOG.length} títulos locales`}
+              ? `No hay títulos de ${EDITORIAL_DISPLAY_LABELS[activeEditorial]} aquí`
+              : `Sin resultados en el catálogo`}
           </h3>
-          <p className="mt-1 max-w-md text-sm text-[#9CA3AF]">
-            Puedes limpiar los filtros para ver los {MANGA_CATALOG.length} mangas o consultar el precio directamente en tiendas oficiales.
+          <p className="mt-1.5 max-w-md text-xs leading-relaxed text-[#9CA3AF] sm:text-sm">
+            {activeEditorial !== 'Todas' && !searchQuery.trim()
+              ? 'Prueba otra editorial o limpia los filtros para volver a ver todo el catálogo.'
+              : 'Revisa la ortografía, limpia los filtros o busca este título directamente en tiendas.'}
           </p>
 
           {searchQuery.trim() && (
-            <div className="mt-5 w-full max-w-2xl rounded-xl border border-[#7C3AED]/35 bg-[#0B0B14]/80 p-4">
-              <p className="text-xs font-extrabold uppercase tracking-wider text-violet-300">
-                Consultar precio en la página
+            <div className="mt-4 w-full max-w-2xl rounded-xl border border-[#7C3AED]/35 bg-[#0B0B14]/80 p-3.5 sm:mt-5 sm:p-4">
+              <p className="text-[11px] font-extrabold uppercase tracking-wider text-violet-300 sm:text-xs">
+                Consultar precio en tiendas
               </p>
-              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <div className="mt-2.5 grid grid-cols-1 gap-2 sm:mt-3 sm:grid-cols-3">
                 {SPECIAL_STORE_ORDER.map((storeKey) => {
                   const storeLabel = STORE_FALLBACK_SEARCH[storeKey].nombre;
                   const href = buildFallbackAffiliateSearchUrl(
@@ -1243,7 +1271,7 @@ export function ComparatorSection({
                       target="_blank"
                       rel="nofollow sponsored noopener noreferrer"
                       onClick={() => onTrackOfferClick(searchQuery.trim(), storeLabel)}
-                      className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-violet-400/40 bg-[#7C3AED]/20 px-3 py-2 text-xs font-bold text-white transition-colors hover:border-violet-300 hover:bg-[#7C3AED]/35"
+                      className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-violet-400/40 bg-[#7C3AED]/20 px-3 py-2 text-xs font-bold text-white transition-colors hover:border-violet-300 hover:bg-[#7C3AED]/35"
                     >
                       <span>{storeLabel}</span>
                       <ArrowUpRight className="h-3.5 w-3.5 shrink-0 text-violet-200" aria-hidden="true" />
@@ -1254,22 +1282,22 @@ export function ComparatorSection({
             </div>
           )}
 
-          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+          <div className="mt-4 flex w-full max-w-md flex-col gap-2.5 sm:mt-5 sm:w-auto sm:max-w-none sm:flex-row sm:flex-wrap sm:justify-center sm:gap-3">
             {searchQuery.trim() && onExternalSearch && (
               <button
                 type="button"
                 onClick={() => onExternalSearch(searchQuery.trim())}
-                className="min-h-[42px] rounded-xl bg-[#7C3AED] px-5 py-2.5 text-xs font-bold text-white shadow-[0_0_18px_rgba(124,58,237,0.45)] transition-colors hover:bg-[#6D28D9]"
+                className="min-h-[44px] w-full rounded-xl bg-[#7C3AED] px-5 py-2.5 text-xs font-bold text-white shadow-[0_0_18px_rgba(124,58,237,0.45)] transition-colors hover:bg-[#6D28D9] sm:w-auto"
               >
-                Buscar “{searchQuery.trim()}” en búsqueda externa
+                Buscar “{searchQuery.trim()}” fuera del catálogo
               </button>
             )}
             <button
               type="button"
               onClick={handleClearAllFilters}
-              className="min-h-[42px] rounded-xl border border-white/15 bg-white/5 px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:border-violet-400/50 hover:bg-white/10"
+              className="min-h-[44px] w-full rounded-xl border border-white/15 bg-white/5 px-5 py-2.5 text-xs font-semibold text-white transition-colors hover:border-violet-400/50 hover:bg-white/10 sm:w-auto"
             >
-              Ver los {MANGA_CATALOG.length} mangas
+              Limpiar filtros
             </button>
           </div>
         </motion.div>

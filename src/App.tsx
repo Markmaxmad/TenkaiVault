@@ -34,9 +34,30 @@ const LegalModal = lazy(() =>
 
 function RouteLoadingFallback() {
   return (
-    <div className="flex min-h-[50vh] items-center justify-center px-4 py-16 text-sm text-gray-300">
-      <Loader2 className="mr-2.5 h-5 w-5 animate-spin text-violet-400" aria-hidden="true" />
-      <span>Cargando vista...</span>
+    <div
+      role="status"
+      aria-live="polite"
+      className="mx-auto flex min-h-[46vh] max-w-3xl flex-col items-center justify-center px-4 py-12"
+    >
+      <div className="w-full rounded-2xl border border-white/10 bg-[#121222]/80 p-4 backdrop-blur-md sm:p-6">
+        <div className="flex items-center gap-2.5 text-xs font-semibold text-violet-200 sm:text-sm">
+          <Loader2 className="h-4 w-4 shrink-0 animate-spin text-violet-400" aria-hidden="true" />
+          <span>Cargando vista...</span>
+        </div>
+        <div className="mt-4 flex gap-3.5 sm:gap-5" aria-hidden="true">
+          <div className="animate-tenkai-shimmer h-28 w-20 shrink-0 rounded-xl border border-white/10 sm:h-40 sm:w-28" />
+          <div className="flex-1 space-y-2.5 pt-1">
+            <div className="animate-tenkai-shimmer h-4 w-2/3 rounded-md" />
+            <div className="animate-tenkai-shimmer h-3 w-1/3 rounded-md" />
+            <div className="animate-tenkai-shimmer h-3 w-full rounded-md" />
+            <div className="animate-tenkai-shimmer h-3 w-4/5 rounded-md" />
+            <div className="flex gap-2 pt-2">
+              <div className="animate-tenkai-shimmer h-8 w-24 rounded-lg" />
+              <div className="animate-tenkai-shimmer h-8 w-20 rounded-lg" />
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
@@ -520,7 +541,7 @@ export function App() {
     if (urlAuthError) {
       setAuthReasonMessage(`No se pudo completar el acceso: ${urlAuthError}`);
       setAppRoute({ kind: 'auth', mode: 'login' });
-      window.history.replaceState(null, '', '#/auth/login');
+      navigateHash('#/auth/login', 'replace');
     }
 
     const shouldCheckAuth =
@@ -554,7 +575,7 @@ export function App() {
           clearAuthParamsFromUrl();
           setAuthReasonMessage('Introduce tu nueva contraseña para completar la recuperación.');
           setAppRoute({ kind: 'auth', mode: 'recovery' });
-          window.history.replaceState(null, '', '#/auth/recovery');
+          navigateHash('#/auth/recovery', 'replace');
           return;
         }
 
@@ -564,7 +585,7 @@ export function App() {
           void refreshVaultForUser(resolved);
           setAppRoute((prev) => {
             if (prev.kind === 'auth' && prev.mode !== 'recovery') {
-              window.history.replaceState(null, '', '#');
+              navigateHash('#', 'replace');
               return { kind: 'home' };
             }
             return prev;
@@ -760,6 +781,15 @@ export function App() {
           initialVolumeNumber: manga.volumeNumber,
           requestedVolume: manga.volumeNumber,
         });
+        return;
+      }
+      const fallbackQuery = manga.seriesTitle || manga.title;
+      if (fallbackQuery) {
+        setAppRoute({ kind: 'home' });
+        setDetailState(null);
+        setSearchQuery(fallbackQuery);
+        setSubmittedSearch(fallbackQuery);
+        navigateHash(`#/buscar/${encodeURIComponent(fallbackQuery)}`, 'push');
       }
     },
     [allSeriesGroups, handleOpenSeriesDetail]
@@ -927,7 +957,7 @@ export function App() {
           ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 70);
     },
-    []
+    [appRoute.kind, detailState, submittedSearch]
   );
 
   const handleToggleSaveRecord = useCallback(
@@ -1408,6 +1438,18 @@ export function App() {
               closeOverlay('vault', true);
               handleSubmitSearch(title);
             }}
+            onExploreCatalog={() => {
+              closeOverlay('vault', true);
+              setDetailState(null);
+              setSubmittedSearch('');
+              setAppRoute({ kind: 'home' });
+              navigateHash('#', 'push');
+              window.setTimeout(() => {
+                document
+                  .getElementById('comparativas')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }, 80);
+            }}
             onRemoveSaved={handleRemoveSaved}
             onRenewSaved={handleRenewSaved}
             syncIssue={vaultSyncIssue}
@@ -1448,8 +1490,10 @@ export function App() {
                 'Acción / Fantasía': 'Acción / Fantasía',
               };
               setActiveCategory(map[genre] || 'Todos');
+              setAppRoute({ kind: 'home' });
               setDetailState(null);
               setSubmittedSearch('');
+              navigateHash('#', 'push');
               window.setTimeout(() => {
                 document
                   .getElementById('comparativas')
